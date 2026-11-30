@@ -487,3 +487,23 @@ TEST(JsonParity, JsonNameRejectsTheSchemaName) {
   EXPECT_NE('\0', err.message[0]);
   capn_free(&c);
 }
+
+TEST(JsonParity, TagAfterValueClearsTheMember) {
+  struct capn c;
+  capn_ptr st;
+  const char *kept = "000000000200000000000000000000000000000001000000";
+  const char *cleared = "fcffffff00000000";
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"kind\":\"n\",\"n\":1}", &c, &st)) << err.message;
+  EXPECT_EQ(1u, capn_dyn_get_bits(st, need(&Doc_dyn, "n")));
+  ASSERT_EQ(0, capn_set_root(&c, st));
+  EXPECT_EQ(std::string(kept), hex_of(canonical(&c)));
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"n\":1,\"kind\":\"n\"}", &c, &st)) << err.message;
+  EXPECT_EQ(0u, capn_dyn_get_bits(st, need(&Doc_dyn, "n")));
+  EXPECT_EQ(0, capn_dyn_which(&Doc_dyn, st));
+  ASSERT_EQ(0, capn_set_root(&c, st));
+  EXPECT_EQ(std::string(cleared), hex_of(canonical(&c)));
+  capn_free(&c);
+}

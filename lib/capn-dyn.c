@@ -3312,6 +3312,68 @@ static int japply_leaf(struct bctx *b, const struct capn_dyn_struct *s, const st
 	return assign_field(b, s, fr, st, f, rt, ffr, val);
 }
 
+static int clear_slot(capn_ptr st, const struct capn_dyn_field *f);
+
+/* Zero a group the way DynamicStruct::Builder::clear does: the union's
+ * default member, then every field that is not in that union. */
+static int clear_group(capn_ptr st, const struct capn_dyn_field *f)
+{
+	const struct capn_dyn_struct *g = f->type.st;
+	const struct capn_dyn_field *zero = NULL;
+	int i;
+
+	if (g == NULL)
+		return 0;
+	if (g->union_count > 0) {
+		for (i = 0; i < g->nfields; i++) {
+			if (g->fields[i].discriminant == 0) {
+				zero = &g->fields[i];
+				break;
+			}
+		}
+		if (zero != NULL) {
+			if (capn_dyn_set_which(g, st, zero) != 0)
+				return -1;
+			if (clear_slot(st, zero) != 0)
+				return -1;
+		}
+	}
+	for (i = 0; i < g->nfields; i++) {
+		if (g->fields[i].discriminant != CAPN_DYN_NO_DISCRIMINANT)
+			continue;
+		if (clear_slot(st, &g->fields[i]) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+/* Raw zero is the schema default. A pointer slot is eight zero bytes. */
+static int clear_slot(capn_ptr st, const struct capn_dyn_field *f)
+{
+	if (f->is_group)
+		return clear_group(st, f);
+	switch (f->type.kind) {
+	case CAPN_DYN_VOID:
+		return 0;
+	case CAPN_DYN_TEXT:
+	case CAPN_DYN_DATA:
+	case CAPN_DYN_LIST:
+	case CAPN_DYN_STRUCT:
+	case CAPN_DYN_INTERFACE:
+	case CAPN_DYN_ANYPOINTER:
+	case CAPN_DYN_PARAM:
+		capn_resolve(&st);
+		if (st.type != CAPN_STRUCT || st.data == NULL)
+			return -1;
+		if ((int) f->offset < 0 || (unsigned) f->offset >= st.ptrs)
+			return -1;
+		memset(st.data + st.datasz + 8 * (int) f->offset, 0, 8);
+		return 0;
+	default:
+		return capn_dyn_set_bits(st, f, f->default_bits);
+	}
+}
+
 static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct frame *fr,
                   capn_ptr st, const struct jhit *h, const struct vnode *val)
 {
@@ -3325,8 +3387,9 @@ static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct 
 	if (h->kind == J_FIELD)
 		ncont = h->n - 1;
 	walked = jwalk(b, val, s, fr, st, h, ncont, owned, &curs, &curf, &cur);
+	/* 1: a flattened union member is waiting for its tag. */
 	if (walked > 0)
-		return 0;
+		return 1;
 	if (walked != 0)
 		return -1;
 	if (h->kind == J_TAG) {
@@ -3343,18 +3406,20 @@ static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct 
 		}
 		if (mem == NULL)
 			return berr(b, val, "no union member named %s", val->s);
+		/* clear() selects the member and drops a value already written. */
 		if (capn_dyn_set_which(curs, cur, mem) != 0)
 			return berr(b, val, "cannot select %s", mem->name);
+		if (clear_slot(cur, mem) != 0)
+			return berr(b, val, "cannot clear %s", mem->name);
 		if (union_seen_add(b, union_disc_ptr(cur, curs)) != 0)
 			return berr(b, val, "out of memory");
 		return 0;
 	}
 	if (h->kind == J_VALUE) {
 		const struct capn_dyn_field *mem;
-		/* The tag is applied in an earlier pass. With no tag, the
-		 * value is left unread and the union stays at its wire default. */
+		/* No tag yet. The object walk retries this key. */
 		if (!union_seen_has(b, union_disc_ptr(cur, curs)))
-			return 0;
+			return 1;
 		mem = active_union_field(curs, cur);
 		if (mem == NULL)
 			return berr(b, val, "union value without a selected member");
@@ -3410,6 +3475,19 @@ static int fill_first_field(struct bctx *b, const struct capn_dyn_struct *s,
 	return assign_field(b, s, fr, st, f, rt, ffr, val);
 }
 
+/* 0 applied or ignored, 1 retry after a tag, -1 error. */
+static int json_apply_key(struct bctx *b, const struct capn_dyn_struct *s,
+                          const struct frame *fr, capn_ptr st,
+                          const struct vnode *obj, int index)
+{
+	struct jhit h;
+
+	memset(&h, 0, sizeof h);
+	if (!jfind(s, fr, obj->k[index], &h, 0))
+		return 0;
+	return japply(b, s, fr, st, &h, obj->v[index]);
+}
+
 static int fill_struct(struct bctx *b, const struct capn_dyn_struct *s,
                        const struct frame *fr, capn_ptr st, const struct vnode *obj,
                        int nested)
@@ -3445,23 +3523,50 @@ static int fill_struct(struct bctx *b, const struct capn_dyn_struct *s,
 		return 0;
 	}
 
-	for (i = 0; i < obj->count; i++) {
-		struct jhit h;
-		memset(&h, 0, sizeof h);
-		if (!jfind(s, fr, obj->k[i], &h, 0))
-			continue;
-		if (h.kind == J_TAG && japply(b, s, fr, st, &h, obj->v[i]) != 0)
-			return -1;
-	}
-	for (i = 0; i < obj->count; i++) {
-		struct jhit h;
-		memset(&h, 0, sizeof h);
-		if (!jfind(s, fr, obj->k[i], &h, 0))
-			continue;
-		if (h.kind == J_TAG)
-			continue;
-		if (japply(b, s, fr, st, &h, obj->v[i]) != 0)
-			return -1;
+	/* Keys stay in order. A tag clears its member, so a value written
+	 * earlier in the object is wiped. A union value waits for its tag. */
+	{
+		int *defer = NULL;
+		int nd = 0;
+		int cap = 0;
+		int j;
+
+		for (i = 0; i < obj->count; i++) {
+			int rc = json_apply_key(b, s, fr, st, obj, i);
+			if (rc < 0) {
+				free(defer);
+				return -1;
+			}
+			if (rc > 0) {
+				if (nd == cap) {
+					int ncap = cap ? cap * 2 : 4;
+					int *nbuf = (int *) realloc(defer, (size_t) ncap * sizeof *nbuf);
+					if (nbuf == NULL) {
+						free(defer);
+						return berr(b, obj, "out of memory");
+					}
+					defer = nbuf;
+					cap = ncap;
+				}
+				defer[nd++] = i;
+			}
+		}
+		while (nd > 0) {
+			int w = 0;
+			for (j = 0; j < nd; j++) {
+				int rc = json_apply_key(b, s, fr, st, obj, defer[j]);
+				if (rc < 0) {
+					free(defer);
+					return -1;
+				}
+				if (rc > 0)
+					defer[w++] = defer[j];
+			}
+			if (w == nd)
+				break;
+			nd = w;
+		}
+		free(defer);
 	}
 	return 0;
 }
