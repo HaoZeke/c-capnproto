@@ -2696,6 +2696,14 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 		if ((n->kind == V_STR || n->kind == V_IDENT) && t->en != NULL) {
 			for (i = 0; i < t->en->n; i++) {
 				const char *jn = t->en->json_names != NULL ? t->en->json_names[i] : NULL;
+				/* JSON keeps only $Json.name. Text still accepts both spellings. */
+				if (b->json && jn != NULL) {
+					if (strcmp(jn, n->s) == 0) {
+						*bits = (uint64_t) i;
+						return 0;
+					}
+					continue;
+				}
 				if (t->en->names[i] != NULL && strcmp(t->en->names[i], n->s) == 0) {
 					*bits = (uint64_t) i;
 					return 0;

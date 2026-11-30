@@ -462,3 +462,28 @@ TEST(JsonParity, FlattenedUnionTagAndValueStay) {
   }
   capn_free(&c);
 }
+
+TEST(JsonParity, JsonNameRejectsTheSchemaName) {
+  struct capn c;
+  capn_ptr st;
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"hue\":\"verde\"}", &c, &st)) << err.message;
+  EXPECT_EQ(1u, capn_dyn_get_bits(st, need(&Doc_dyn, "hue")));
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"hue\":\"red\"}", &c, &st)) << err.message;
+  EXPECT_EQ(0u, capn_dyn_get_bits(st, need(&Doc_dyn, "hue")));
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"hue\":\"blue\"}", &c, &st)) << err.message;
+  EXPECT_EQ(2u, capn_dyn_get_bits(st, need(&Doc_dyn, "hue")));
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"hue\":1}", &c, &st)) << err.message;
+  EXPECT_EQ(1u, capn_dyn_get_bits(st, need(&Doc_dyn, "hue")));
+  capn_free(&c);
+
+  ASSERT_NE(0, decode(&Doc_dyn, "{\"hue\":\"green\"}", &c, &st));
+  EXPECT_NE('\0', err.message[0]);
+  capn_free(&c);
+}
