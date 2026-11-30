@@ -17,6 +17,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - RPC promise and release servers bind loopback through
   `posix_loopback_addr()`, so macOS with `_POSIX_C_SOURCE=200809L`
   compiles them.
+- An unknown JSON union discriminator is ignored. The union stays at
+  its default.
 - A JSON union tag follows key order and clears a value written earlier
   for that member.
 - A JSON enumerant with `$Json.name` accepts that name only. The schema

@@ -3404,8 +3404,9 @@ static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct 
 				break;
 			}
 		}
+		/* An unknown tag string is ignored and the union is left alone. */
 		if (mem == NULL)
-			return berr(b, val, "no union member named %s", val->s);
+			return 0;
 		/* clear() selects the member and drops a value already written. */
 		if (capn_dyn_set_which(curs, cur, mem) != 0)
 			return berr(b, val, "cannot select %s", mem->name);

@@ -507,3 +507,24 @@ TEST(JsonParity, TagAfterValueClearsTheMember) {
   EXPECT_EQ(std::string(cleared), hex_of(canonical(&c)));
   capn_free(&c);
 }
+
+TEST(JsonParity, UnknownDiscriminatorLeavesTheDefault) {
+  struct capn c;
+  capn_ptr st;
+  const char *empty = "fcffffff00000000";
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"kind\":\"missing\"}", &c, &st)) << err.message;
+  EXPECT_EQ(0u, capn_dyn_get_bits(st, need(&Doc_dyn, "n")));
+  EXPECT_EQ(0, capn_dyn_which(&Doc_dyn, st));
+  ASSERT_EQ(0, capn_set_root(&c, st));
+  EXPECT_EQ(std::string(empty), hex_of(canonical(&c)));
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"kind\":\"n\",\"n\":1}", &c, &st)) << err.message;
+  EXPECT_EQ(1u, capn_dyn_get_bits(st, need(&Doc_dyn, "n")));
+  capn_free(&c);
+
+  ASSERT_NE(0, decode(&Doc_dyn, "{\"kind\":1}", &c, &st));
+  EXPECT_NE('\0', err.message[0]);
+  capn_free(&c);
+}
