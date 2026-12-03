@@ -365,8 +365,14 @@ CAPN_INLINE int capn_checked_len(capn_ptr *p) {
 
 /* capn_getp|setp functions get/set ptrs in list/structs
  * off is the list index or pointer index in a struct
- * capn_setp will copy the data, create far pointers, etc if the target
- * is in a different segment/context.
+ * A null slot set from a standalone struct in this message adopts. A composite list
+ * element in this message is copied. A null slot set from another message copies
+ * the source. An occupied slot set from null zeroes the old object and stores null.
+ * Any other occupied slot is zeroed, then the source is copied. The zero stops at
+ * the segment. A slot set to the object it already names leaves zeros. A shared
+ * child is copied as zero, and each later set copies again. A list element set to
+ * itself is left as it is. Any other element zeroes its old pointer targets, then
+ * copies the source's pointers. A rejected composite keeps its old bytes.
  * Both of these will use/return inner pointers for composite lists.
  * For CAPN_BIT_LIST (List(Bool), wire C=1) off is a bit index.
  * capn_getp returns a 1-element inner bit-list member (is_list_member=1;

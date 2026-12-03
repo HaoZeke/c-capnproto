@@ -10,6 +10,17 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Fixed
 
+- Overwriting a pointer zeroes the object that slot held. A null
+  source stores null and does not allocate. Any other source is
+  copied into new space. The zero stops at the segment. A null slot
+  set from a standalone struct in this message adopts. A composite
+  list element in this message is copied. A null slot set from
+  another message copies the source. A pointer set to the object it
+  already names becomes zero. A child shared with the replaced object
+  is copied as zero, and the next set of that source is a separate
+  copy. A list element set to itself is left as it is. Any other
+  element zeroes its old pointer targets, then copies the source's
+  pointers. A rejected composite keeps its old bytes.
 - The soname test reads a Mach-O install name with `otool -D`, and RPC
   listeners are detected with `netstat` when `/proc/net/tcp` is absent.
 - The soname test checks the install name of every architecture in a fat

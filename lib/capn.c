@@ -1772,12 +1772,18 @@ static void dup_unwind(struct capn *c, int depth)
 		c->dup_nbusy--;
 }
 
-static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep) {
+static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int fresh) {
 	struct capn *c = seg->capn;
 	struct copy *cp = NULL;
-	struct capn_tree **xcp;
-	char *fbegin = f->data - 8*f->is_composite_list;
-	char *fend = fbegin + data_size(*f);
+	struct capn_tree **xcp = NULL;
+	/* A capability has no object. Subtracting from a null data
+	 * pointer is undefined even when the offset is zero. */
+	char *fbegin = NULL;
+	char *fend = NULL;
+	if (f->data) {
+		fbegin = f->data - 8 * f->is_composite_list;
+		fend = fbegin + data_size(*f);
+	}
 	int zero_sized = (fend == fbegin)
 		|| (f->type == CAPN_BIT_LIST && f->is_list_member);
 	int dep0 = *dep;
@@ -1801,7 +1807,10 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 	 * back to an object still being copied is a cycle.
 	 */
 
-	if (c && c->dup_copy) {
+	/* fresh: this overwrite already zeroed the old object. Copy into
+	 * new space and do not consult capn->copy. A later set of the
+	 * same source must not alias the copy this set just made. */
+	if (!fresh && c && c->dup_copy) {
 		if (f->type == CAPN_INTERFACE)
 			return -1;
 		if (dup_busy_hit(c, f))
@@ -1809,8 +1818,9 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 		goto dup_clone;
 	}
 
-	xcp = &c->copy;
-	while (*xcp && !zero_sized) {
+	if (!fresh)
+		xcp = &c->copy;
+	while (!fresh && *xcp && !zero_sized) {
 		cp = (struct copy*) *xcp;
 		if (fend <= cp->fbegin) {
 			xcp = &cp->hdr.link[0];
@@ -1834,7 +1844,7 @@ dup_clone:
 
 	/* add the copy to the copy tree so we can look for overlapping
 	 * source pointers and handle recursive structures */
-	if (!zero_sized && !(c && c->dup_copy)) {
+	if (!fresh && !zero_sized && !(c && c->dup_copy)) {
 		struct copy *n;
 		struct capn_segment *cs = c->copylist;
 
@@ -1952,7 +1962,7 @@ dup_clone:
 		return -1;
 	}
 copy_done:
-	if (grew && c && c->dup_copy) {
+	if (!fresh && grew && c && c->dup_copy) {
 		if (c->dup_nbusy >= c->dup_cap && dup_busy_grow(c))
 			return -1;
 		c->dup_busy[c->dup_nbusy].data = saved.data;
@@ -1966,6 +1976,267 @@ copy_done:
 	return 0;
 }
 
+static void zmem(char *p, size_t n)
+{
+	if (p && n)
+		memset(p, 0, n);
+}
+
+static int far_pad(struct capn_segment *s, uint64_t val, size_t need,
+		struct capn_segment **ps, char **pad)
+{
+	size_t off;
+	struct capn_segment *seg;
+
+	if (!s || !s->capn)
+		return 0;
+	off = (size_t) (U32(val) >> 3) * 8;
+	seg = lookup_segment(s->capn, s, U32(val >> 32));
+	if (!seg || off > seg->len || seg->len - off < need)
+		return 0;
+	*ps = seg;
+	*pad = seg->data + off;
+	return 1;
+}
+
+static size_t list_bytes(const capn_ptr *p)
+{
+	size_t n;
+
+	if (p->len <= 0)
+		return 0;
+	if (p->type == CAPN_BIT_LIST)
+		n = ((size_t) p->len + 7u) / 8u;
+	else if (!mul_size((size_t) p->len, (size_t) p->datasz, &n))
+		return 0;
+	if (p->type == CAPN_BIT_LIST || p->datasz != 8) {
+		if (n > (size_t) -1 - 7)
+			return 0;
+		n = (n + 7u) & ~(size_t) 7u;
+	}
+	return n;
+}
+
+/* Builder zero. C++ zeroObject walks segment memory with no reader
+ * nesting or traversal budget. Bytes outside the object stay put: a
+ * composite tag that overruns the list is not a body. */
+static void zero_word(struct capn_segment *s, char *w);
+
+static int zero_at(struct capn_segment *s, char *w, uint64_t val, char **body)
+{
+	char *d = w;
+	unsigned es;
+
+	*body = NULL;
+	if (apply_offset(s, &d, val)) {
+		*body = d;
+		return 1;
+	}
+	/* A zero-size object has no bytes. Anything with a payload that
+	 * lands outside the segment is left alone. */
+	if ((val & 3) == STRUCT_PTR && U32(val >> 32) == 0)
+		return 1;
+	if ((val & 3) != LIST_PTR)
+		return 0;
+	es = (unsigned) ((val >> 32) & 7);
+	if (es == VOID_LIST || (es != COMPOSITE_LIST && (val >> 35) == 0))
+		return 1;
+	return 0;
+}
+
+static void zero_struct(struct capn_segment *s, char *body,
+			uint32_t datasz, uint32_t ptrs)
+{
+	uint32_t i;
+	size_t n;
+
+	if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
+		return;
+	n = (size_t) datasz + 8u * (size_t) ptrs;
+	if (n && !bounds_ok(s, body, n))
+		return;
+	for (i = 0; i < ptrs; i++)
+		zero_word(s, body + datasz + 8u * i);
+	zmem(body, n);
+}
+
+/* 1 when the list body was accepted (and zeroed). 0 when the tag
+ * overruns the list or the bytes are outside the segment. */
+static int zero_list(struct capn_segment *s, char *body, uint64_t val)
+{
+	uint32_t count = (uint32_t) (val >> 35);
+	unsigned es = (unsigned) ((val >> 32) & 7);
+	capn_ptr lp;
+	size_t n = 0;
+
+	if (es == COMPOSITE_LIST) {
+		uint64_t tag;
+		uint32_t el, datasz, ptrs, e, j;
+		size_t words, stride, total;
+
+		if (!mul_size((size_t) count, 8, &words) || !bounds_ok(s, body, 8))
+			return 0;
+		tag = capn_flip64(*(uint64_t *) body);
+		if ((tag & 3) != STRUCT_PTR)
+			return 0;
+		el = (U32(tag) >> 2) & 0x1fffffffu;
+		datasz = (uint32_t) U16(tag >> 32) * 8u;
+		ptrs = U16(tag >> 48);
+		if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
+			return 0;
+		stride = (size_t) datasz + 8u * (size_t) ptrs;
+		if (!mul_size(stride, (size_t) el, &total) || total > words)
+			return 0;
+		if (words && !bounds_ok(s, body + 8, words))
+			return 0;
+		if (ptrs) {
+			for (e = 0; e < el; e++) {
+				char *pw = body + 8 + (size_t) e * stride + datasz;
+				for (j = 0; j < ptrs; j++)
+					zero_word(s, pw + 8u * j);
+			}
+		}
+		zmem(body, total + 8);
+		return 1;
+	}
+	if (es == PTR_LIST) {
+		uint32_t i;
+
+		if (!mul_size((size_t) count, 8, &n) || (n && !bounds_ok(s, body, n)))
+			return 0;
+		for (i = 0; i < count; i++)
+			zero_word(s, body + 8u * i);
+		zmem(body, n);
+		return 1;
+	}
+	if (es == VOID_LIST)
+		return 1;
+	memset(&lp, 0, sizeof lp);
+	lp.len = (int) count;
+	if (es == BIT_1_LIST) {
+		lp.type = CAPN_BIT_LIST;
+	} else if (es == BYTE_1_LIST) {
+		lp.type = CAPN_LIST;
+		lp.datasz = 1;
+	} else if (es == BYTE_2_LIST) {
+		lp.type = CAPN_LIST;
+		lp.datasz = 2;
+	} else if (es == BYTE_4_LIST) {
+		lp.type = CAPN_LIST;
+		lp.datasz = 4;
+	} else if (es == BYTE_8_LIST) {
+		lp.type = CAPN_LIST;
+		lp.datasz = 8;
+	}
+	n = list_bytes(&lp);
+	if (n && !bounds_ok(s, body, n))
+		return 0;
+	zmem(body, n);
+	return 1;
+}
+
+static void zero_double(struct capn_segment *s, char *pad)
+{
+	uint64_t far, tag;
+	size_t off;
+	struct capn_segment *seg;
+	char *body;
+
+	far = capn_flip64(*(uint64_t *) pad);
+	tag = capn_flip64(*(uint64_t *) (pad + 8));
+	if ((far & 3) != FAR_PTR)
+		return;
+	off = (size_t) (U32(far) >> 3) * 8;
+	seg = lookup_segment(s->capn, s, U32(far >> 32));
+	if (!seg || seg->len == 0 || off > seg->len)
+		return;
+	body = seg->data + off;
+	if ((tag & 3) == STRUCT_PTR) {
+		zero_struct(seg, body, (uint32_t) U16(tag >> 32) * 8u,
+			    U16(tag >> 48));
+	} else if ((tag & 3) == LIST_PTR) {
+		zero_list(seg, body, tag);
+	}
+}
+
+static void zero_word(struct capn_segment *s, char *w)
+{
+	/* One-pointer structs are followed in this loop. A 100000-deep
+	 * chain would overflow the C stack if each step recursed. */
+	for (;;) {
+		uint64_t val;
+		struct capn_segment *ps;
+		char *pad, *body = NULL;
+		uint32_t datasz, ptrs;
+		size_t n;
+
+		if (!bounds_ok(s, w, 8))
+			return;
+		val = capn_flip64(*(uint64_t *) w);
+		if (val == 0)
+			return;
+		if ((val & 7) == FAR_PTR) {
+			if (!far_pad(s, val, 8, &ps, &pad))
+				return;
+			/* The pad may itself be a double far. */
+			zero_word(ps, pad);
+			zmem(pad, 8);
+			zmem(w, 8);
+			return;
+		}
+		if ((val & 7) == DOUBLE_PTR) {
+			if (!far_pad(s, val, 16, &ps, &pad))
+				return;
+			zero_double(ps, pad);
+			zmem(pad, 16);
+			zmem(w, 8);
+			return;
+		}
+		if ((val & 3) == OTHER_PTR) {
+			if ((U32(val) >> 2) == 0)
+				zmem(w, 8);
+			return;
+		}
+		if (!zero_at(s, w, val, &body))
+			return;
+		if ((val & 3) == STRUCT_PTR) {
+			if (U32(val >> 32) == 0) {
+				zmem(w, 8);
+				return;
+			}
+			datasz = (uint32_t) U16(val >> 32) * 8u;
+			ptrs = U16(val >> 48);
+			if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs) {
+				zmem(w, 8);
+				return;
+			}
+			n = (size_t) datasz + 8u * (size_t) ptrs;
+			if (ptrs == 1 && body && (!n || bounds_ok(s, body, n))) {
+				if (datasz)
+					zmem(body, datasz);
+				zmem(w, 8);
+				w = body + datasz;
+				continue;
+			}
+			zero_struct(s, body, datasz, ptrs);
+			zmem(w, 8);
+			return;
+		}
+		if ((val & 3) == LIST_PTR) {
+			unsigned es = (unsigned) ((val >> 32) & 7);
+
+			if (es == VOID_LIST ||
+			    (es != COMPOSITE_LIST && (val >> 35) == 0)) {
+				zmem(w, 8);
+				return;
+			}
+			if (body && zero_list(s, body, val))
+				zmem(w, 8);
+		}
+		return;
+	}
+}
+
 static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 	/* copy struct data */
 	int sz = min(t->datasz, f->datasz);
@@ -1974,11 +2245,8 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 	t->data += t->datasz;
 	f->data += f->datasz;
 
-	/* reset excess pointers */
-	sz = min(t->ptrs, f->ptrs);
-	memset(t->data + sz, 0, 8*(t->ptrs - sz));
-
-	/* create a pointer list for the main loop to copy */
+	/* Every destination pointer is visited. A null or absent source
+	 * pointer is stored as null by the copy loop. */
 	if (t->ptrs) {
 		t->type = CAPN_PTR_LIST;
 		t->len = t->ptrs;
@@ -1989,8 +2257,8 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn_ptr *to, *from;
 	struct capn *src;
-	char *data;
-	int err, dep = 0, cap, rc = -1;
+	char *data = NULL;
+	int err, dep = 0, cap, rc = -1, fresh = 0;
 	capn_ptr far_tgt;
 
 	capn_resolve(&p);
@@ -2013,15 +2281,31 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	capn_resolve(&tgt);
 
 	switch (p.type) {
-	case CAPN_LIST:
+	case CAPN_LIST: {
+		char *el;
+		int i;
+
 		if (off >= p.len || tgt.type != CAPN_STRUCT)
 			goto done;
-
+		el = p.data + (size_t) off * (p.datasz + 8u * (size_t) p.ptrs);
+		/* copyContentFrom returns when the source is this element.
+		 * Zeroing first would wipe the object it is about to copy. */
+		if (tgt.seg == p.seg && tgt.data && tgt.data == el) {
+			rc = 0;
+			goto done;
+		}
+		/* setWithCaveats zeroes each old pointer, then copies. */
+		if (p.ptrs && p.seg && el) {
+			for (i = 0; i < (int) p.ptrs; i++)
+				zero_word(p.seg, el + p.datasz + 8u * (unsigned) i);
+		}
 		to[0] = p;
-		to[0].data += off * (p.datasz + 8*p.ptrs);
+		to[0].data = el;
 		from[0] = tgt;
+		fresh = 1;
 		copy_list_member(to, from, &dep);
 		break;
+	}
 
 	case CAPN_BIT_LIST: {
 		capn_list1 dst;
@@ -2057,6 +2341,29 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		goto copy_ptr;
 
 	copy_ptr:
+		/* A standalone struct in this message is adopted. A
+		 * composite list element is copied. A null source stores
+		 * null and does not copy. */
+		if (p.seg && bounds_ok(p.seg, data, 8) &&
+		    capn_flip64(*(uint64_t *) data) != 0) {
+			fresh = 1;
+			zero_word(p.seg, data);
+			if (tgt.type == CAPN_NULL ||
+			    (tgt.type != CAPN_INTERFACE && !tgt.data)) {
+				memset(data, 0, 8);
+				rc = 0;
+				goto done;
+			}
+			from[0] = tgt;
+			from[0].nesting_valid = 1;
+			from[0].nesting = session_nesting(src);
+			if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
+			    tgt.data == tgt.seg->data)
+				from[0].nesting++;
+			if (copy_ptr(p.seg, data, to, from, &dep, fresh))
+				goto done;
+			break;
+		}
 		/* An unresolved far word is not a value. Follow it and
 		 * deep-copy the object, as C++ copyPointer does. Copying the
 		 * word aliases the landing pad, and (val & 3) == FAR_PTR is
@@ -2084,7 +2391,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 					if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 &&
 					    tgt.data == tgt.seg->data)
 						from[0].nesting++;
-					if (copy_ptr(p.seg, data, to, from, &dep))
+					if (copy_ptr(p.seg, data, to, from, &dep, fresh))
 						goto done;
 					break;
 				}
@@ -2112,7 +2419,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 		    tgt.data == tgt.seg->data)
 			from[0].nesting++;
-		if (copy_ptr(p.seg, data, to, from, &dep))
+		if (copy_ptr(p.seg, data, to, from, &dep, fresh))
 			goto done;
 		break;
 
@@ -2152,21 +2459,25 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			tc->len--;
 
 		} else { /* CAPN_PTR_LIST */
-			*fn = read_ptr(fc->seg, fc->data, -1);
-			/* A null word is a null pointer. A failed read is
-			 * also null, and it sets decode_err. The copy stops. */
-			if (!fn->type && fc->seg && fc->seg->capn &&
-			    fc->seg->capn->decode_err)
-				goto done;
-			if (fc->nesting_valid) {
-				fn->nesting_valid = 1;
-				fn->nesting = fc->nesting - 1;
+			if (fc->type == CAPN_STRUCT && !fc->ptrs)
+				memset(fn, 0, sizeof(*fn));
+			else {
+				*fn = read_ptr(fc->seg, fc->data, -1);
+				if (!fn->type && fc->seg && fc->seg->capn &&
+				    fc->seg->capn->decode_err)
+					goto done;
+				if (fc->nesting_valid) {
+					fn->nesting_valid = 1;
+					fn->nesting = fc->nesting - 1;
+				}
+				if (fc->type == CAPN_STRUCT)
+					fc->ptrs--;
+				fc->data += 8;
 			}
-
-			if (fn->type && copy_ptr(tc->seg, tc->data, tn, fn, &dep))
+			if (!fn->type)
+				memset(tc->data, 0, 8);
+			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, fresh))
 				goto done;
-
-			fc->data += 8;
 			tc->data += 8;
 			tc->len--;
 		}
