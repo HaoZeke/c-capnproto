@@ -38,6 +38,17 @@ static struct str SRC = STR_INIT, HDR = STR_INIT;
 static struct capn g_valcapn;
 static struct capn_segment g_valseg;
 static int g_valc;
+
+/* Each constant is copied through the same root pointer. Zero that
+ * word after the value is copied out, so the next constant is its own
+ * object. An occupied root would wipe the constant just emitted. */
+static void clear_val_root(void)
+{
+	capn_ptr root = capn_root(&g_valcapn);
+
+	if (root.type == CAPN_PTR_LIST && root.data)
+		memset(root.data, 0, 8);
+}
 static int g_val0used, g_nullused, g_textnullused;
 
 /* capnp/stream.capnp */
@@ -796,6 +807,7 @@ static void decode_value(struct value* v, Type_ptr type, Value_ptr value, const 
 				exit(2);
 			}
 			p = capn_getp(p, 0, 1);
+			clear_val_root();
 			if (!p.type)
 				break;
 
@@ -827,6 +839,7 @@ static void decode_value(struct value* v, Type_ptr type, Value_ptr value, const 
 				exit(2);
 			}
 			p = capn_getp(p, 0, 1);
+			clear_val_root();
 			if (!p.type)
 				break;
 
