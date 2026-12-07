@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: VERSION.txt, meson.build, and configure.ac agree
         run: bash scripts/check-versions.sh
+      - name: Verify workflow action pinning
+        run: python3 scripts/check_workflow_pins.py
 
   meson:
     name: meson (${{ matrix.os }})
@@ -51,7 +53,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # capnp must be on PATH before `meson setup`: find_program bakes the
       # path into CAPNP_CLI, and the 19 CapnpCli tests GTEST_SKIP without it.
       # `-> stream` imports /capnp/stream.capnp, which ships in libcapnp-dev
@@ -153,7 +155,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # Same stream schema import as the meson job. The matrix compiler
       # is installed here so clang is present on that leg.
       - name: Install capnproto
@@ -186,7 +188,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # Install rules that nothing exercises are how a broken Config.cmake
       # or a stale .pc reaches users. This builds a consumer four ways.
       - name: CMake, find_package, pkg-config and meson subproject
@@ -204,7 +206,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # libcapnp-rpc-dev brings the C++ RPC library the peer server links.
       - name: Install capnproto and libcapnp-rpc
         run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev
@@ -269,7 +271,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: Install the s390x cross compiler and qemu-user
         run: |
           sudo apt-get update

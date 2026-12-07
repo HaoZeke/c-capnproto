@@ -1,0 +1,22 @@
+# c-capnproto — Full Documentation Index
+
+> Pure C Cap'n Proto wire runtime, schema compiler plugin (`capnpc-c`), and RPC framing.
+
+- Documentation: https://c-capnproto.rgoswami.me/
+- Source: https://github.com/HaoZeke/c-capnproto
+- Build systems: Meson, CMake, Autotools
+
+## Documentation Pages
+
+- Install: https://c-capnproto.rgoswami.me/install.html
+- Tutorial: https://c-capnproto.rgoswami.me/tutorial.html
+- Usage: https://c-capnproto.rgoswami.me/usage.html
+- Wire Format: https://c-capnproto.rgoswami.me/wire.html
+- Interop: https://c-capnproto.rgoswami.me/interop.html
+
+## Capabilities
+
+- Pure C little-endian Cap'n Proto wire runtime with ASan/UBSan and fuzz harness coverage
+- `capnpc-c` compiler plugin generating C readers/builders from `.capnp` schemas
+- Schema-order, packed, and canonical wire codecs verified against the upstream `capnp` CLI
+- Level 1–3 RPC interop tested against live Cap'n Proto C++ `EzRpcServer`

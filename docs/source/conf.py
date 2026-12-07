@@ -1,7 +1,9 @@
+from pathlib import Path
+
 project = "c-capnproto"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
-release = "0.3.0"
+release = (Path(__file__).resolve().parents[2] / "VERSION.txt").read_text(encoding="utf-8").strip()
 
 extensions = [
     "sphinx_copybutton",
@@ -17,7 +19,7 @@ myst_enable_extensions = ["colon_fence", "deflist"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["llms.txt"]
+html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt"]
 html_title = "c-capnproto documentation"
 html_baseurl = "https://c-capnproto.rgoswami.me/"
 

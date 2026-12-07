@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: Install capnproto, xz, and autotools
         run: sudo apt-get update && sudo apt-get install -y capnproto xz-utils autoconf automake libtool pkg-config g++ make
       - name: Configure
@@ -210,7 +210,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: Install capnproto
         run: |
           sudo apt-get update
@@ -241,7 +241,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: CMake, find_package, pkg-config and meson subproject
         run: bash scripts/packaging-smoke.sh
 
@@ -257,7 +257,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install meson ninja
-        run: pip install meson ninja
+        run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # libcapnp-dev brings the C++ RPC library the peer server links.
       - name: Install capnproto and libcapnp-rpc
         run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev

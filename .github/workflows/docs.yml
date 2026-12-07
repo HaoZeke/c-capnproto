@@ -46,8 +46,8 @@ jobs:
 
       - name: Build documentation site
         run: |
-          uv venv
-          uv pip install -r docs/requirements.txt
+          uv venv --python 3.12
+          uv pip install -r docs/requirements.lock
           uv run sphinx-build docs/source docs/build -b html
 
       - name: Upload documentation artifact
