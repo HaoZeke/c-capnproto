@@ -8,12 +8,20 @@
  * when printing, which is what capnp decode does.
  */
 
+#define _DEFAULT_SOURCE
+
 #include <inttypes.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 #include "codecgen.h"
 #include "reflectgen.h"
@@ -58,19 +66,19 @@ static int find_anno(Annotation_list list, uint64_t id, struct Annotation *a)
 	return 0;
 }
 
-/* 1 when the annotation value is Text and not empty. */
 static int anno_text(struct Annotation *a, capn_text *out)
 {
 	struct Value v;
 	memset(&v, 0, sizeof v);
+	if (!Value_has_text(a->value))
+		return 0;
 	read_Value(&v, a->value);
-	if (v.which != Value_text || v.text.str == NULL || v.text.len <= 0)
+	if (v.text.str == NULL)
 		return 0;
 	*out = v.text;
 	return 1;
 }
 
-/* Annotation value is a struct. *set is 1 when pointer `idx` is present. */
 static int anno_field_text(struct Annotation *a, int idx, capn_text *out, int *set)
 {
 	struct Value v;
@@ -81,11 +89,14 @@ static int anno_field_text(struct Annotation *a, int idx, capn_text *out, int *s
 	*set = 0;
 	if (v.which != Value__struct)
 		return 0;
+	/* capn_getp follows a far pointer but keeps the old segment, so a
+	 * value whose struct sits in the next segment is resolved here first. */
+	capn_resolve_struct(&v._struct);
 	p = capn_getp(v._struct, idx, 1);
 	if (p.type == CAPN_NULL)
 		return 1;
 	*out = capn_get_text(v._struct, idx, def);
-	*set = out->str != NULL;
+	*set = out->str != NULL && out->str != def.str;
 	return 1;
 }
 
@@ -411,6 +422,624 @@ done:
 	capn_free(&dst);
 }
 
+/* Repeated JSON keys, found as Cap'n Proto 1.4.0 finds them when it
+ * builds a handler. A struct's keys are its own field names, the
+ * discriminator, and the keys of each flattened struct or group with
+ * that field's prefix. Two keys may match only when both come from
+ * flattened members of one union. An enum's keys are its enumerant
+ * names. A struct stores the result in json_dup. An enum stores a
+ * negative count. The library checks a parameter binding and a list
+ * element when it enters the value.
+ * json_dup_walk runs once, before any file is written. It reads each
+ * struct once and counts the flatten parents of each child. Then one
+ * depth-first pass splits the nodes into strongly connected parts. A
+ * part finishes after every part it reaches. The repeated-key bit is
+ * set when any node reached through a flattened field, a group or an
+ * enum repeats a key, in every declaration order. A node in a flatten
+ * cycle, or one that reaches such a cycle, is tainted, and its parents
+ * take none of its keys. A key set is released when its last flatten
+ * parent has merged it, or at once when no parent will. */
+struct json_disc {
+	int has;
+	capn_text name;
+	int name_set;
+	capn_text value;
+	int value_set;
+};
+
+/* s points into the schema and pre >> 1 indexes jd_pfx. The low bit of
+ * pre marks a key from a flattened union member. */
+struct jd_key {
+	const char *s;
+	int len;
+	int pre;
+};
+
+/* own is set only for a prefix inside another prefix. */
+struct jd_pfx {
+	const char *s;
+	char *own;
+	int len, stamp, memo;
+};
+
+struct jd_edge {
+	const char *prefix;
+	int prefix_len, to;
+	unsigned char flat, from_union;
+};
+
+struct jd_rec {
+	struct node *n;
+	struct jd_key *keys;
+	struct jd_edge *edges;
+	int nkeys, nedges, index, low, part, next, up, at;
+	/* Flatten edges into this node whose parent has not merged yet. */
+	int parents;
+	unsigned char on_stack, taint, dup;
+};
+
+#define JD_CLEAN 1
+#define JD_REPEATED 2
+#define JD_MAP_SIZE ((size_t) 1 << 20)
+
+/* The walk takes its memory from pages of its own and unmaps them
+ * before any file is written, so the emitter sees the same heap as
+ * the base generator. A block holds 2^c bytes, c in its first word,
+ * and a returned block is filled with 0xa5 and reused. */
+struct jd_map {
+	struct jd_map *next;
+	size_t size, used;
+};
+
+static struct jd_map *jd_maps;
+static void *jd_free[64];
+static long jd_live;
+static struct jd_rec *jd_recs;
+static struct jd_pfx *jd_pfx;
+static int jd_nrecs, jd_caprecs, jd_npfx, jd_cappfx, jd_count, jd_stack;
+
+static void jd_oom(void)
+{
+	fprintf(stderr, "out of memory\n");
+	exit(2);
+}
+
+static struct jd_map *jd_map_new(size_t size)
+{
+#ifdef _WIN32
+	struct jd_map *m = (struct jd_map *) VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT,
+	                                                  PAGE_READWRITE);
+#else
+	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	struct jd_map *m = p == MAP_FAILED ? NULL : (struct jd_map *) p;
+#endif
+
+	if (m == NULL)
+		jd_oom();
+	m->next = jd_maps;
+	m->size = size;
+	m->used = sizeof *m;
+	jd_maps = m;
+	return m;
+}
+
+static size_t jd_block_size(const void *q)
+{
+	return (size_t) 1 << ((const size_t *) q)[-1];
+}
+
+static void *jd_get(size_t n)
+{
+	size_t *b;
+	int c = 5;
+
+	while (c < 62 && ((size_t) 1 << c) - sizeof *b < n)
+		c++;
+	if (c == 62)
+		jd_oom();
+	if (jd_free[c] != NULL) {
+		b = (size_t *) jd_free[c];
+		jd_free[c] = *(void **) b;
+	} else {
+		size_t want = (size_t) 1 << c;
+
+		if (jd_maps == NULL || jd_maps->size - jd_maps->used < want)
+			jd_map_new(want > JD_MAP_SIZE / 2 ? want + JD_MAP_SIZE : JD_MAP_SIZE);
+		b = (size_t *) ((char *) jd_maps + jd_maps->used);
+		jd_maps->used += want;
+	}
+	*b = (size_t) c;
+	jd_live++;
+	return b + 1;
+}
+
+static void jd_put(void *q)
+{
+	size_t *b;
+	int c;
+
+	if (q == NULL)
+		return;
+	b = (size_t *) q - 1;
+	c = (int) *b;
+	memset(b, 0xa5, (size_t) 1 << c);
+	*(void **) b = jd_free[c];
+	jd_free[c] = b;
+	jd_live--;
+}
+
+static void *jd_grow(void *p, int *cap, size_t size)
+{
+	void *q;
+
+	if (*cap > INT_MAX / 2 || (size_t) (*cap + 16) * 2 > SIZE_MAX / 2 / size)
+		jd_oom();
+	q = jd_get((size_t) (*cap + 16) * 2 * size);
+	if (p != NULL)
+		memcpy(q, p, (size_t) *cap * size);
+	jd_put(p);
+	*cap = (int) ((jd_block_size(q) - sizeof(size_t)) / size);
+	return q;
+}
+
+static void read_json_disc(struct node *n, struct json_disc *d)
+{
+	struct field *gf = n->n._struct.isGroup ? find_group_field(n) : NULL;
+	struct Annotation ann, disc;
+	capn_text jt;
+	int set = 0;
+
+	memset(d, 0, sizeof *d);
+	if (gf && find_anno(gf->f.annotations, JSON_DISC_ID, &ann))
+		d->has = 1;
+	else if (find_anno(n->n.annotations, JSON_DISC_ID, &ann))
+		d->has = 1;
+	if (!d->has)
+		return;
+	disc = ann;
+	if (anno_field_text(&disc, 0, &jt, &set) && set) {
+		d->name = jt;
+		d->name_set = 1;
+	} else if (gf && find_anno(gf->f.annotations, JSON_FLATTEN_ID, &ann) &&
+	           gf->f.name.str != NULL) {
+		d->name = gf->f.name;
+		d->name_set = 1;
+	}
+	set = 0;
+	if (anno_field_text(&disc, 1, &jt, &set) && set) {
+		d->value = jt;
+		d->value_set = 1;
+	}
+}
+
+static int json_anno_name(Annotation_list annos, capn_text *out)
+{
+	struct Annotation ann;
+
+	return find_anno(annos, JSON_NAME_ID, &ann) && anno_text(&ann, out);
+}
+
+/* $Json.name when that annotation is present, otherwise the schema name. */
+static int json_key_text(Annotation_list annos, capn_text schema, capn_text *out)
+{
+	if (json_anno_name(annos, out))
+		return 1;
+	if (schema.str == NULL)
+		return 0;
+	*out = schema;
+	return 1;
+}
+
+void schema_must_read(capn_ptr p)
+{
+	if (p.seg != NULL && p.seg->capn != NULL && p.seg->capn->decode_err) {
+		fprintf(stderr, "schema read failed\n");
+		exit(1);
+	}
+}
+
+static int jd_walked(struct node *n)
+{
+	if (n == NULL || (n->n.which != Node__struct && n->n.which != Node__enum))
+		return 0;
+	return reflect_file_enabled(file_of(n));
+}
+
+/* The record of n, made on first sight. json_dup_walk reads records
+ * in the order they are made, so this also queues n. */
+static int jd_rec_of(struct node *n)
+{
+	if (n->json_dup < 0)
+		return -n->json_dup - 1;
+	if (jd_nrecs == jd_caprecs)
+		jd_recs = (struct jd_rec *) jd_grow(jd_recs, &jd_caprecs, sizeof *jd_recs);
+	memset(&jd_recs[jd_nrecs], 0, sizeof *jd_recs);
+	jd_recs[jd_nrecs].n = n;
+	n->json_dup = -(++jd_nrecs);
+	return jd_nrecs - 1;
+}
+
+static void jd_add_key(struct jd_key *keys, int *nk, capn_text t)
+{
+	keys[*nk].s = t.str;
+	keys[*nk].len = t.len;
+	keys[*nk].pre = 0;
+	(*nk)++;
+}
+
+/* The node's own keys and the children the walk follows. */
+static void jd_read(int r)
+{
+	struct node *n = jd_recs[r].n;
+	struct jd_key *keys;
+	struct jd_edge *edges = NULL;
+	int i, nf, nk = 0, ne = 0;
+	struct json_disc disc;
+	capn_text jt;
+
+	if (n->n.which == Node__enum) {
+		int nenum = capn_len(n->n._enum.enumerants);
+
+		keys = (struct jd_key *) jd_get((size_t) nenum * sizeof *keys);
+		for (i = 0; i < nenum; i++) {
+			struct Enumerant e;
+
+			get_Enumerant(&e, n->n._enum.enumerants, i);
+			if (json_key_text(e.annotations, e.name, &jt))
+				jd_add_key(keys, &nk, jt);
+		}
+		schema_must_read(n->n._enum.enumerants.p);
+		jd_recs[r].keys = keys;
+		jd_recs[r].nkeys = nk;
+		return;
+	}
+	nf = capn_len(n->n._struct.fields);
+	keys = (struct jd_key *) jd_get((size_t) (nf + 2) * sizeof *keys);
+	if (nf > 0)
+		edges = (struct jd_edge *) jd_get((size_t) nf * sizeof *edges);
+	read_json_disc(n, &disc);
+	if (disc.name_set && disc.name.str != NULL)
+		jd_add_key(keys, &nk, disc.name);
+	if (disc.value_set && disc.value.str != NULL)
+		jd_add_key(keys, &nk, disc.value);
+	for (i = 0; i < nf; i++) {
+		struct field *f = &n->fields[i];
+		struct jd_edge *e = &edges[ne];
+		int in_union = f->f.discriminantValue != 0xffffu;
+		int j, na = capn_len(f->f.annotations), named = 0;
+		struct node *to = NULL;
+		struct Annotation ann, name, flat;
+		struct Type t;
+		int set = 0;
+
+		if (f->f.name.str == NULL)
+			continue;
+		e->flat = 0;
+		for (j = 0; j < na; j++) {
+			get_Annotation(&ann, f->f.annotations, j);
+			if (ann.id == JSON_NAME_ID && !named) {
+				name = ann;
+				named = 1;
+			} else if (ann.id == JSON_FLATTEN_ID && !e->flat) {
+				flat = ann;
+				e->flat = 1;
+			}
+		}
+		if (!e->flat && !(in_union && disc.value_set)) {
+			if (named && anno_text(&name, &jt))
+				jd_add_key(keys, &nk, jt);
+			else
+				jd_add_key(keys, &nk, f->f.name);
+		}
+		if (f->f.which == Field_group) {
+			if (e->flat || !in_union)
+				to = f->group;
+		} else {
+			read_Type(&t, f->f.slot.type);
+			schema_must_read(f->f.slot.type.p);
+			if (t.which == Type__enum)
+				to = find_node(t._enum.typeId);
+			else if (e->flat && t.which == Type__struct)
+				to = find_node(t._struct.typeId);
+		}
+		if (!jd_walked(to))
+			continue;
+		e->to = jd_rec_of(to);
+		e->from_union = (unsigned char) in_union;
+		e->prefix = "";
+		e->prefix_len = 0;
+		if (e->flat && anno_field_text(&flat, 0, &jt, &set) && set) {
+			e->prefix = jt.str;
+			e->prefix_len = jt.len;
+		}
+		jd_recs[e->to].parents += e->flat;
+		ne++;
+	}
+	schema_must_read(n->n._struct.fields.p);
+	if (ne == 0) {
+		jd_put(edges);
+		edges = NULL;
+	}
+	jd_recs[r].keys = keys;
+	jd_recs[r].nkeys = nk;
+	jd_recs[r].edges = edges;
+	jd_recs[r].nedges = ne;
+}
+
+static int jd_pfx_add(const char *s, char *own, int len)
+{
+	if (jd_npfx == jd_cappfx)
+		jd_pfx = (struct jd_pfx *) jd_grow(jd_pfx, &jd_cappfx, sizeof *jd_pfx);
+	jd_pfx[jd_npfx].s = own != NULL ? own : s;
+	jd_pfx[jd_npfx].own = own;
+	jd_pfx[jd_npfx].len = len;
+	jd_pfx[jd_npfx].stamp = 0;
+	jd_pfx[jd_npfx].memo = 0;
+	return jd_npfx++;
+}
+
+/* The prefix of a child key seen through edge e. *base is the entry
+ * for e's own prefix, made on first use, and stamps the joins. */
+static int jd_join(const struct jd_edge *e, int pre, int *base)
+{
+	int q = pre >> 1, len, joined;
+	char *own;
+
+	if (e->prefix_len == 0)
+		return q;
+	if (*base == 0)
+		*base = jd_pfx_add(e->prefix, NULL, e->prefix_len);
+	if (q == 0)
+		return *base;
+	if (jd_pfx[q].stamp == *base)
+		return jd_pfx[q].memo;
+	if (jd_pfx[q].len > INT_MAX - e->prefix_len)
+		jd_oom();
+	len = e->prefix_len + jd_pfx[q].len;
+	own = (char *) jd_get((size_t) len);
+	memcpy(own, e->prefix, (size_t) e->prefix_len);
+	memcpy(own + e->prefix_len, jd_pfx[q].s, (size_t) jd_pfx[q].len);
+	joined = jd_pfx_add(NULL, own, len);
+	jd_pfx[q].stamp = *base;
+	jd_pfx[q].memo = joined;
+	return joined;
+}
+
+/* Prefix bytes, then name bytes, compared as one string. */
+static int jd_cmp(const void *a, const void *b)
+{
+	const struct jd_key *x = (const struct jd_key *) a;
+	const struct jd_key *y = (const struct jd_key *) b;
+	const struct jd_pfx *px = &jd_pfx[x->pre >> 1], *py = &jd_pfx[y->pre >> 1];
+	const char *xs = px->s, *ys = py->s;
+	int xl = px->len, yl = py->len, left = px->len + x->len, k, c;
+
+	if (left != py->len + y->len)
+		return left < py->len + y->len ? -1 : 1;
+	for (; left > 0; left -= k, xs += k, ys += k, xl -= k, yl -= k) {
+		if (xl == 0) {
+			xs = x->s;
+			xl = x->len;
+		}
+		if (yl == 0) {
+			ys = y->s;
+			yl = y->len;
+		}
+		k = xl < yl ? xl : yl;
+		c = memcmp(xs, ys, (size_t) k);
+		if (c != 0)
+			return c;
+	}
+	return 0;
+}
+
+static void jd_release(struct jd_rec *d)
+{
+	jd_put(d->keys);
+	d->keys = NULL;
+	d->nkeys = 0;
+}
+
+/* Join the keys of each flattened child that is not tainted, then keep
+ * one copy of each key. A child that repeats a key has released its
+ * set, so it adds nothing. 1 when keys repeat. */
+static int jd_merge(struct jd_rec *d)
+{
+	struct jd_key *all;
+	size_t total = (size_t) d->nkeys;
+	int i, j, k, nk, bad = 0;
+
+	for (i = 0; i < d->nedges; i++)
+		if (d->edges[i].flat && !jd_recs[d->edges[i].to].taint)
+			total += (size_t) jd_recs[d->edges[i].to].nkeys;
+	if (total > (size_t) INT_MAX)
+		jd_oom();
+	all = d->keys;
+	if (total > (size_t) d->nkeys) {
+		all = (struct jd_key *) jd_get(total * sizeof *all);
+		memcpy(all, d->keys, (size_t) d->nkeys * sizeof *all);
+	}
+	nk = d->nkeys;
+	for (i = 0; i < d->nedges; i++) {
+		const struct jd_edge *e = &d->edges[i];
+		const struct jd_rec *c = &jd_recs[e->to];
+		int base = 0;
+
+		if (!e->flat || c->taint)
+			continue;
+		for (k = 0; k < c->nkeys; k++) {
+			all[nk] = c->keys[k];
+			all[nk++].pre = jd_join(e, c->keys[k].pre, &base) << 1 | e->from_union;
+		}
+	}
+	qsort(all, (size_t) nk, sizeof *all, jd_cmp);
+	for (i = 0, j = 0; i < nk; i = k) {
+		int union_only = all[i].pre & 1;
+
+		for (k = i + 1; k < nk && jd_cmp(&all[i], &all[k]) == 0; k++)
+			union_only &= all[k].pre & 1;
+		if (k - i > 1 && !union_only)
+			bad = 1;
+		all[j++] = all[i];
+	}
+	if (all != d->keys)
+		jd_put(d->keys);
+	d->keys = all;
+	d->nkeys = j;
+	return bad;
+}
+
+/* Pop one strongly connected part. Every node it reaches outside the
+ * part has finished, so every declaration order gives the same result. */
+static void jd_finish(int root)
+{
+	int m, members = -1, i, cyc = 0, dup = 0, part = root + 1;
+
+	do {
+		m = jd_stack;
+		jd_stack = jd_recs[m].next;
+		jd_recs[m].on_stack = 0;
+		jd_recs[m].part = part;
+		jd_recs[m].next = members;
+		members = m;
+	} while (m != root);
+	for (m = members; m >= 0; m = jd_recs[m].next)
+		for (i = 0; i < jd_recs[m].nedges; i++)
+			if (jd_recs[jd_recs[m].edges[i].to].part == part)
+				cyc = 1;
+	for (m = members; m >= 0; m = jd_recs[m].next)
+		jd_recs[m].taint = (unsigned char) cyc;
+	for (m = members; m >= 0; m = jd_recs[m].next) {
+		struct jd_rec *d = &jd_recs[m];
+
+		for (i = 0; i < d->nedges; i++) {
+			const struct jd_rec *c = &jd_recs[d->edges[i].to];
+
+			if (c->part != part) {
+				d->taint |= c->taint;
+				dup |= c->dup;
+			}
+		}
+		dup |= jd_merge(d);
+	}
+	for (m = members; m >= 0; m = jd_recs[m].next) {
+		struct jd_rec *d = &jd_recs[m];
+
+		for (i = 0; i < d->nedges; i++) {
+			struct jd_rec *c = &jd_recs[d->edges[i].to];
+
+			if (d->edges[i].flat && c->part != part && --c->parents == 0)
+				jd_release(c);
+		}
+		jd_put(d->edges);
+		d->edges = NULL;
+		d->nedges = 0;
+		d->dup = (unsigned char) dup;
+	}
+	for (m = members; m >= 0; m = jd_recs[m].next)
+		if (jd_recs[m].taint || dup || jd_recs[m].parents == 0)
+			jd_release(&jd_recs[m]);
+}
+
+static void jd_open(int r, int up)
+{
+	jd_recs[r].index = jd_recs[r].low = ++jd_count;
+	jd_recs[r].next = jd_stack;
+	jd_recs[r].on_stack = 1;
+	jd_recs[r].up = up;
+	jd_stack = r;
+}
+
+/* Depth first without recursion: a long flatten chain would otherwise
+ * leave a stack frame per struct resident. */
+static void jd_visit(int r)
+{
+	jd_open(r, -1);
+	while (r >= 0) {
+		struct jd_rec *d = &jd_recs[r];
+		int up = d->up;
+
+		if (d->at < d->nedges) {
+			int to = d->edges[d->at++].to;
+
+			if (jd_recs[to].index == 0) {
+				jd_open(to, r);
+				r = to;
+			} else if (jd_recs[to].on_stack && jd_recs[to].index < d->low) {
+				d->low = jd_recs[to].index;
+			}
+			continue;
+		}
+		if (d->low == d->index)
+			jd_finish(r);
+		if (up >= 0 && jd_recs[r].low < jd_recs[up].low)
+			jd_recs[up].low = jd_recs[r].low;
+		r = up;
+	}
+}
+
+static void jd_root(struct node *n)
+{
+	int i;
+
+	if (!jd_walked(n))
+		return;
+	jd_rec_of(n);
+	if (n->n.which == Node__struct)
+		for (i = 0; i < capn_len(n->n._struct.fields); i++)
+			if (n->fields[i].group != NULL)
+				jd_root(n->fields[i].group);
+}
+
+void json_dup_walk(struct node *files)
+{
+	struct node *f, *n;
+	int i;
+
+	for (f = files; f != NULL; f = f->next)
+		if (reflect_file_enabled(f))
+			for (n = f->file_nodes; n != NULL; n = n->next_file_node)
+				jd_root(n);
+	if (jd_nrecs == 0)
+		return;
+	jd_pfx_add("", NULL, 0);
+	for (i = 0; i < jd_nrecs; i++)
+		jd_read(i);
+	jd_stack = -1;
+	for (i = 0; i < jd_nrecs; i++)
+		if (jd_recs[i].index == 0)
+			jd_visit(i);
+	for (i = 0; i < jd_nrecs; i++)
+		jd_recs[i].n->json_dup = jd_recs[i].dup ? JD_REPEATED : JD_CLEAN;
+	for (i = 0; i < jd_npfx; i++)
+		jd_put(jd_pfx[i].own);
+	jd_put(jd_pfx);
+	jd_put(jd_recs);
+	if (jd_live != 0) {
+		fprintf(stderr, "repeated key walk kept %ld blocks\n", jd_live);
+		exit(2);
+	}
+	while (jd_maps != NULL) {
+		struct jd_map *m = jd_maps;
+
+		jd_maps = m->next;
+#ifdef _WIN32
+		VirtualFree(m, 0, MEM_RELEASE);
+#else
+		munmap(m, m->size);
+#endif
+	}
+	memset(jd_free, 0, sizeof jd_free);
+	jd_recs = NULL;
+	jd_pfx = NULL;
+	jd_nrecs = jd_caprecs = jd_npfx = jd_cappfx = jd_count = 0;
+}
+
+static int json_dup_node(struct node *n)
+{
+	return n->json_dup == JD_REPEATED;
+}
+
 static void emit_struct_forward(struct str *out, struct node *n, int group) {
 	if (group) {
 		str_addf(out, "static const struct capn_dyn_struct capn_dyn_g%" PRIx64 ";\n", n->n.id);
@@ -422,6 +1051,10 @@ static void emit_struct(struct str *src, struct node *n, int group) {
 	struct str fields = STR_INIT;
 	int i, nf = capn_len(n->n._struct.fields);
 	const char *name = n->n.displayName.str + n->n.displayNamePrefixLength;
+	/* A struct with repeated keys keeps the base names: an empty name
+	 * stays unset. Encode and decode reject it, and a path that reaches
+	 * it without that check reads it as the base did. */
+	int dup = json_dup_node(n);
 
 	/* Schema order, which is ordinal order: C++ prints fields in it. */
 	for (i = 0; i < nf; i++) {
@@ -476,7 +1109,8 @@ static void emit_struct(struct str *src, struct node *n, int group) {
 			}
 		}
 
-		if (find_anno(f->f.annotations, JSON_NAME_ID, &ann) && anno_text(&ann, &jt)) {
+		if (find_anno(f->f.annotations, JSON_NAME_ID, &ann) && anno_text(&ann, &jt) &&
+		    (jt.len > 0 || !dup)) {
 			add_cstr(&jnbuf, jt.str, jt.len);
 			jname = jnbuf.str;
 		}
@@ -535,7 +1169,7 @@ static void emit_struct(struct str *src, struct node *n, int group) {
 			has_disc = 1;
 		if (has_disc) {
 			struct Annotation disc = ann;
-			if (anno_field_text(&disc, 0, &jt, &set) && set && jt.len > 0) {
+			if (anno_field_text(&disc, 0, &jt, &set) && set && (jt.len > 0 || !dup)) {
 				add_cstr(&dname, jt.str, jt.len);
 				dn = dname.str;
 			} else if (gf && find_anno(gf->f.annotations, JSON_FLATTEN_ID, &ann)) {
@@ -543,15 +1177,16 @@ static void emit_struct(struct str *src, struct node *n, int group) {
 				dn = dname.str;
 			}
 			set = 0;
-			if (anno_field_text(&disc, 1, &jt, &set) && set && jt.len > 0) {
+			if (anno_field_text(&disc, 1, &jt, &set) && set && (jt.len > 0 || !dup)) {
 				add_cstr(&dval, jt.str, jt.len);
 				dv = dval.str;
 			}
 		}
-		str_addf(src, ", 0x%" PRIx64 "ull, %u, %u, %u, %" PRIu32 "u, %d, capn_dyn_f%" PRIx64 ", %s, %s, %d};\n\n",
+		str_addf(src, ", 0x%" PRIx64 "ull, %u, %u, %u, %" PRIu32 "u, %d, "
+		         "capn_dyn_f%" PRIx64 ", %s, %s, %d, %d};\n\n",
 				n->n.id, (unsigned) n->n._struct.dataWordCount, (unsigned) n->n._struct.pointerCount,
 				(unsigned) n->n._struct.discriminantCount, (uint32_t) n->n._struct.discriminantOffset,
-				nf, n->n.id, dn, dv, has_disc);
+				nf, n->n.id, dn, dv, has_disc, dup ? 1 : 0);
 		str_release(&dname);
 		str_release(&dval);
 	}
@@ -564,6 +1199,7 @@ static void emit_enum(struct str *src, struct node *n) {
 	int any_json = 0;
 	const char *name = n->n.displayName.str + n->n.displayNamePrefixLength;
 	struct str jnames = STR_INIT;
+	int dup = json_dup_node(n);
 
 	str_addf(src, "static const char *const capn_dyn_e%" PRIx64 "[] = {\n", n->n.id);
 	for (i = 0; i < ne; i++) {
@@ -575,7 +1211,8 @@ static void emit_enum(struct str *src, struct node *n) {
 		add_cstr(src, e.name.str, e.name.len);
 		str_addf(src, ",\n");
 		str_addf(&jnames, "\t");
-		if (find_anno(e.annotations, JSON_NAME_ID, &ann) && anno_text(&ann, &jt)) {
+		if (find_anno(e.annotations, JSON_NAME_ID, &ann) && anno_text(&ann, &jt) &&
+		    (jt.len > 0 || !dup)) {
 			add_cstr(&jnames, jt.str, jt.len);
 			any_json = 1;
 		} else {
@@ -590,6 +1227,7 @@ static void emit_enum(struct str *src, struct node *n) {
 		str_addf(src, "static const char *const capn_dyn_ej%" PRIx64 "[] = {\n%s};\n",
 		         n->n.id, jnames.str);
 	}
+	ne = dup ? -ne : ne;
 	str_addf(src, "const struct capn_dyn_enum %s_dyn = {", n->name.str);
 	add_cstr(src, name, (int) strlen(name));
 	if (any_json)

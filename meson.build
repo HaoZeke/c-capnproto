@@ -665,6 +665,26 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'CAPNP_SOURCE_ROOT': meson.project_source_root(),
       },
     )
+    test(
+      'json-dup-gen',
+      find_program('sh', native: true),
+      args: [
+        meson.project_source_root() / 'scripts' / 'check-json-dup-gen.sh',
+        capnp_host.full_path(),
+        capnpc_codegen.full_path(),
+      ],
+      timeout: 180,
+    )
+    test(
+      'json-arena-pages',
+      find_program('sh', native: true),
+      args: [
+        meson.project_source_root() / 'scripts' / 'check-json-arena.sh',
+        capnp_host.full_path(),
+        capnpc_codegen.full_path(),
+      ],
+      timeout: 180,
+    )
 
 
     # --- live-peer RPC interop: this vat against capnp-C++ -----------

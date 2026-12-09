@@ -2717,6 +2717,11 @@ int main() {
 
 	root.p = capn_getp(capn_root(&capn), 0, 1);
 	read_CodeGeneratorRequest(&req, root);
+	schema_must_read(root.p);
+	if (root.p.type == CAPN_NULL) {
+		fprintf(stderr, "schema read failed\n");
+		return 1;
+	}
 
 	for (i = 0; i < capn_len(req.nodes); i++) {
 		n = calloc(1, sizeof(*n));
@@ -2815,6 +2820,8 @@ int main() {
 
 		free(display_name);
 	}
+
+	json_dup_walk(all_files);
 
 	for (i = 0; i < capn_len(req.requestedFiles); i++) {
 		struct CodeGeneratorRequest_RequestedFile file_req;

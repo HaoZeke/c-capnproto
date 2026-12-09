@@ -635,10 +635,30 @@ static void text_escape(struct sb *b, const char *p, int len, int binary)
 static void text_struct(struct sb *b, const struct capn_dyn_struct *s, capn_ptr st,
                         const struct frame *fr);
 
+/* The magnitude of n. INT_MIN has none and counts 0, so no name
+ * matches, and the reader reports the descriptor as malformed. */
+static int enum_count(const struct capn_dyn_enum *en)
+{
+	unsigned m = en->n < 0 ? 0u - (unsigned) en->n : (unsigned) en->n;
+	return (int) (m & (unsigned) INT_MAX);
+}
+
+static int enum_bad(const struct capn_dyn_enum *en)
+{
+	return en != NULL && en->n == INT_MIN;
+}
+
+static int enum_dup(const struct capn_dyn_enum *en)
+{
+	return en->n < 0;
+}
+
 static void text_enum(struct sb *b, const struct capn_dyn_enum *e, uint64_t v)
 {
-	if (e != NULL && v < (uint64_t) e->n && e->names[v] != NULL) {
+	if (e != NULL && v < (uint64_t) enum_count(e) && e->names[v] != NULL) {
 		sb_str(b, e->names[v]);
+	} else if (enum_bad(e)) {
+		b->err = 1;
 	} else {
 		sb_str(b, "(");
 		sb_int(b, CAPN_DYN_UINT16, v);
@@ -1071,6 +1091,19 @@ static void json_struct(struct jctx *j, const struct capn_dyn_struct *s, capn_pt
 static void json_value(struct jctx *j, const struct capn_dyn_type *t,
                        const struct frame *fr, struct dv *v);
 
+static int jtype_dup(const struct capn_dyn_type *t)
+{
+	if (t->kind == CAPN_DYN_STRUCT && t->st != NULL && t->st->json_dup)
+		return 1;
+	if (t->kind == CAPN_DYN_ENUM && t->en != NULL && enum_dup(t->en))
+		return 1;
+	return 0;
+}
+static int jparam_dup(const struct capn_dyn_field *f, const struct capn_dyn_type *rt)
+{
+	return f->type.kind == CAPN_DYN_PARAM && rt->kind == CAPN_DYN_ENUM &&
+	    rt->en != NULL && enum_dup(rt->en);
+}
 static void json_float(struct sb *b, double d)
 {
 	if (isnan(d)) {
@@ -1112,7 +1145,7 @@ static void json_value(struct jctx *j, const struct capn_dyn_type *t,
 		break;
 	case CAPN_DYN_ENUM: {
 		const char *en = NULL;
-		if (t->en != NULL && v->bits < (uint64_t) t->en->n) {
+		if (t->en != NULL && v->bits < (uint64_t) enum_count(t->en)) {
 			if (t->en->json_names != NULL && t->en->json_names[v->bits] != NULL)
 				en = t->en->json_names[v->bits];
 			else
@@ -1120,6 +1153,8 @@ static void json_value(struct jctx *j, const struct capn_dyn_type *t,
 		}
 		if (en != NULL)
 			json_escape(b, en, (int) strlen(en));
+		else if (enum_bad(t->en))
+			b->err = 1;
 		else
 			sb_int(b, CAPN_DYN_UINT16, v->bits);
 		break;
@@ -1148,12 +1183,15 @@ static void json_value(struct jctx *j, const struct capn_dyn_type *t,
 		const struct capn_dyn_type *et = resolve(t->elem, &efr);
 		capn_resolve(&list);
 		n = capn_ptr_len(list);
+		j->b->err |= n > 0 && jtype_dup(et);
 		sb_str(b, "[");
-		for (i = 0; i < n; i++) {
-			if (i)
-				sb_str(b, j->comma);
-			get_elem_value(list, et, i, &ev);
-			json_value(j, et, efr, &ev);
+		if (!j->b->err) {
+			for (i = 0; i < n; i++) {
+				if (i)
+					sb_str(b, j->comma);
+				get_elem_value(list, et, i, &ev);
+				json_value(j, et, efr, &ev);
+			}
 		}
 		sb_str(b, "]");
 		break;
@@ -1178,6 +1216,11 @@ static const char *json_key(const struct capn_dyn_field *f)
 	return f->json_name != NULL ? f->json_name : f->name;
 }
 
+static int json_is_key(const struct capn_dyn_struct *s, const struct capn_dyn_field *f)
+{
+	return !f->json_flatten &&
+	    (f->discriminant == CAPN_DYN_NO_DISCRIMINANT || s->json_disc_value == NULL);
+}
 static void json_escape_prefixed(struct sb *b, const char *prefix, const char *name)
 {
 	size_t np = prefix != NULL ? strlen(prefix) : 0;
@@ -1312,7 +1355,10 @@ static int json_emit_field(struct jctx *j, const struct capn_dyn_struct *s, capn
 		json_struct(j, rt->st, v.p, fr);
 	else if (rt->kind == CAPN_DYN_DATA && f->json_data != 0)
 		json_data_value(j, &v, f->json_data);
-	else
+	else if (jparam_dup(f, rt)) {
+		j->b->err = 1;
+		return first;
+	} else
 		json_value(j, rt, ffr, &v);
 	return 0;
 }
@@ -1331,7 +1377,7 @@ static int json_fields(struct jctx *j, const struct capn_dyn_struct *s, capn_ptr
 	u = active_union_field(s, st);
 	if (u == NULL)
 		return first;
-	if (s->json_has_disc && s->json_disc_name != NULL && s->json_disc_name[0] != '\0') {
+	if (s->json_has_disc && s->json_disc_name != NULL) {
 		struct dv tag;
 		const struct capn_dyn_type text = {.kind = CAPN_DYN_TEXT};
 		if (!first)
@@ -1354,6 +1400,8 @@ static int json_fields(struct jctx *j, const struct capn_dyn_struct *s, capn_ptr
 static void json_struct(struct jctx *j, const struct capn_dyn_struct *s, capn_ptr st,
                         const struct frame *fr)
 {
+	if (s->json_dup)
+		j->b->err = 1;
 	sb_str(j->b, "{");
 	json_fields(j, s, st, fr, NULL, 1);
 	sb_str(j->b, "}");
@@ -1520,7 +1568,7 @@ static int json_count_fields(const struct capn_dyn_struct *s, capn_ptr st,
 	u = active_union_field(s, st);
 	if (u == NULL)
 		return n;
-	if (s->json_has_disc && s->json_disc_name != NULL && s->json_disc_name[0] != '\0')
+	if (s->json_has_disc && s->json_disc_name != NULL)
 		n++;
 	if (s->json_has_disc && u->type.kind == CAPN_DYN_VOID)
 		return n;
@@ -1590,6 +1638,8 @@ static int json_fill_one(const struct capn_dyn_struct *s, capn_ptr st,
 		j.comma = ",";
 		json_data_value(&j, &v, f->json_data);
 		val = piece_from_sb(&b);
+	} else if (jparam_dup(f, rt)) {
+		return -1;
 	} else {
 		val = json_pretty_value(rt, ffr, &v, sub_indent, child_multi, 1);
 	}
@@ -1614,7 +1664,7 @@ static int json_fill_fields(const struct capn_dyn_struct *s, capn_ptr st,
 	u = active_union_field(s, st);
 	if (u == NULL)
 		return 0;
-	if (s->json_has_disc && s->json_disc_name != NULL && s->json_disc_name[0] != '\0') {
+	if (s->json_has_disc && s->json_disc_name != NULL) {
 		struct dv tag;
 		struct piece val;
 		const struct capn_dyn_type text = {.kind = CAPN_DYN_TEXT};
@@ -1646,6 +1696,8 @@ static struct piece json_pretty_list(const struct capn_dyn_type *t, const struct
 	n = capn_ptr_len(list);
 	if (n < 0)
 		n = 0;
+	if (n > 0 && jtype_dup(et))
+		return piece_fail();
 	sub = indent + (n > 1);
 	if (n > 0) {
 		elems = (struct piece *) calloc((size_t) n, sizeof *elems);
@@ -1694,6 +1746,8 @@ static struct piece json_pretty_struct(const struct capn_dyn_struct *s, capn_ptr
 	int child = 0, at = 0;
 	struct piece *elems = NULL;
 	struct piece body;
+	if (s->json_dup)
+		return piece_fail();
 
 	if (n > 0) {
 		elems = (struct piece *) calloc((size_t) n, sizeof *elems);
@@ -1717,7 +1771,7 @@ char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st, int flags)
 	if ((flags & CAPN_DYN_COMPACT) == 0) {
 		struct piece p;
 		int multi = 0;
-		p = json_pretty_struct(s, st, NULL, 0, &multi, 0);
+		p = json_pretty_struct(s, st, &(struct frame){NULL, 0, NULL}, 0, &multi, 0);
 		return p.s;
 	}
 	memset(&b, 0, sizeof b);
@@ -2691,10 +2745,12 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 	}
 	case CAPN_DYN_ENUM: {
 		int i;
+		if (enum_bad(t->en))
+			return berr(b, n, "malformed enum descriptor");
 		if (!b->json && n->kind != V_IDENT)
 			return berr(b, n, "expected an enumerant name");
 		if ((n->kind == V_STR || n->kind == V_IDENT) && t->en != NULL) {
-			for (i = 0; i < t->en->n; i++) {
+			for (i = 0; i < enum_count(t->en); i++) {
 				const char *jn = t->en->json_names != NULL ? t->en->json_names[i] : NULL;
 				/* JSON keeps only $Json.name. Text still accepts both spellings. */
 				if (b->json && jn != NULL) {
@@ -2841,6 +2897,8 @@ static int build_list(struct bctx *b, struct capn_segment *seg, const struct cap
 	}
 	if (list.type == CAPN_NULL)
 		return berr(b, n, "could not allocate the list");
+	if (b->json && cnt > 0 && jtype_dup(et))
+		return berr(b, NULL, "duplicate JSON key");
 
 	for (i = 0; i < cnt; i++) {
 		const struct vnode *el = n->v[i];
@@ -3037,7 +3095,6 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
                         const struct vnode *val)
 {
 	uint64_t bits = 0;
-	(void) s;
 
 	switch (rt->kind) {
 	case CAPN_DYN_VOID:
@@ -3116,6 +3173,8 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
 	case CAPN_DYN_PARAM:
 		return berr(b, val, "field %s cannot be set from text or JSON", f->name);
 	default:
+		if (b->json && jparam_dup(f, rt))
+			return berr(b, NULL, "duplicate JSON key");
 		if (parse_scalar(b, rt, val, &bits) != 0)
 			return -1;
 		(void) fr;
@@ -3156,7 +3215,7 @@ static int jfind(const struct capn_dyn_struct *s, const struct frame *fr,
 		const struct capn_dyn_field *f = &s->fields[i];
 		const struct frame *ffr = fr;
 		const struct capn_dyn_type *rt = resolve(&f->type, &ffr);
-		if (f->json_flatten)
+		if (!json_is_key(s, f))
 			continue;
 		if (strcmp(json_key(f), key) == 0) {
 			if (h->n >= 8)
@@ -3523,6 +3582,8 @@ static int fill_struct(struct bctx *b, const struct capn_dyn_struct *s,
 		}
 		return 0;
 	}
+	if (b->json && s->json_dup)
+		return berr(b, NULL, "duplicate JSON key");
 
 	/* Keys stay in order. A tag clears its member, so a value written
 	 * earlier in the object is wiped. A union value waits for its tag. */

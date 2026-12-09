@@ -38,6 +38,8 @@ struct node {
 	struct node *file_nodes, *next_file_node;
 	/* A method's own parameter or result struct, named for $C.rpcstubs. */
 	int rpc_struct;
+	/* 0 until json_dup_walk, then JD_CLEAN or JD_REPEATED (reflectgen.c). */
+	int json_dup;
 	struct str name;
 	struct field *fields;
 };

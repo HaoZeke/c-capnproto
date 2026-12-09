@@ -75,3 +75,65 @@ struct BoxU {
   box @0 :InnerU $Json.flatten();
   n @1 :Int32;
 }
+
+struct TwoEmpty {
+  a @0 :UInt32 $Json.name("");
+  b @1 :UInt32 $Json.name("");
+}
+
+struct TwoK {
+  a @0 :UInt32 $Json.name("k");
+  b @1 :UInt32 $Json.name("k");
+}
+
+struct ValK $Json.discriminator(valueName = "k") {
+  keep @0 :UInt32 $Json.name("k");
+  union {
+    n @1 :UInt32;
+    t @2 :Text;
+  }
+}
+
+struct BothEmpty $Json.discriminator(name = "", valueName = "") {
+  union {
+    n @0 :UInt32;
+    t @1 :Text;
+  }
+}
+
+struct NamedVal $Json.discriminator(name = "kind", valueName = "payload") {
+  union {
+    n @0 :UInt32;
+    t @1 :Text;
+  }
+}
+
+struct MemberKey $Json.discriminator(valueName = "v") {
+  keep @0 :UInt32 $Json.name("k");
+  union {
+    arm @1 :UInt32 $Json.name("k");
+    other @2 :Text;
+  }
+}
+
+enum BothEmptyHue {
+  a @0 $Json.name("");
+  b @1 $Json.name("");
+}
+
+struct BothEmptyHueBox {
+  hue @0 :BothEmptyHue;
+}
+
+struct FlatBoth {
+  u :union $Json.flatten() $Json.discriminator(name = "", valueName = "") {
+    n @0 :UInt32;
+    t @1 :Text;
+  }
+}
+
+struct RecEmpty {
+  next @0 :RecEmpty;
+  a @1 :UInt32 $Json.name("");
+  b @2 :UInt32 $Json.name("");
+}
