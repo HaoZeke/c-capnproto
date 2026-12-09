@@ -14,7 +14,7 @@ jobs:
     outputs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
@@ -35,7 +35,7 @@ jobs:
       - name: Install meson ninja
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: Install capnproto, xz, and autotools
-        run: sudo apt-get update && sudo apt-get install -y capnproto xz-utils autoconf automake libtool pkg-config g++ make
+        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev xz-utils autoconf automake libtool pkg-config g++ make
       - name: Configure
         run: meson setup build -Dbuildtype=release -Denable_tests=enabled -Dfuzz=true
       - name: Build
@@ -153,7 +153,7 @@ jobs:
   autotools:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
@@ -173,7 +173,7 @@ jobs:
   cmake:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Versions agree with the tag
@@ -202,7 +202,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
@@ -233,7 +233,7 @@ jobs:
     name: downstream consumption
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
@@ -249,7 +249,7 @@ jobs:
     name: live capnp-C++ RPC peer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false

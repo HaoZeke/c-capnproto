@@ -9,7 +9,7 @@
 static int fails;
 static void bad(const char *s) { fprintf(stderr, "fail %s\n", s); fails++; }
 static capn_ptr nul(void) { capn_ptr z; memset(&z, 0, sizeof z); return z; }
-static void putw(char *p, uint64_t v) {
+static void put_word(char *p, uint64_t v) {
 	uint64_t x = capn_flip64(v); memcpy(p, &x, 8);
 }
 static int isa(const char *p, int n, unsigned char v) {
@@ -137,34 +137,34 @@ static void wire(const char *name, void (*fill)(char *), int n, int nest,
 	capn_free(&c);
 }
 static void far_fill(char *p) {
-	putw(p, fp(0, 8, 0)); putw(p + 8, sp(0, 1, 0));
+	put_word(p, fp(0, 8, 0)); put_word(p + 8, sp(0, 1, 0));
 	memset(p + 16, 0xa5, 8); memset(p + 24, 0x5a, 8);
 }
 static void dbl_fill(char *p) {
-	putw(p, fp(0, 8, 1)); putw(p + 8, fp(0, 24, 0)); putw(p + 16, sp(0, 1, 0));
+	put_word(p, fp(0, 8, 1)); put_word(p + 8, fp(0, 24, 0)); put_word(p + 16, sp(0, 1, 0));
 	memset(p + 24, 0xa5, 8); memset(p + 32, 0x5a, 8);
 }
 static void pad_fill(char *p) {
-	putw(p, fp(0, 8, 0)); putw(p + 8, fp(0, 16, 1));
-	putw(p + 16, fp(0, 32, 0)); putw(p + 24, sp(0, 1, 0));
+	put_word(p, fp(0, 8, 0)); put_word(p + 8, fp(0, 16, 1));
+	put_word(p + 16, fp(0, 32, 0)); put_word(p + 24, sp(0, 1, 0));
 	memset(p + 32, 0xa5, 8); memset(p + 40, 0x5a, 8);
 }
 static void deep_fill(char *p) {
 	int i;
-	for (i = 0; i < 63; i++) putw(p + 8 * i, sp(0, 0, 1));
-	putw(p + 63 * 8, fp(0, 64 * 8, 0));
-	putw(p + 64 * 8, fp(0, 65 * 8, 1));
-	putw(p + 65 * 8, fp(0, 67 * 8, 0));
-	putw(p + 66 * 8, sp(0, 1, 0));
+	for (i = 0; i < 63; i++) put_word(p + 8 * i, sp(0, 0, 1));
+	put_word(p + 63 * 8, fp(0, 64 * 8, 0));
+	put_word(p + 64 * 8, fp(0, 65 * 8, 1));
+	put_word(p + 65 * 8, fp(0, 67 * 8, 0));
+	put_word(p + 66 * 8, sp(0, 1, 0));
 	memset(p + 67 * 8, 0xa5, 8); memset(p + 68 * 8, 0x5a, 8);
 }
 static void rej_fill(char *p) {
-	putw(p, lp(0, 7, 1)); putw(p + 8, (2ull << 2) | (1ull << 32));
+	put_word(p, lp(0, 7, 1)); put_word(p + 8, (2ull << 2) | (1ull << 32));
 	memset(p + 16, 0xa5, 8); memset(p + 24, 0x5a, 8);
 }
 static void null_fill(char *p) {
-	putw(p, lp(0, 7, 1)); putw(p + 8, (1ull << 2) | (1ull << 48));
-	putw(p + 16, fp(0, 24, 0)); putw(p + 24, sp(0, 1, 0));
+	put_word(p, lp(0, 7, 1)); put_word(p + 8, (1ull << 2) | (1ull << 48));
+	put_word(p + 16, fp(0, 24, 0)); put_word(p + 24, sp(0, 1, 0));
 	memset(p + 32, 0xa5, 8); memset(p + 40, 0x5a, 8);
 }
 static void reject_row(void) {
@@ -273,7 +273,7 @@ static void short_row(int data, int ptrs, int ptrnext, const char *name) {
 	if (next != r.seg->data + r.seg->len) bad(name);
 	if (ptrnext) {
 		off = (int) ((sec.data - (next + 8)) / 8);
-		putw(next, ((uint64_t) ((uint32_t) off & 0x3fffffffu) << 2) | (1ull << 32));
+		put_word(next, ((uint64_t) ((uint32_t) off & 0x3fffffffu) << 2) | (1ull << 32));
 	} else {
 		memset(next, 0xa5, 8);
 	}
@@ -303,8 +303,8 @@ static void excess_row(int data, int sp, const char *name) {
 	child = capn_new_struct(r.seg, 8, 0); memset(child.data, 0xb6, 8);
 	src = capn_new_struct(r.seg, 0, sp); capn_setp(src, 0, child);
 	tag = capn_new_struct(r.seg, 24, 0).data;
-	putw(tag, (2ull << 2) | (1ull << 32)); memset(tag + 8, 0xc3, 8);
-	slot = el.data + data + 8; off = (int) ((tag - slot - 8) / 8); putw(slot, lp(off, 7, 1));
+	put_word(tag, (2ull << 2) | (1ull << 32)); memset(tag + 8, 0xc3, 8);
+	slot = el.data + data + 8; off = (int) ((tag - slot - 8) / 8); put_word(slot, lp(off, 7, 1));
 	if (capn_setp(list, 0, src) || capn_flip64(*(uint64_t *)(capn_getp(list, 0, 0).data + data + 8))) bad(name);
 	capn_free(&c);
 }

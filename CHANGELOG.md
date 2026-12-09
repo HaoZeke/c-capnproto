@@ -199,6 +199,13 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   `.pc` file lacked `codegen`; `make dist` failed and the tarball lacked
   files; `.travis.yml` was dead and is removed.
 
+## [0.4.3] - 2026-12-09
+
+### Fixed
+
+- Renamed static `putw` helper in `tests/zero-overwrite-test.c` to `put_word` to avoid macOS `<stdio.h>` collision.
+- Added `libcapnp-dev` to release workflow and updated pinned GitHub Actions SHAs.
+
 ## [0.4.2] - 2026-11-21
 
 ### Added
