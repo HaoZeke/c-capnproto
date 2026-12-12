@@ -46,6 +46,10 @@ html_theme_options = {
         {"title": "Tutorial", "url": "tutorial", "summary": "AddressBook write and read"},
         {"title": "Usage", "url": "usage", "summary": "capnpc-c and the C runtime"},
         {"title": "Wire", "url": "wire", "summary": "Schema-order, packed, canonical"},
+        {"title": "RPC", "url": "rpc", "summary": "Levels 1 through 4"},
+        {"title": "Reference", "url": "reference", "summary": "Public functions and limits"},
+        {"title": "Parity", "url": "parity", "summary": "Cap'n Proto 1.4.0 coverage"},
+        {"title": "Contributing", "url": "contributing", "summary": "Tests, codegen, versions"},
         {
             "title": "Ecosystem",
             "children": [

@@ -13,104 +13,55 @@ From a source checkout, after =meson compile -C build=:
 $ capnp compile -Icompiler -o./build/capnpc-c tests/addressbook.capnp
 #+end_src
 
-That writes =addressbook.capnp.c= / =.h= next to the schema. Generated
-headers =#include "c.capnp.h"=. Link =lib/capn.c=, =lib/capn-malloc.c=,
-=lib/capn-stream.c=.
+That writes =addressbook.capnp.c= and =addressbook.capnp.h= next to
+the schema. Generated headers include =<capnp_c.h>=.
+The installed library =libcapnp_c= contains =lib/capn.c= and
+=lib/capn-malloc.c=. It also contains =lib/capn-stream.c= and
+=lib/capn-rpc.c=. =lib/capn-dyn.c= and the RPC schema objects are in
+that library too. A program that only encodes can compile the first
+three files and skip the RPC and reflection objects.
 
 * Schema
 
-#+begin_src capnp
-using C = import "/c.capnp";
-$C.fieldgetset;
-
-struct Person {
-  id @0 :UInt32;
-  name @1 :Text;
-  email @2 :Text;
-  phones @3 :List(PhoneNumber);
-  employment :union {
-    unemployed @4 :Void;
-    employer @5 :Text;
-    school @6 :Text;
-    selfEmployed @7 :Void;
-  }
-}
-
-struct AddressBook {
-  people @0 :List(Person);
-}
-#+end_src
+The file is =tests/addressbook.capnp=. It imports =/c.capnp= and sets
+=$C.fieldgetset=. =Person= has =id= and =name=. It also has =email=
+and a list of =PhoneNumber=. The =employment= union is the last field.
+=AddressBook= holds a list
+of =Person=. =scripts/regen-generated.sh= compiles this schema, and
+the checked-in =tests/addressbook.capnp.c= is what the quickstart links.
 
 * Write
 
-Zero-init optional pointer fields. Call =capn_set_root= after
-=write_*= or the framed bytes are a legal *empty* message.
+Zero optional pointer fields before =write_*=.
+Call =capn_set_root= after =write_*=.
+Without that call the framed bytes are a legal empty message.
+The program is =examples/quickstart/main.c=, and Meson runs it as
+=doc-quickstart=.
 
-#+begin_src c
-static capn_text txt(const char *s) {
-  return (capn_text){.len = (int)strlen(s), .str = s, .seg = NULL};
-}
+#+INCLUDE: "../../examples/quickstart/main.c" src c
 
-struct capn c;
-capn_init_malloc(&c);
-struct capn_segment *cs = capn_root(&c).seg;
-
-struct Person p = {
-  .id = 17,
-  .name = txt("Firstname Lastname"),
-  .email = txt("username@domain.com"),
-};
-p.employment_which = Person_employment_school;
-p.employment.school = txt("of life");
-
-p.phones = new_Person_PhoneNumber_list(cs, 2);
-struct Person_PhoneNumber pn0 = {
-  .number = txt("123"), .type = Person_PhoneNumber_Type_work,
-};
-set_Person_PhoneNumber(&pn0, p.phones, 0);
-
-Person_ptr pp = new_Person(cs);
-write_Person(&p, pp);
-capn_set_root(&c, pp.p);
-
-uint8_t buf[4096];
-ssize_t sz = capn_write_mem(&c, buf, sizeof buf, 0);  /* unpacked */
-capn_free(&c);
-#+end_src
-
-Packed: pass =1= as the last argument of =capn_write_mem=. Those bytes
-=memcmp= official =capnp convert binary:packed= when the object order
-matches schema order.
+Packed encoding is the same write with a nonzero packed flag.
+=examples/doc/packed.c= rounds a =Person= through that flag and prints
+=packed=33 id=17=. Those bytes match =capnp convert binary:packed= when
+the object order matches schema order. See [[file:wire.org][wire]].
 
 * Read
 
-#+begin_src c
-struct capn rc;
-capn_init_mem(&rc, buf, sz, 0);
-Person_ptr rroot;
-rroot.p = capn_getp(capn_root(&rc), 0, 1);
-struct Person rp;
-read_Person(&rp, rroot);
-
-/* rp.id == 17 */
-/* rp.name.str / rp.name.len is "Firstname Lastname" */
-/* Person_has_name(rroot) is 1; a wire-null Text has has_=0 and get_ "" */
-
-struct Person_PhoneNumber rpn0;
-get_Person_PhoneNumber(&rpn0, rp.phones, 0);
-capn_free(&rc);
-#+end_src
+=capn_init_mem= copies the frame. =capn_getp(capn_root(&rc), 0, 1)= is
+the root struct. =read_Person= fills a C struct.
+=Person_has_name= is 1 when the wire pointer is set.
+A wire-null text field reports =has_= 0, and the getter returns the
+schema default. A text field whose schema stores no default returns
+an empty string.
+The strings point into the read session until =capn_free=.
 
 * Canonical form
 
-#+begin_src c
-struct capn canon;
-capn_init_malloc(&canon);
-if (capn_canonicalize(&c, &canon) == 0) {
-    /* one segment, no far pointers; empty struct B = -1 */
-}
-capn_free(&canon);
-#+end_src
+=examples/doc/canonical.c= rewrites the message with
+=capn_canonicalize= and also writes the flat form.
+It prints =canonical=56 flat=48 id=17=.
 
-=capn_canonicalize= =memcmp=s =capnp convert binary:canonical= on the
+#+INCLUDE: "../../examples/doc/canonical.c" src c
+
+=capn_canonicalize= matches =capnp convert binary:canonical= on the
 AddressBook fixture. See [[file:wire.org][wire]] for the layout rules.

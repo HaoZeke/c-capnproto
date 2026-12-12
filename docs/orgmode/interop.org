@@ -9,8 +9,9 @@
 - =capn_canonicalize= vs =capnp convert binary:canonical=
 - packed of those unpacked bytes vs =capnp convert binary:packed=
 
-Needs the =capnp= 1.0.2 binary. Meson registers the gtest only when
-=find_program('capnp')= succeeds.
+Meson registers the gtest only when =find_program('capnp')= succeeds.
+The workflow installs the distro =capnproto= package and does not pin
+a version. Reader and codec tests in the tree name Cap'n Proto C++ 1.4.0.
 
 * capnp-fortran goldens
 

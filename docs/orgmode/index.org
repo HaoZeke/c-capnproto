@@ -6,8 +6,10 @@ c-capnproto
 ===========
 
 Pure **C** runtime and ``capnpc-c`` for `Cap'n Proto
-<https://capnproto.org/>`_. Wire encode is byte-equivalent with
-official ``capnp`` 1.0.2 when objects are allocated in schema order.
+<https://capnproto.org/>`_. Schema-order encode matches ``capnp encode``
+of the ``capnp`` binary found at build time. Reader tests follow
+Cap'n Proto C++ 1.4.0. Text tests and JSON tests do too. See the
+parity page.
 #+end_export
 
 Sibling runtimes: [[https://capnp-fortran.rgoswami.me][capnp-fortran]]
@@ -16,8 +18,8 @@ and [[https://capnp-janet.rgoswami.me][capnp-janet]].
 #+begin_export rst
 .. warning::
 
-   Failed pointer hops are still ``CAPN_NULL``; check ``capn_ok``.
-   This is **not** C++ ``MessageReader`` throw-parity. See ``SECURITY.md``.
+   Failed pointer hops return ``CAPN_NULL``. Check ``capn_ok``.
+   C++ ``MessageReader`` throws on the same input. See ``SECURITY.md``.
 #+end_export
 
 * Install (shortest path)
@@ -31,49 +33,14 @@ $ meson test -C build
 
 * First message
 
-Schema is =tests/addressbook.capnp= (same shape as the C++ sample).
-Generate accessors, then write and read a =Person=:
+The schema is =tests/addressbook.capnp=.
+=examples/quickstart/main.c= writes a =Person= and reads it back.
+Meson runs that program as =doc-quickstart=.
+It prints =id=17 name=Firstname Lastname phones=2 school=of life=.
 
-#+begin_src console
-$ capnp compile -Icompiler -oc:build tests/addressbook.capnp
-#+end_src
+#+INCLUDE: "../../examples/quickstart/main.c" src c
 
-#+begin_src c
-#include "capnp_c.h"
-#include "addressbook.capnp.h"
-
-static capn_text txt(const char *s) {
-  return (capn_text){.len = (int)strlen(s), .str = s, .seg = NULL};
-}
-
-uint8_t buf[4096];
-struct capn c;
-capn_init_malloc(&c);
-
-struct Person p = {
-  .id = 17,
-  .name = txt("Firstname Lastname"),
-  .email = txt("username@domain.com"),
-};
-p.employment_which = Person_employment_school;
-p.employment.school = txt("of life");
-
-Person_ptr pp = new_Person(capn_root(&c).seg);
-write_Person(&p, pp);
-capn_set_root(&c, pp.p);   /* required; otherwise the message is empty */
-ssize_t sz = capn_write_mem(&c, buf, sizeof buf, 0);
-capn_free(&c);
-
-struct capn rc;
-capn_init_mem(&rc, buf, sz, 0);
-struct Person rp;
-Person_ptr rp_ptr = {.p = capn_getp(capn_root(&rc), 0, 1)};
-read_Person(&rp, rp_ptr);
-/* rp.id == 17, rp.name.str == "Firstname Lastname" */
-capn_free(&rc);
-#+end_src
-
-The full walk-through (phones list, union, packed, canonical) is the
+The walk-through (phones, union, packed, canonical) is the
 [[file:tutorial.org][tutorial]].
 
 * Documentation map
@@ -112,6 +79,30 @@ The full walk-through (phones list, union, packed, canonical) is the
 
       Official ``capnp`` CLI memcmp, fortran goldens, Janet peer.
 
+   .. grid-item-card:: RPC
+      :link: rpc
+      :link-type: doc
+
+      Levels 1 through 4. Stubs and an in-process call.
+
+   .. grid-item-card:: Reference
+      :link: reference
+      :link-type: doc
+
+      Every ``CAPN_EXPORT`` function. Limits and generated names.
+
+   .. grid-item-card:: Parity
+      :link: parity
+      :link-type: doc
+
+      Cap'n Proto 1.4.0 features, each marked from a test.
+
+   .. grid-item-card:: Contributing
+      :link: contributing
+      :link-type: doc
+
+      Layout, Meson tests, regeneration, versions.
+
 .. toctree::
    :maxdepth: 1
    :hidden:
@@ -121,4 +112,8 @@ The full walk-through (phones list, union, packed, canonical) is the
    usage
    wire
    interop
+   rpc
+   reference
+   parity
+   contributing
 #+end_export

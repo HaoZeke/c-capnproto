@@ -121,6 +121,14 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Added
 
+- The user guide and the API reference document the public library.
+  `scripts/check-api-docs.py` checks pinned sentences in
+  `docs/orgmode/reference.org` and `docs/orgmode/parity.org`. Guide
+  programs live under `examples/doc/`. `tests/setp-extent-test.c` pins
+  the quoted wire words. Meson test `cpp14-oracle` runs
+  `tests/cpp14-oracle-check.sh`. That script compares
+  `tests/cpp14-oracle.out` when Cap'n Proto 1.4.0 is installed.
+  Another capnp version exits 77.
 - `$C.reflect` and `lib/capn-dyn.h`: a descriptor per struct, group and
   enum (`<Name>_dyn`), with field access by name, union selection and
   setters, `capn_dyn_to_text` (`capnp decode --short`),
