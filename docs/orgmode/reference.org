@@ -517,6 +517,9 @@ Pointer defaults are stored on the field and returned by
 =capn_dyn_has= stays 0 while the wire pointer is null.
 Interface and =AnyPointer= fields stay opaque.
 A generic parameter stays opaque until a brand binds it.
+A generated enum whose =$Json= names repeat stores a negative =n=.
+The enumerant count is its magnitude.
+A struct whose JSON keys repeat has =json_dup= set to 1.
 
 =const struct capn_dyn_field *capn_dyn_find_field(const struct capn_dyn_struct *s, const char *name)=
 
@@ -576,11 +579,13 @@ integer. The field's width selects the conversion.
 
 Malloc a single-line text form, the same shape as =capnp decode --short=.
 Returns null when allocation fails. The caller frees the string.
+An enum descriptor whose =n= is =INT_MIN= is malformed and also returns null.
 
 =char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
 
 Malloc the multi-line text form, the same shape as =capnp decode=
 without =--short=. The caller frees the string.
+It returns null in the same cases as =capn_dyn_to_text=.
 
 =char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st, int flags)=
 
@@ -590,6 +595,10 @@ Malloc JSON in the shape of =capnp convert binary:json=.
 Non-finite floats are the strings =NaN= and =Infinity=.
 =-Infinity= is the third.
 The caller frees the string. Returns null on allocation failure.
+It also returns null when a struct it writes has repeated JSON keys.
+A list of such structs does too, unless the list is empty.
+So does an enum with repeated JSON names under a list or a bound generic parameter.
+A malformed enum descriptor does too.
 
 =int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *text, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 
@@ -605,6 +614,8 @@ Returns -1 and fills =err= when =err= is not null.
 Build a struct from JSON. The return and the =err= struct match
 =capn_dyn_from_text=.
 =capn_set_root= is still required.
+Repeated JSON keys fail with =duplicate JSON key= in the cases where
+=capn_dyn_to_json= returns null for them.
 
 JSON field names and flatten follow the annotation ids of
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.

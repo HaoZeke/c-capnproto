@@ -102,6 +102,7 @@ they accept. Interface and =AnyPointer= values stay opaque.
 |---------+--------+-----+------|
 | Schema text, one line and pretty | supported | =capn_dyn_from_text= and the two printers | tests/text-parse-parity-test.cpp |
 | JSON codec and =$Json= annotations | supported | names, flatten, discriminators, base64, hex | tests/json-parity-test.cpp |
+| Empty =$Json= names and repeated JSON keys | supported | an empty name is the empty key; repeated keys fail encode and decode | tests/json-ann-test.cpp |
 
 * C++ reader differences
 
