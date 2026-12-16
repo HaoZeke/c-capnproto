@@ -8,8 +8,29 @@ git clone --recurse-submodules https://github.com/HaoZeke/c-capnproto.git
 cd c-capnproto
 meson setup build
 meson compile -C build
-# plugin: build/capnpc-c   runtime: build/libcapnp.a (or shared)
+# plugin: build/capnpc-c
+# runtime: build/libcapnp_c.so (default) or build/libcapnp_c.a
 meson install -C build   # optional: put capnpc-c on PATH
+#+end_src
+
+The library target is =capnp_c=. Meson's default library type is
+shared, so the file is =libcapnp_c.so= with soversion 2.
+=-Ddefault_library=static= builds =libcapnp_c.a=.
+=-Denable_tests=enabled= builds the gtest suite and the guide programs.
+=-Dfuzz=true= adds the one-shot fuzz harnesses.
+CI on Linux uses both of those options. CI on Windows passes
+=-Denable_tests=disabled= and builds the library and =capnpc-c= only.
+
+A sanitizer build matches the CI job:
+
+#+begin_src sh
+meson setup build -Dbuildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Denable_tests=enabled
+#+end_src
+
+The s390x CI job is a cross build:
+
+#+begin_src sh
+meson setup build-s390x --cross-file cross/s390x.ini -Denable_tests=true
 #+end_src
 
 * CMake (optional)
@@ -22,13 +43,15 @@ delete the =gtest/= submodule.
 cmake -S . -B build-cmake
 cmake --build build-cmake
 cmake --install build-cmake
-ctest --test-dir build-cmake  # only if CMake found an installed GTest
+ctest --test-dir build-cmake
 #+end_src
 
-Tests are skipped when GTest is not installed. CMake and autotools run
-only =capn-test=, the one binary that needs no schema compiled at build
-time; use Meson for the full suite (the RPC, codec and =capnp= CLI
-interop programs).
+=capn-test= runs when GTest is found.
+CMake =ctest= also runs =rpc-schema-export-test=.
+It also runs =capn-public-exports= and =capn-public-exports-comment=.
+Autotools =make check= runs that same set.
+Meson runs the RPC programs and the codec programs.
+It also runs the =capnp= CLI interop programs.
 
 * Autotools
 
@@ -38,8 +61,50 @@ cd c-capnproto
 autoreconf -f -i -s
 ./configure
 make
-make check   # runs capn-test only; Meson runs the whole suite
+make check
 #+end_src
+
+* Install and consume
+
+Meson installs =capnpc-c= and the public headers.
+It also installs =libcapnp_c= and =c-capnproto.pc=.
+CMake installs that same set. Autotools does too.
+The schema directory and the CMake package files differ. The table is
+in the README section Install layout.
+
+=import "/c.capnp"= needs =-I= pointed at the directory that contains
+=c.capnp=. Meson and CMake install it under =share/c-capnproto=.
+Autotools installs it under =include/capnp=.
+
+A CMake consumer of a CMake install:
+
+#+begin_src cmake
+find_package(c_capnproto REQUIRED)
+target_link_libraries(app PRIVATE c_capnproto::capnp_c)
+#+end_src
+
+Pass =-DCMAKE_PREFIX_PATH== when the prefix is off the default search
+path. =find_package= reads the config files a CMake install writes.
+A Meson prefix installs =c-capnproto.pc=. An autotools prefix installs
+that same file.
+
+pkg-config:
+
+#+begin_src sh
+pkg-config --modversion c-capnproto
+pkg-config --variable=codegen c-capnproto
+cc -o app app.c $(pkg-config --cflags --libs c-capnproto)
+#+end_src
+
+=codegen= expands to the installed =capnpc-c=.
+A multiarch Meson install places the =.pc= file under
+=lib/<triplet>/pkgconfig=. Add that directory to =PKG_CONFIG_PATH=.
+
+=meson.build= calls =meson.override_dependency('c-capnproto', libcapnp_dep)=.
+With no install, a wrap file builds this tree as a subproject. Tests
+stay off in that subproject build. =scripts/packaging-smoke.sh= builds
+a consumer with CMake =find_package=.
+It also checks pkg-config and a Meson subproject.
 
 * Kernel module
 

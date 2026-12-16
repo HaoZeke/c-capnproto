@@ -5,6 +5,9 @@ capnpc-c (HaoZeke fork)
 
 Pure **C** runtime + `capnpc-c` plugin for [Cap'n Proto](https://capnproto.org/).
 Docs: <https://c-capnproto.rgoswami.me/> (org-mode source in `docs/orgmode/`).
+The guide programs live under `examples/` and run as Meson tests named `doc-*`.
+The public function list is `docs/orgmode/reference.org`. Cap'n Proto 1.4.0
+coverage is `docs/orgmode/parity.org`. Contributor notes are `CONTRIBUTING.md`.
 
 This repository is **[HaoZeke/c-capnproto](https://github.com/HaoZeke/c-capnproto)**,
 a maintained fork of `opensourcerouting/c-capnproto` (itself from
@@ -35,7 +38,8 @@ git clone --recurse-submodules https://github.com/HaoZeke/c-capnproto.git
 cd c-capnproto
 meson setup build
 meson compile -C build
-# plugin: build/capnpc-c   runtime: build/libcapnp.a (or shared)
+# plugin: build/capnpc-c
+# runtime: build/libcapnp_c.so (default) or build/libcapnp_c.a
 meson install -C build   # optional: put capnpc-c on PATH
 ```
 
@@ -51,13 +55,15 @@ DKML `dk` wrapper and does not fetch or delete the `gtest/` submodule.
 cmake -S . -B build-cmake
 cmake --build build-cmake
 cmake --install build-cmake   # optional: libcapnp_c, capnpc-c, header, c.capnp, pc
-ctest --test-dir build-cmake  # only if CMake found an installed GTest
+ctest --test-dir build-cmake
 ```
 
-Tests are skipped when GTest is not installed. CMake and autotools run
-only `capn-test`, the one binary that needs no schema compiled at build
-time; use meson for the full suite (the RPC, codec and `capnp` CLI interop
-programs).
+`capn-test` runs when GTest is found.
+`ctest` also runs `rpc-schema-export-test`.
+It also runs `capn-public-exports` and `capn-public-exports-comment`.
+`make check` runs that same set.
+Meson runs the RPC programs and the codec programs.
+It also runs the `capnp` CLI interop programs.
 
 ## Building (autotools)
 
@@ -67,7 +73,7 @@ cd c-capnproto
 autoreconf -f -i -s
 ./configure
 make
-make check          # runs capn-test only; meson runs the whole suite
+make check
 ```
 
 ## Install and consume
@@ -141,7 +147,7 @@ that subproject build.
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/c-capnproto.git
-revision = v0.4.3
+revision = v0.4.4
 depth = 1
 
 [provide]
@@ -178,31 +184,23 @@ Otherwise, you can specify the path to the c plugin. From a source checkout, `-I
 capnp compile -Icompiler -o ./capnpc-c schema.capnp
 ```
 
-`capnp` generates a C struct that corresponds to each capn proto struct, along with read/write functions that convert to/from capn proto form. Generated headers `#include "c.capnp.h"` (installed next to `capnp_c.h`).
+`capnp` generates a C struct that corresponds to each capn proto struct, along with read/write functions that convert to/from capn proto form. Generated headers `#include <capnp_c.h>`. `c.capnp.h` is the annotation schema header and is installed next to `capnp_c.h`.
 
 You **must** call `capn_set_root(c, person.p)` (or `capn_setp(capn_root(c), 0, person.p)`) after `new_*` / `write_*`. Those helpers only fill a struct in a segment; they do not attach it as the message root. Omitting the call writes a valid empty message (`capn_getp(root, 0)` is null; `capnp decode` shows `()`). Empty messages are legal -- they are just not the payload you built.
 
-Zero-init C structs (`struct Person p = {0};` or `memset`) before `write_*` so optional pointer fields (nested structs, lists, text, data) stay unset. A `CAPN_NULL` / NULL `data` pointer is encoded as a wire null; C++ `hasFoo()` is false and this reader returns `CAPN_NULL`. Uninitialized (garbage) pointer fields are not safe. `capn_new_struct(seg, 0, 0)` is a real empty struct (`struct Empty {}`): A=0 B=-1 C=D=0 (`0xFFFFFFFC`), not null.
+Zero-init C structs (`struct Person p = {0};` or `memset`) before `write_*` so optional pointer fields (nested structs, lists, text, data) stay unset. A zeroed pointer field is `CAPN_NULL` and encodes as a wire null. C++ `hasFoo()` is false and this reader returns `CAPN_NULL`. Leave pointer fields zeroed. `capn_new_struct(seg, 0, 0)` is a real empty struct (`struct Empty {}`): A=0 B=-1 C=D=0 (`0xFFFFFFFC`). A null pointer is the all-zero word. `examples/doc/empty.c` checks that word.
 
-If you want accessor functions for struct members, import the C annotations (`/c.capnp`) and use `$C.fieldgetset`:
-
-```capnp
-using C = import "/c.capnp";
-
-$C.fieldgetset;
-
-struct MyStruct {}
-```
+If you want accessor functions for struct members, import the C annotations (`/c.capnp`) and use `$C.fieldgetset`, as `tests/addressbook.capnp` does. `scripts/regen-generated.sh` compiles that schema.
 
 Pointer fields also get `Foo_has_bar(Foo_ptr p)`: nonzero when the wire
-pointer is not `CAPN_NULL`. That is C++ `hasFoo()`. `get_` / `read_` still
-substitute schema defaults, so a null Text reads as `""` while
-`Foo_has_note` is 0. Use `capn_getp` (or `has_`) when null vs empty
-matters.
+pointer is present. That matches C++ `hasFoo()`. `get_` and `read_` still
+substitute schema defaults, so a null Text reads as `""` and
+`Foo_has_note` is 0. Use `capn_getp` or `has_` when a null pointer and an
+empty value are different.
 
 Empty Text is a `capn_text` with `str` non-NULL and `len == 0` (`capn_set_text`
-writes a 1-byte NUL list). Null Text is `str == NULL`; `capn_set_text`
-writes a wire null. Empty Data is `capn_new_list8(seg, 0)` then
+writes a 1-byte NUL list). A zeroed `capn_text` writes a wire null.
+Empty Data is `capn_new_list8(seg, 0)` then
 `capn_set_data`. Null Data is a zeroed `capn_data`. Codecgen `NULL` Text
 is wire null; a non-NULL Data pointer with length 0 is an empty list.
 
@@ -228,37 +226,20 @@ unpacked bytes memcmp-equals `capnp convert binary:packed`. Allocating
 nested objects in a different order is still valid wire, but the bytes
 differ.
 
-Typical write path:
-
-```c
-struct capn c;
-capn_init_malloc(&c);
-Person_ptr pp = new_Person(capn_root(&c).seg);
-write_Person(&person, pp);
-capn_set_root(&c, pp.p);   /* required; otherwise the message is empty */
-sz = capn_write_mem(&c, buf, sizeof(buf), 0);
-capn_free(&c);
-```
+The runnable write and read is [`examples/quickstart/main.c`](examples/quickstart/main.c). Meson runs it as `doc-quickstart`.
 
 Canonical form (`encoding.html`) is a single-segment rewrite with no far
-pointers, no holes, preorder layout, and trailing zero data/pointer words
-truncated (empty struct `B = -1`):
+pointers and no holes. The layout is preorder. Trailing zero data words
+and null pointer words are removed (empty struct `B = -1`). [`examples/doc/canonical.c`](examples/doc/canonical.c)
+calls `capn_canonicalize` and `capn_write_flat`. Meson runs it as `doc-canonical`.
 
-```c
-struct capn canon;
-capn_init_malloc(&canon);
-if (capn_canonicalize(&c, &canon) == 0) {
-    /* unframed: canon.seglist->data[0 .. len) */
-    /* 1-segment stream: capn_write_mem(&canon, buf, sz, 0) */
-}
-capn_free(&canon);
-```
-
-You need to compile these runtime library files and link them into your own project's binaries:
+Link `libcapnp_c`. A program that only encodes can compile these three files:
 
 * [`lib/capn.c`](lib/capn.c)
 * [`lib/capn-malloc.c`](lib/capn-malloc.c)
 * [`lib/capn-stream.c`](lib/capn-stream.c)
+
+The installed library also contains `lib/capn-rpc.c` and `lib/capn-dyn.c`. The RPC schema objects are in that library too.
 
 Your include path must contain the runtime library directory
 [`lib`](lib). Header file [`lib/capnp_c.h`](lib/capnp_c.h) contains
@@ -279,26 +260,26 @@ The project [`quagga-capnproto`](https://github.com/opensourcerouting/quagga-cap
 ## Reflection, text and JSON (optional)
 
 Add `$C.reflect;` to a schema file and `capnpc-c` also emits a const
-descriptor per struct, group and enum, `<Name>_dyn`. With those,
-[`lib/capn-dyn.h`](lib/capn-dyn.h) reads, prints and builds messages
-without the generated per-type code, the way C++ uses `DynamicStruct`,
-the text format and `JsonCodec`:
+descriptor per struct, group and enum, `<Name>_dyn`. `tests/addressbook.capnp`
+does not set that annotation, so it has no `Person_dyn`. The runnable
+program is [`examples/doc/reflect.c`](examples/doc/reflect.c) with
+[`examples/doc/note.capnp`](examples/doc/note.capnp). Meson runs it as
+`doc-reflect` when `capnp` is on `PATH`. It prints:
 
-```c
-char *text = capn_dyn_to_text(&Person_dyn, root);            /* capnp decode --short */
-char *json = capn_dyn_to_json(&Person_dyn, root, CAPN_DYN_COMPACT); /* binary:json --short */
-capn_dyn_from_json(&Person_dyn, json, strlen(json), seg, &st, &err);  /* json:binary */
-capn_dyn_from_text(&Person_dyn, text, strlen(text), seg, &st, &err);  /* capnp encode */
+```
+text=(id = 7, body = "hi")
+json={"id":7,"body":"hi"}
 ```
 
-Output is compared byte for byte with the official tool in
-`tests/reflect-test.cpp`, and the decoders rebuild the same canonical
-message `capnp encode` does. Field access by name
+[`lib/capn-dyn.h`](lib/capn-dyn.h) reads, prints and builds messages
+from those descriptors. Output is compared byte for byte with the
+official tool in `tests/reflect-test.cpp`, and the decoders rebuild the
+same canonical message `capnp encode` does. Field access by name
 (`capn_dyn_find_field`, `capn_dyn_get_bits`, `capn_dyn_which`, the
 setters) works on any message. Interface and AnyPointer fields are
-opaque, and defaults of Struct, List and Data fields are not recorded
-(an unset pointer is absent from a message's value). Compile
-`lib/capn-dyn.c` as well as the three runtime files.
+opaque. Pointer defaults are returned by `capn_dyn_get_ptr` and
+`capn_dyn_get_text`. `capn_dyn_has` stays 0 while the wire pointer is
+null. `libcapnp_c` already contains `lib/capn-dyn.c`.
 
 ## Linux kernel (optional)
 
@@ -353,7 +334,7 @@ make fuzz-fp     # FILE* reader
 
 | Level | What | Here |
 |-------|------|------|
-| 1 | Calls, cap tables, promise pipelining, Disembargo echo | yes; `Resolve` is answered `Unimplemented`, so this vat never raises an embargo |
+| 1 | Calls and pipelining | yes, with cap tables. An incoming `Resolve` is applied and can send `Disembargo` |
 | 2 | Persistence: `Persistent.save` as ordinary dispatch, SturdyRefs left to the application | no vat code needed |
 | 3 | Three-party handoff (`Provide` / `Accept`, vines) | yes |
 | 4 | `Join`, reference equality | yes |
@@ -373,8 +354,9 @@ objects and `capn_rpc_new_import_cap` hands back one the peer hosts; the
 receiver reads them with `capn_rpc_param_cap` or `capn_rpc_answer_cap`.
 `capn_rpc_send_pipelined_call` calls a capability inside an answer that
 has not arrived yet. A `dispatch` that cannot answer yet returns
-`CAPN_RPC_PENDING` and answers later with `capn_rpc_return` (a `Finish` in
-the meantime cancels the call); `Resolve` is answered `Unimplemented`, and `capn_rpc_send_abort` / `capn_rpc_is_aborted` end a
+`CAPN_RPC_PENDING` and answers later with `capn_rpc_return`. A `Finish` before that return cancels the call.
+An incoming `Resolve` is applied and can send `Disembargo`.
+`capn_rpc_send_abort` and `capn_rpc_is_aborted` end a
 connection. For a stream socket or pipe, `capn_rpc_fd_send` and
 `capn_rpc_fd_pump` are a blocking transport (Unix-like systems only).
 
@@ -450,7 +432,7 @@ are not the same set.
 
 | Piece | Meson | CMake | Autotools |
 |-------|-------|-------|-----------|
-| Library | `lib/<triplet>/libcapnp_c.so`, `lib/<triplet>/libcapnp_c.so.2`, `lib/<triplet>/libcapnp_c.so.0.4.3` | static: `lib/libcapnp_c.a`. shared: `lib/libcapnp_c.so`, `lib/libcapnp_c.so.2`, `lib/libcapnp_c.so.0.4.3` | `lib/libcapnp_c.a`, `lib/libcapnp_c.la`, `lib/libcapnp_c.so`, `lib/libcapnp_c.so.2`, `lib/libcapnp_c.so.2.0.0` |
+| Library | `lib/<triplet>/libcapnp_c.so`, `lib/<triplet>/libcapnp_c.so.2`, `lib/<triplet>/libcapnp_c.so.0.4.4` | static: `lib/libcapnp_c.a`. shared: `lib/libcapnp_c.so`, `lib/libcapnp_c.so.2`, `lib/libcapnp_c.so.0.4.4` | `lib/libcapnp_c.a`, `lib/libcapnp_c.la`, `lib/libcapnp_c.so`, `lib/libcapnp_c.so.2`, `lib/libcapnp_c.so.2.0.0` |
 | pkg-config | `lib/<triplet>/pkgconfig/c-capnproto.pc` | `lib/pkgconfig/c-capnproto.pc` | `lib/pkgconfig/c-capnproto.pc` |
 | Schema | `share/c-capnproto/c.capnp` | `share/c-capnproto/c.capnp` | `include/capnp/c.capnp` |
 | CMake package | not installed | `lib/cmake/c_capnproto/c_capnprotoConfig.cmake`, `lib/cmake/c_capnproto/c_capnprotoConfigVersion.cmake`, `lib/cmake/c_capnproto/c_capnprotoTargets.cmake`, `lib/cmake/c_capnproto/c_capnprotoTargets-release.cmake` | not installed |

@@ -1,0 +1,56 @@
+capnp-tag v1.4.0 8b892a8
+isolated8-init 0000000100000000
+isolated8-set 0000000100000004
+isolated8-body 00
+isolated16-init 0000000200000000
+isolated16-set 0000000200000008
+isolated16-body 00
+sib8-init 0000000100000000
+sib8-orphan 0000000100000000
+sib8-set 0000000100000008
+sib8-body 00 sib8-byte 0000000000000022
+sib16-init 0000000200000000
+sib16-orphan 0000000200000000
+sib16-set 000000020000000c
+sib16-body 00 sib16-byte 0000000000000022
+ptr0-init 0000000100000004
+ptr0-initone 0000000100000004
+ptr0-set 000000010000000c
+ptr0-body 00 ptr0-sib 0000000000000022
+gap8-adopt 0000000100000004
+gap8-setone 0000000100000008
+gap8-body 0000000000000000 gap8-gap 0000000000000011
+gap16-adopt 0000000200000004
+gap16-setone 000000020000000c
+gap16-body 0000000000000000 gap16-gap 0000000000000011
+empty-init 00000000fffffffc
+empty-set 00000000fffffffc
+empty-sib-init 00000000fffffffc
+empty-sib-orphan 00000000fffffffc
+empty-sib-set 00000000fffffffc
+empty-sib-byte 0000000000000022
+wide-data-bytes 320000 wide-data-words 40000 wide-ptrs 30000
+max-data-bytes 524280 max-data-words 65535 max-ptrs 65535
+comp-before-n 0000000000000044 comp-before-child 0000000000000011
+comp-n 0000000000000044 comp-child 0000000000000011
+text-before-len 2
+text-len 2 text-b0 00 text-b1 00
+data-before-b0 5a
+data-len 1 data-b0 00
+plist-before-b0 11
+plist-words 1 plist-b0 00
+fit-before-w0 000000000000000a fit-before-b16 11
+fit-w0 0000000000000000 fit-w1 0000000000000000 fit-b16 00 fit-b24 22 fit-past 0
+over-before-w0 000000000000000a over-before-b16 cd
+over-w0 0000000000000000 over-w1 0000000000000000 over-body0 16 over-run16 800 over-816 cd
+room-far 0000000100000002
+room-set 0000000100000000
+room-body 00 room-segs 2
+full501-init 0000000100000002
+full501-set 0000000100000012
+full501-body 00 full501-segs 2 full501-held 4000
+oneword-init 0000000200000002
+oneword-set 0000000200000012
+oneword-body 00 oneword-segs 3 oneword-held 4000
+pack-bytes 10 04 ff 11 11 11 11 11 11 11 11 01 00 01 01 01 01 01 01 01 fc 01 01 01 01 01 01 ff 22 22 22 22 22 22 22 22 00
+pack-ff-run 1 0

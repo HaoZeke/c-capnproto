@@ -1,6 +1,6 @@
 # c-capnproto — Full Documentation Index
 
-> Pure C Cap'n Proto wire runtime, schema compiler plugin (`capnpc-c`), and RPC framing.
+> Pure C Cap'n Proto wire runtime and schema compiler plugin (`capnpc-c`). The RPC vat is in the same library. Schema-order encode matches `capnp encode`. Reader tests follow Cap'n Proto C++ 1.4.0. Text tests and JSON tests do too. The wire is little-endian. `capn_flip16` and the wider helpers swap on a big-endian host.
 
 - Documentation: https://c-capnproto.rgoswami.me/
 - Source: https://github.com/HaoZeke/c-capnproto
@@ -13,10 +13,14 @@
 - Usage: https://c-capnproto.rgoswami.me/usage.html
 - Wire Format: https://c-capnproto.rgoswami.me/wire.html
 - Interop: https://c-capnproto.rgoswami.me/interop.html
+- RPC: https://c-capnproto.rgoswami.me/rpc.html
+- Reference: https://c-capnproto.rgoswami.me/reference.html
+- Parity: https://c-capnproto.rgoswami.me/parity.html
+- Contributing: https://c-capnproto.rgoswami.me/contributing.html
 
 ## Capabilities
 
-- Pure C little-endian Cap'n Proto wire runtime with ASan/UBSan and fuzz harness coverage
+- Pure C Cap'n Proto wire runtime with ASan/UBSan and fuzz harness coverage
 - `capnpc-c` compiler plugin generating C readers/builders from `.capnp` schemas
-- Schema-order, packed, and canonical wire codecs verified against the upstream `capnp` CLI
-- Level 1–3 RPC interop tested against live Cap'n Proto C++ `EzRpcServer`
+- Schema-order and packed wire codecs match the upstream `capnp` CLI. The canonical codec does too.
+- Level 1 through 4 RPC, including Join, tested in-process, with a live Cap'n Proto C++ `EzRpcServer` for the peer workflow

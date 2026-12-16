@@ -1,0 +1,923 @@
+#+title: API reference
+#+options: toc:2 num:nil
+
+This page lists every function declared with =CAPN_EXPORT= in
+=lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
+=scripts/check-api-docs.py= reads those headers and fails when a name
+is missing here. The declarations below are the ones in those headers.
+The library build compiles the headers.
+
+Generated schema functions follow one pattern, described at the end.
+They are not a fixed list.
+
+* Limits
+
+=CAPN_TRAVERSAL_DEFAULT= is 64 MiB. A =traversal_limit= of 0 selects it.
+=CAPN_NESTING_DEFAULT= is 64. A =nesting_limit= of 0 selects it.
+Set either field after init and before a read.
+
+Each =capn_getp= or =capn_resolve= hop decrements the nesting that
+remains. A walk that passes the traversal budget sets the sticky
+=decode_err= flag. Passing the nesting limit does too. A broken
+pointer does too.
+=capn_ok= is then 0. A wire-null pointer word leaves the flag at 1.
+=capn_init_mem= copies bytes and does not walk the graph.
+
+Stream readers reject a segment count of 512 or more.
+=max_bytes= of 0 on =capn_init_mem_max= and =capn_init_fp_max= is the
+same 64 MiB cap. Any other value is both the framing cap and the
+session traversal budget.
+
+A list longer than 536870911 elements is refused.
+A data section of more than 65535 words is refused.
+A pointer section of more than 65535 words is refused.
+=capn_new_struct= allocates when those sections together pass 65535 words and each section stays within that cap.
+=struct_dims_ok= in =lib/capn.c= compares each section with =CAPN_MAX_STRUCT_WORDS=.
+=capn_new_*= returns a =CAPN_NULL= pointer when the allocation fails.
+
+RPC tables double until =CAPN_RPC_MAX_TABLE_CAPACITY= (1024) and then
+the next insert fails. Other caps are the =CAPN_RPC_MAX_*= macros in
+=lib/capn-rpc.h=. The counts are:
+
+- 32 provisions and 8 introductions
+- 64-byte host names and 8 joins
+- a stream window of 64 and 16 join parts
+- 16 pending caps and 64 pending calls
+- 32 queued calls and 16 held imports
+- 32 relays and 4096 imports
+- 8 disembargo echoes (=CAPN_RPC_MAX_ECHOES= in =lib/capn-rpc.h=)
+
+A pipeline path keeps every =getPointerField= step.
+
+* Session
+
+=void capn_init_malloc(struct capn *c)=
+
+Zero =c= and install heap segment callbacks.
+The first object allocates a segment of at least 4096 bytes.
+Compile =lib/capn-malloc.c= with =-DCAPN_CREATE_MIN_SZ== set to a power
+of two to change that floor.
+=capn_free= releases every segment the session owns.
+
+=void capn_free(struct capn *c)=
+
+Free segment bodies and the copy tree.
+The caller owns the =struct capn= storage itself.
+
+=void capn_reset_copy(struct capn *c)=
+
+Free segments allocated for a deep copy and clear the copy tree.
+The message segments stay.
+
+=void capn_append_segment(struct capn *c, struct capn_segment *s)=
+
+Attach a segment the caller built.
+=data= and =len= are 8-byte aligned. =cap= is too.
+The session does not free a segment whose =user= field is null.
+=capn_init_malloc= sets =user= so =capn_free= can release the block.
+
+=capn_ptr capn_root(struct capn *c)=
+
+Return the root slot, a one-element pointer list in segment 0.
+On a malloc session the first call allocates that segment.
+=capn_getp= of this pointer at index 0 reads the root object.
+
+=int capn_set_root(struct capn *c, capn_ptr p)=
+
+Store =p= as the message root.
+This is =capn_setp(capn_root(c), 0, p)=.
+An empty root adopts a standalone object in this segment.
+A root that already holds an object copies it.
+=new_*= and =write_*= fill a struct and leave the root null until this
+call. Returns 0 when the slot is stored, and -1 when it cannot be.
+
+=int64_t capn_size(struct capn *c)=
+
+Byte count of the unpacked stream, including the segment table.
+Packed output can be larger, so this size is only a bound for
+=capn_write_mem= with the packed flag clear.
+It returns -1 when the session has no segments.
+
+=int64_t capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int packed)=
+
+Write the stream into =p=.
+A packed flag of 0 writes the unpacked framing.
+Any other value writes the packed codec.
+Returns the byte count, or -1 when the session has no segments or =sz=
+is too small.
+
+=int capn_write_fp(struct capn *c, FILE *f, int packed)=
+
+Write the stream to a =FILE*=.
+The packed flag matches =capn_write_mem=.
+A kernel build returns -1.
+
+=int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed)=
+
+Write the stream through a callback with the shape of POSIX =write=.
+The callback must be non-NULL. Passing NULL is undefined. It crashes today.
+Returns the byte count when the bytes are written.
+It returns -1 when the session has no segments or a write fails.
+
+=int64_t capn_write_flat(struct capn *c, uint8_t *p, size_t sz)=
+
+Write one segment and no segment table, the bytes =capnp convert binary:flat= writes.
+The object is copied first.
+Returns the byte count. It returns -1 for a short buffer or a broken
+pointer. A capability root and a spent traversal budget do the same.
+
+=int64_t capn_write_flat_packed(struct capn *c, uint8_t *p, size_t sz)=
+
+Packed form of =capn_write_flat=, still with no segment table.
+The error returns match =capn_write_flat=.
+
+=int capn_init_mem(struct capn *c, const uint8_t *p, size_t sz, int packed)=
+
+Copy a framed message out of =p=.
+Returns 0 on success and -1 on a framing error.
+The caller's buffer can be reused after the call.
+Text and list pointers from a later read stay valid until =capn_free=.
+The call does not walk the pointer graph and does not set =decode_err=
+for a bad pointer inside the message.
+
+=int capn_init_mem_max(struct capn *c, const uint8_t *p, size_t sz, int packed, size_t max_bytes)=
+
+=capn_init_mem= with an explicit cap.
+=max_bytes= of 0 selects 64 MiB.
+Any other value caps the frame and becomes =traversal_limit=.
+
+=int capn_init_fp(struct capn *c, FILE *f, int packed)=
+
+Read one framed message from a =FILE*=.
+Returns 0 on success and -1 on a short read or a rejected frame.
+
+=int capn_init_fp_max(struct capn *c, FILE *f, int packed, size_t max_bytes)=
+
+=capn_init_fp= with the same cap rule as =capn_init_mem_max=.
+
+=int capn_init_fd(struct capn *c, ssize_t (*read_fd)(int fd, void *p, size_t count), int fd, int packed)=
+
+Read one framed message through a callback with the shape of POSIX =read=.
+Returns -1 when =read_fd= is null or the frame is rejected.
+A kernel build returns -1.
+
+* Pointers
+
+=capn_ptr capn_getp(capn_ptr p, int off, int resolve)=
+
+Read pointer index =off= in a struct, or element =off= in a list.
+=resolve= of 1 follows the element of a pointer list.
+=resolve= of 0 returns the inner 0-data, 1-pointer struct so a
+=List(Struct)= reader can upgrade a wire list of element size 6.
+A null slot and a failed hop both return =CAPN_NULL=.
+=capn_ok= tells those cases apart after the hop.
+Far pointers are followed, including a far pointer to a composite list.
+
+=int capn_setp(capn_ptr p, int off, capn_ptr tgt)=
+
+Store =tgt= at pointer index =off=.
+An empty slot adopts a standalone object in this segment.
+=capn_getp= then returns the same data pointer.
+An empty slot stores a far pointer when the object lives in another segment of this message.
+The data pointer stays the same.
+A slot that already holds a pointer copies the object.
+A composite list element is copied.
+An object from another message is copied.
+A capability pointer stores its index.
+An empty struct writes =0xfffffffc=.
+=capn_setp= clears an old object whose bytes fit in its segment.
+=zero_word= in =lib/capn.c= walks that object and clears those bytes.
+Bytes past that object keep the values they already hold.
+A near pointer whose claimed extent runs past the segment clears that pointer word.
+The other words in that segment keep the bytes they held.
+A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.
+The claimed body keeps the bytes it held.
+That overrun result is the C result.
+C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.
+That is 784 bytes past a 32-byte segment.
+Offset 816 stays =0xCD=.
+A same-segment far pointer whose struct fits clears the far word and the landing pad.
+The body becomes 0.
+The following word keeps the bytes it held.
+C++ 1.4.0 =clear= zeros that fitting body.
+A composite list element set to itself keeps its bytes.
+C++ 1.4.0 =setWithCaveats= keeps those bytes.
+A text element =hi= set to itself keeps length 2.
+Both bytes are 0.
+C++ 1.4.0 =set= leaves that text length 2 with both bytes 0.
+A data byte set to itself becomes 0.
+C++ 1.4.0 =set= leaves that data byte 0.
+A pointer-list struct byte set to itself becomes 0.
+C++ 1.4.0 =set= leaves that struct byte 0.
+A struct pointer set to the object it names is rewritten.
+The old body is cleared.
+The new pointer carries that struct's data size and pointer count.
+The slot offset is the distance to where the copy lands.
+An 8-byte struct with nothing after it yields =0x0000000100000004= on a little-endian host.
+A 16-byte struct with nothing after it yields =0x0000000200000008=.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= with nothing after it writes =0x0000000100000000=.
+C++ 1.4.0 =initAsAnyStruct(2, 0)= with nothing after it writes =0x0000000200000000=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000004= for that 8-byte struct.
+C++ 1.4.0 =set(asReader())= writes =0x0000000200000008= for that 16-byte struct.
+A one-word struct followed by an 8-byte sibling yields =0x0000000100000008=.
+That sibling byte stays =0x22=.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= with that sibling writes =0x0000000100000000=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000008= for that 8-byte sibling.
+A two-word struct followed by a one-word sibling yields =0x000000020000000c=.
+C++ 1.4.0 =initAsAnyStruct(2, 0)= with that sibling writes =0x0000000200000000=.
+C++ 1.4.0 =set(asReader())= writes =0x000000020000000c= for that one-word sibling.
+Pointer 0 of a 0-data 2-pointer struct yields =0x000000010000000c=.
+That pointer names a one-word struct. Pointer 1 names a one-word struct.
+That pointer-1 byte stays =0x22=.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on =Msg.unused= writes =0x0000000100000004=.
+=initOne()= leaves that word.
+C++ 1.4.0 =set(asReader())= writes =0x000000010000000c= for that pointer.
+An 8-byte struct with a gap struct in front yields =0x0000000100000008=.
+A 16-byte struct with a gap struct in front yields =0x000000020000000c=.
+The old body byte is 0.
+The gap byte stays =0x11=.
+C++ 1.4.0 =adoptOne= leaves =0x0000000100000004= for that 8-byte layout.
+C++ 1.4.0 =adoptOne= leaves =0x0000000200000004= for that 16-byte layout.
+C++ 1.4.0 =Msg.setOne= writes =0x0000000100000008= for that 8-byte layout.
+C++ 1.4.0 =Msg.setOne= writes =0x000000020000000c= for that 16-byte layout.
+An empty struct's slot stays =0xfffffffc=.
+A sibling leaves that empty slot =0xfffffffc=.
+C++ 1.4.0 =initAsAnyStruct(0, 0)= writes =0xfffffffc=.
+C++ 1.4.0 leaves that empty slot =0xfffffffc=.
+A far pointer set to its struct becomes the near pointer =0x0000000100000000= when the root segment has room.
+The far object's old body byte is 0.
+C++ 1.4.0 =set(asReader())= writes that near pointer.
+A full root segment of 501 words leaves the far pointer =0x0000000100000012=.
+The filler is 4000 bytes.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on that full segment writes =0x0000000100000002=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000012= for that full segment.
+A 1-word first segment writes =0x0000000200000002=.
+The self-set of that struct writes =0x0000000200000012=.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on a 1-word first segment writes =0x0000000200000002=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000200000012=.
+Those C++ 1.4.0 words are the stdout of =tests/cpp14-oracle.cc=, recorded in =tests/cpp14-oracle.out=.
+Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh= and compares that file.
+Another capnp version exits 77. A missing pkg-config exits 77.
+Returns 0 when the slot is updated.
+Returns -1 when the session cannot store it.
+
+=void capn_resolve(capn_ptr *p)=
+
+Follow far pointers until =p= points at an object stored in its segment.
+A failed hop becomes =CAPN_NULL= and sets =decode_err=.
+
+=void capn_resolve_struct(capn_ptr *p)=
+
+=capn_resolve=, then require a struct.
+Any other kind becomes =CAPN_NULL= and sets =decode_err=.
+
+=void capn_resolve_interface(capn_ptr *p)=
+
+Accept null or a capability pointer.
+Any other kind sets =decode_err=.
+
+=void capn_resolve_struct_list(capn_ptr *p)=
+
+Accept a list that can be read as =List(Struct)=.
+A bit list is rejected.
+
+=void capn_resolve_list(capn_ptr *p, int elem)=
+
+Accept a list whose elements are at least as wide as =elem=, one of
+the =CAPN_ELEM_*= values. A bit list is accepted only for
+=CAPN_ELEM_BIT=.
+
+=capn_text capn_get_text(capn_ptr p, int off, capn_text def)=
+
+Read a text pointer.
+A wire-null pointer returns =def= and leaves =decode_err= clear.
+A pointer that is present and is not a byte list ending in NUL returns
+=def= and sets =decode_err=.
+=capn_text.len= is the byte count before the trailing NUL.
+=str= points into the session until =capn_free=.
+
+=int capn_set_text(capn_ptr p, int off, capn_text tgt)=
+
+Write a text pointer.
+With =seg= null and =str= null, the slot becomes a wire null.
+With =seg= null and =str= set, the bytes are copied and a NUL is appended.
+With =seg= set and =str= null, an empty slot receives a list pointer of offset 0 and length =len+1=.
+A length of 2 writes =0x0000001a00000001=.
+The list body is the words that follow that pointer in the segment.
+Callers must not pass NULL with a nonzero length.
+That NULL text writes =0x0000000000000000= when it replaces a pointer already in the slot.
+With =seg= set and =str= set, an empty slot adopts that list.
+=capn_get_text= then returns the same =str= pointer.
+A slot that already holds a pointer copies the text into a new list.
+Returns 0 on success and -1 when the slot cannot hold a byte list.
+
+=capn_data capn_get_data(capn_ptr p, int off)=
+
+Read a data pointer.
+A byte list, including an empty one, is returned as stored.
+A wire-null pointer returns an empty =capn_data= and leaves
+=decode_err= clear. Any other kind returns empty data and sets
+=decode_err=.
+
+=int capn_set_data(capn_ptr p, int off, capn_data tgt)=
+
+Write a data pointer.
+An empty slot adopts a byte list that has a data pointer.
+=capn_get_data= then returns the same data pointer.
+A slot that already holds a pointer copies that list.
+A byte list whose data pointer is NULL writes a list pointer of offset 0 and that length when the slot word is 0.
+A length of 4 writes =0x0000002200000001=.
+The list body is the words that follow that pointer in the segment.
+Callers must not pass NULL with a nonzero length.
+That NULL list writes =0x0000000000000000= when it replaces a pointer already in the slot.
+Every other tgt writes a wire null. =CAPN_NULL= is one such tgt.
+An empty non-null blob is =capn_new_list8(seg, 0)=.
+Returns 0 on success and -1 when the slot rejects the pointer.
+
+* Lists and structs
+
+=capn_ptr capn_new_struct(struct capn_segment *seg, int datasz, int ptrs)=
+
+Allocate a struct. =datasz= is a byte count.
+=capn_new_struct(seg, 0, 0)= is an empty struct.
+The wire word is =0xFFFFFFFC=. That word is a real object.
+Returns =CAPN_NULL= when the segment cannot grow.
+
+=capn_ptr capn_new_string(struct capn_segment *seg, const char *str, ssize_t sz)=
+
+Allocate a text list and copy =sz= bytes plus a NUL.
+Returns =CAPN_NULL= on allocation failure.
+
+=capn_ptr capn_new_interface(struct capn_segment *seg, int datasz, int ptrs)=
+
+Allocate a capability pointer.
+=datasz= and =ptrs= are unused and exist so the call matches
+=capn_new_struct=. The table index starts at 0 in =cap_idx=.
+=len= stays 0. There is no object body.
+
+=capn_ptr capn_new_list(struct capn_segment *seg, int sz, int datasz, int ptrs)=
+
+Allocate a list of =sz= elements.
+The list is composite when =ptrs= is nonzero or =datasz= is greater
+than 8. Otherwise it is a primitive list.
+=capn_new_list(seg, n, 0, 0)= is =List(Void)=.
+=capn_new_list(seg, n, 0, 1)= is a composite list of 0-data, 1-pointer
+structs, which rejects =capn_set_text=.
+
+=capn_ptr capn_new_struct_list(struct capn_segment *seg, int sz, int datasz, int ptrs)=
+
+Allocate =List(Struct)= as element size 7 plus a tag word, including
+an empty list.
+
+=capn_ptr capn_new_ptr_list(struct capn_segment *seg, int sz)=
+
+Allocate a pointer list, element size 6.
+Text lists and data lists use this. =List(AnyPointer)= does too.
+=capn_new_text_list= is a macro for the same call.
+
+=capn_list1 capn_new_list1(struct capn_segment *seg, int sz)=
+
+=List(Bool)=, packed little-endian, index 0 in the low bit of byte 0.
+
+=capn_list8 capn_new_list8(struct capn_segment *seg, int sz)=
+
+=List(UInt8)= or the body of a =Data= field.
+A count of 0 is an empty non-null list.
+
+=capn_list16 capn_new_list16(struct capn_segment *seg, int sz)=
+=capn_list32 capn_new_list32(struct capn_segment *seg, int sz)=
+=capn_list64 capn_new_list64(struct capn_segment *seg, int sz)=
+
+Primitive lists whose elements are 2 bytes. The 4-byte and 8-byte forms are the other two.
+
+=int capn_get1(capn_list1 p, int off)=
+=uint8_t capn_get8(capn_list8 p, int off)=
+=uint16_t capn_get16(capn_list16 p, int off)=
+=uint32_t capn_get32(capn_list32 p, int off)=
+=uint64_t capn_get64(capn_list64 p, int off)=
+
+Read one element. An out-of-range index reads as 0.
+
+=int capn_set1(capn_list1 p, int off, int v)=
+=int capn_set8(capn_list8 p, int off, uint8_t v)=
+=int capn_set16(capn_list16 p, int off, uint16_t v)=
+=int capn_set32(capn_list32 p, int off, uint32_t v)=
+=int capn_set64(capn_list64 p, int off, uint64_t v)=
+
+Store one element.
+The value overwrites that element.
+Returns 0 on success and -1 when =off= is out of range.
+
+=int capn_getv1(capn_list1 p, int off, uint8_t *data, int sz)=
+=int capn_getv8(capn_list8 p, int off, uint8_t *data, int sz)=
+=int capn_getv16(capn_list16 p, int off, uint16_t *data, int sz)=
+=int capn_getv32(capn_list32 p, int off, uint32_t *data, int sz)=
+=int capn_getv64(capn_list64 p, int off, uint64_t *data, int sz)=
+
+Copy =sz= elements starting at =off= into =data=.
+Returns the count copied, or -1 on an error.
+=capn_getv1= requires a byte-aligned =off=.
+
+=int capn_setv1(capn_list1 p, int off, const uint8_t *data, int sz)=
+=int capn_setv8(capn_list8 p, int off, const uint8_t *data, int sz)=
+=int capn_setv16(capn_list16 p, int off, const uint16_t *data, int sz)=
+=int capn_setv32(capn_list32 p, int off, const uint32_t *data, int sz)=
+=int capn_setv64(capn_list64 p, int off, const uint64_t *data, int sz)=
+
+Write =sz= elements from =data=.
+The caller's bytes are copied into the list.
+Returns the count written, or -1 on an error.
+=capn_setv1= requires a byte-aligned =off=.
+
+=capn_len= reads the element count of a wrapper whose member is =p=.
+=capn_ptr_len= does the same for a bare =capn_ptr=.
+Both are macros around =capn_checked_len=.
+Structs and capabilities report length 0. Nulls do too, so a capability
+table index cannot drive a list loop.
+
+* Scalar access
+
+These are inline in =lib/capnp_c.h=.
+A read of a non-struct, or a read past =datasz=, returns 0.
+A write past =datasz= returns -1. A write that fits returns 0.
+Offsets are in bytes, except =capn_write1=, which takes a bit index.
+
+=uint8_t capn_read8(capn_ptr p, int off)=
+=uint16_t capn_read16(capn_ptr p, int off)=
+=uint32_t capn_read32(capn_ptr p, int off)=
+=uint64_t capn_read64(capn_ptr p, int off)=
+=int capn_write1(capn_ptr p, int off, int val)=
+=int capn_write8(capn_ptr p, int off, uint8_t val)=
+=int capn_write16(capn_ptr p, int off, uint16_t val)=
+=int capn_write32(capn_ptr p, int off, uint32_t val)=
+=int capn_write64(capn_ptr p, int off, uint64_t val)=
+
+Multi-byte values are little-endian on the wire.
+=capn_flip8= returns its argument. The body in =lib/capnp_c.h= is =return v=.
+=capn_flip8(0xab)= is =0xab=.
+=capn_flip16= swaps on a big-endian host. =capn_flip32= and =capn_flip64= do too.
+On a little-endian host =capn_flip16= returns its argument. =capn_flip32= and =capn_flip64= do too.
+
+Outside a kernel build the header also provides =capn_to_f32= and
+=capn_to_f64=. =capn_from_f32= and =capn_from_f64= are there too.
+They move between integer bits and floating values.
+
+* Checks and canonical form
+
+=int capn_ok(const struct capn *c)=
+
+Returns 1 when =decode_err= is clear.
+Returns 0 when a read has recorded an error, and 0 when =c= is null.
+
+=void capn_clear_err(struct capn *c)=
+
+Clear =decode_err=.
+The bytes of the message stay as they were.
+
+=int capn_validate(struct capn *c)=
+
+Walk the pointer graph from the root.
+Returns 0 when every landing is in its segment and nesting stays within
+the limit. The traversal budget must hold. The graph must have no cycle.
+Returns -1 otherwise.
+The walk does not add to =traversal_used=.
+A failed hop may still set =decode_err=.
+Generated readers do not call this. Call it before trusting a message.
+
+=int capn_canonicalize(struct capn *src, struct capn *dst)=
+
+Rewrite =src= into a single segment in =dst=.
+There are no far pointers and no holes. The layout is preorder.
+Trailing zero data words and null pointer words are removed.
+An empty struct stays =B = -1=.
+Shared objects are duplicated. A capability anywhere in the graph is
+refused. =dst= must be a fresh =capn_init_malloc= session.
+Returns 0 on success. It returns -1 on a capability or a bad pointer.
+A cycle and a budget overflow do the same. A =dst= that already has
+segments does too.
+Unframed bytes are =dst->seglist->data= for =seglist->len= bytes.
+
+=int capn_is_canonical(struct capn *c)=
+
+Returns 1 when the message is already in that form, and 0 otherwise.
+
+=struct capn_tree *capn_tree_insert(struct capn_tree *root, struct capn_tree *n)=
+
+Insert a node into the red-black tree used for segment ids and the
+copy set. =capn_init_malloc= maintains that tree.
+A caller uses this only when replacing the session's lookup structure.
+
+* Reflection
+
+Enable =$C.reflect= on the schema file.
+=capnpc-c= then emits =Foo_dyn= for each struct and each group.
+It emits one for each enum too.
+Pointer defaults are stored on the field and returned by
+=capn_dyn_get_ptr= and =capn_dyn_get_text=.
+=capn_dyn_has= stays 0 while the wire pointer is null.
+Interface and =AnyPointer= fields stay opaque.
+A generic parameter stays opaque until a brand binds it.
+A generated enum whose =$Json= names repeat stores a negative =n=.
+The enumerant count is its magnitude.
+A struct whose JSON keys repeat has =json_dup= set to 1.
+
+=const struct capn_dyn_field *capn_dyn_find_field(const struct capn_dyn_struct *s, const char *name)=
+
+Find a field by schema name.
+Returns null when the struct has no such field.
+
+=int capn_dyn_which(const struct capn_dyn_struct *s, capn_ptr st)=
+
+Return the active union tag, or -1 when the struct has no union.
+
+=int capn_dyn_is_active(const struct capn_dyn_struct *s, capn_ptr st, const struct capn_dyn_field *f)=
+
+Returns 1 unless =f= is a union member that is not the active one.
+
+=uint64_t capn_dyn_get_bits(capn_ptr st, const struct capn_dyn_field *f)=
+
+Read a scalar with the schema default applied.
+Bool is 0 or 1. Integers are zero-extended. Floats are IEEE bits.
+
+=int capn_dyn_set_bits(capn_ptr st, const struct capn_dyn_field *f, uint64_t bits)=
+
+Store raw bits into a scalar field.
+A scalar field returns the result of the matching =capn_write*= call.
+A non-scalar field returns 0.
+
+=int capn_dyn_set_which(const struct capn_dyn_struct *s, capn_ptr st, const struct capn_dyn_field *f)=
+
+Select the union member =f=.
+The tag word is overwritten.
+Returns 0, or -1 when =f= is not a member of the union.
+
+=capn_ptr capn_dyn_get_ptr(capn_ptr st, const struct capn_dyn_field *f)=
+
+Return a pointer field, or the schema's pointer default when the wire
+pointer is null. =CAPN_NULL= means the field holds no value and stores
+no pointer default.
+
+=capn_text capn_dyn_get_text(capn_ptr st, const struct capn_dyn_field *f)=
+
+Text with the schema default when the wire pointer is null.
+The =str= pointer is valid until the session or the static default
+goes away. Static defaults live for the life of the process.
+
+=int capn_dyn_has(const struct capn_dyn_struct *s, capn_ptr st, const struct capn_dyn_field *f)=
+
+Returns 1 when the field carries a wire value.
+Scalars and groups return 1. Pointers return 1 when set.
+Union members return 1 when they are the active member.
+
+=double capn_dyn_bits_to_f64(const struct capn_dyn_field *f, uint64_t bits)=
+=int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_t bits)=
+
+Convert the raw bits from =capn_dyn_get_bits= to a float or a signed
+integer. The field's width selects the conversion.
+
+=char *capn_dyn_to_text(const struct capn_dyn_struct *s, capn_ptr st)=
+
+Malloc a single-line text form, the same shape as =capnp decode --short=.
+Returns null when allocation fails. The caller frees the string.
+An enum descriptor whose =n= is =INT_MIN= is malformed and also returns null.
+
+=char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
+
+Malloc the multi-line text form, the same shape as =capnp decode=
+without =--short=. The caller frees the string.
+It returns null in the same cases as =capn_dyn_to_text=.
+
+=char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st, int flags)=
+
+Malloc JSON in the shape of =capnp convert binary:json=.
+=CAPN_DYN_COMPACT= omits the spaces after =:= and =,=.
+64-bit integers are strings. Enums are names.
+Non-finite floats are the strings =NaN= and =Infinity=.
+=-Infinity= is the third.
+The caller frees the string. Returns null on allocation failure.
+It also returns null when a struct it writes has repeated JSON keys.
+A list of such structs does too, unless the list is empty.
+So does an enum with repeated JSON names under a list or a bound generic parameter.
+A malformed enum descriptor does too.
+
+=int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *text, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
+
+Build a struct from the schema text format into =seg=.
+Text values are new lists in =seg=.
+Returns 0 and stores the struct in =out=.
+The caller still calls =capn_set_root=.
+Returns -1 and fills =err= when =err= is not null.
+=err->offset= is a byte index into the input, or -1 when unknown.
+
+=int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *json, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
+
+Build a struct from JSON. The return and the =err= struct match
+=capn_dyn_from_text=.
+=capn_set_root= is still required.
+Repeated JSON keys fail with =duplicate JSON key= in the cases where
+=capn_dyn_to_json= returns null for them.
+
+JSON field names and flatten follow the annotation ids of
+=/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
+=tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.4.0.
+
+* RPC
+
+=lib/capn-rpc.h= is a vat over framed messages.
+The vat owns no socket. The caller feeds whole frames to
+=capn_rpc_handle= and sends the bytes the callback receives.
+=CAPN_RPC_PENDING= is -2. A dispatch return of 0 answers now.
+Any other nonzero return is an exception.
+
+=void capn_rpc_init(struct capn_rpc_conn *c, capn_rpc_send_fn send, void *send_ctx)=
+
+Zero the tables and store the transmit callback.
+=send= returns 0 on success. =send_ctx= is the first argument.
+
+=void capn_rpc_free(struct capn_rpc_conn *c)=
+
+Release frames held for pipelining and for answers that were not
+claimed. The connection is unused after this until =capn_rpc_init=.
+
+=void capn_rpc_set_bootstrap(struct capn_rpc_conn *c, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Install the object answered to =Bootstrap=.
+
+=void capn_rpc_set_result_size(struct capn_rpc_conn *c, int datasz, int ptrs)=
+
+Size the results struct that dispatch receives.
+=datasz= is bytes. The size must cover the largest method this
+connection serves.
+
+=void capn_rpc_set_vat(struct capn_rpc_conn *c, struct capn_rpc_vat *vat)=
+
+Share level 3 state with the vat's other connections.
+Call it after init and before any Provide.
+=vat= outlives the connection.
+
+=int capn_rpc_handle(struct capn_rpc_conn *c, const uint8_t *data, size_t len)=
+
+Handle one framed message.
+Returns 0 when the frame is handled, and nonzero when it is malformed.
+Replies leave through the send callback.
+
+=uint32_t capn_rpc_send_bootstrap(struct capn_rpc_conn *c)=
+
+Ask for the peer's bootstrap capability.
+Returns the question id, or =(uint32_t)-1= when the question table is full.
+
+=uint32_t capn_rpc_send_call(struct capn_rpc_conn *c, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
+
+Call a method on an imported capability.
+=fill= may be null. =params_datasz= is bytes.
+Returns the question id, or =(uint32_t)-1= on failure.
+The first bootstrap answer is import 0.
+
+=uint32_t capn_rpc_send_pipelined_call(struct capn_rpc_conn *c, uint32_t question_id, const uint16_t *path, int npath, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
+
+Call a capability inside an answer that has not arrived.
+=path= is the =PromisedAnswer= transform.
+A path of 9 steps is sent.
+=PipelineLongerThanEightOps= in =tests/rpc-client-test.cpp= expects that length.
+Returns the question id or =(uint32_t)-1=.
+
+=int capn_rpc_is_answered(struct capn_rpc_conn *c, uint32_t question_id)=
+
+Returns 1 once the Return has arrived.
+
+=int capn_rpc_is_failed(struct capn_rpc_conn *c, uint32_t question_id)=
+
+Returns 1 when that Return carried an exception.
+
+=int capn_rpc_answer_content(struct capn_rpc_conn *c, uint32_t question_id, struct capn *msg_out, capn_ptr *out)=
+
+Copy an answered payload into =msg_out= and store the content pointer
+in =out=. Returns 0 on success.
+Returns nonzero while the question is open or when it failed.
+The caller releases =msg_out= with =capn_free=.
+
+=int capn_rpc_send_finish(struct capn_rpc_conn *c, uint32_t question_id)=
+
+Tell the peer the answer is no longer needed.
+Before the Return this cancels the call.
+Returns 0 when the Finish is queued.
+
+=int capn_rpc_send_release(struct capn_rpc_conn *c, uint32_t import_id, uint32_t count)=
+
+Drop =count= references to an import. Returns 0 when the Release is queued.
+
+=uint32_t capn_rpc_current_question(const struct capn_rpc_conn *c)=
+=uint32_t capn_rpc_current_generation(const struct capn_rpc_conn *c)=
+
+During dispatch, the question id and generation of the call being
+handled. A later return passes both.
+
+=capn_ptr capn_rpc_pending_results(struct capn_rpc_conn *c, uint32_t question_id, uint32_t generation)=
+
+Results pointer of a deferred call, or a null pointer when that
+question and generation are not waiting.
+The pointer stays valid until =capn_rpc_return=, including after Finish.
+
+=int capn_rpc_return(struct capn_rpc_conn *c, uint32_t question_id, uint32_t generation)=
+
+Answer a call that returned =CAPN_RPC_PENDING=.
+Returns 0 when the Return is sent.
+Returns -1 when Finish already cancelled the call, or when the
+generation does not match.
+
+=int capn_rpc_return_exception(struct capn_rpc_conn *c, uint32_t question_id, uint32_t generation, const char *reason)=
+
+Answer a deferred call with an exception.
+The return codes match =capn_rpc_return=.
+
+=int capn_rpc_export(struct capn_rpc_conn *c, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Export a capability, or return the id it already holds.
+Returns -1 when the table is full.
+
+=int capn_rpc_export_promise(struct capn_rpc_conn *c, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Export a promise. Calls stay queued until resolve.
+Returns -1 when the table cannot grow.
+
+=int capn_rpc_resolve(struct capn_rpc_conn *c, int promise_id, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Resolve a promise to a capability this vat hosts.
+Queued calls are delivered before the Resolve message.
+Returns 0 on success.
+
+=int capn_rpc_resolve_import(struct capn_rpc_conn *c, int promise_id, uint32_t import_id)=
+
+Resolve a promise to a capability the peer hosts.
+Returns 0 on success.
+
+=int capn_rpc_resolve_exception(struct capn_rpc_conn *c, int promise_id, const char *reason)=
+
+Reject a promise. Queued calls are answered with =reason=.
+Returns 0 on success.
+
+=int capn_rpc_promise_state(const struct capn_rpc_conn *c, uint32_t import_id, int *broken, int *to_export, uint32_t *target)=
+
+Returns 1 when a Resolve has been applied to =import_id=.
+=*broken= is set when the promise rejected.
+=*to_export= is 1 when =*target= is a local export.
+It is 0 when =*target= is an import id.
+It is -1 when the target is a pipeline or absent.
+
+=capn_ptr capn_rpc_new_export_cap(struct capn_rpc_conn *c, struct capn_segment *seg, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Inside =fill= or dispatch, build a capability pointer to one of this
+vat's objects and record it in the payload cap table.
+Returns null when the payload already holds =CAPN_RPC_MAX_PENDING_CAPS=.
+
+=capn_ptr capn_rpc_new_import_cap(struct capn_rpc_conn *c, struct capn_segment *seg, uint32_t import_id)=
+
+Build a capability pointer to a capability the peer hosts.
+
+=capn_ptr capn_rpc_new_promise_cap(struct capn_rpc_conn *c, struct capn_segment *seg, void *server, capn_rpc_dispatch_fn dispatch)=
+
+Build a =senderPromise= pointer. The peer calls this id before it resolves.
+
+=capn_ptr capn_rpc_new_answer_cap(struct capn_rpc_conn *c, struct capn_segment *seg, uint32_t question_id, const uint16_t *path, int npath)=
+
+Build a =receiverAnswer= pointer. =path= is the =PromisedAnswer= transform.
+
+=int64_t capn_rpc_param_cap(struct capn_rpc_conn *c, capn_ptr cap, int *is_export)=
+
+During dispatch, return the cap-table id a capability pointer names,
+or -1. =*is_export= is 0 for a capability the peer hosts and 1 for one
+of this vat's exports passed back.
+
+=int64_t capn_rpc_answer_cap(struct capn_rpc_conn *c, uint32_t question_id, capn_ptr cap, int *is_export)=
+
+The same read against an answer payload.
+
+=int64_t capn_rpc_answer_cap_id(struct capn_rpc_conn *c, uint32_t question_id)=
+
+Import id of a capability an answer returned, or -1 when it carries none.
+The id is the full wire value in an =int64_t=.
+
+=int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)=
+
+Send =Abort= and refuse further messages.
+Returns the send callback's result.
+
+=int capn_rpc_is_aborted(const struct capn_rpc_conn *c)=
+
+Returns 1 once the connection has aborted, from either side.
+
+=uint32_t capn_rpc_send_provide(struct capn_rpc_conn *c, uint32_t imported_cap, const char *recipient_host, uint16_t recipient_port, uint64_t nonce)=
+
+Ask the peer to hold =imported_cap= for a third vat.
+The host text is copied at the length of the C string.
+On a fresh connection a 70-byte host is sent with question id 0.
+Returns the question id.
+A null host returns =(uint32_t)-1=.
+A full question table returns =(uint32_t)-1=.
+
+=uint32_t capn_rpc_send_accept(struct capn_rpc_conn *c, uint64_t nonce, int embargo)=
+
+Claim a capability a third vat provided.
+Returns the question id. A nonzero =embargo= waits for Disembargo.
+A full question table returns =(uint32_t)-1=.
+
+=int capn_rpc_send_disembargo_provide(struct capn_rpc_conn *c, uint32_t provide_qid)=
+
+Lift the embargo on the Accept this vat arranged with Provide.
+Returns 0 when the message is queued.
+
+=int capn_rpc_pending_introductions(struct capn_rpc_conn *c, struct capn_rpc_introduction *out, int max)=
+
+Copy up to =max= introductions the connection still records.
+=out= may be null. Returns how many are held.
+
+=int capn_rpc_introduction_done(struct capn_rpc_conn *c, uint64_t nonce)=
+
+Release the vine for =nonce= after the third party has handed the
+capability over. Returns 0 on success and -1 when no such introduction
+is held.
+
+=int capn_rpc_write_third_party_cap(struct capn_rpc_conn *c, CapDescriptor_ptr cd, const char *host, uint16_t port, uint64_t nonce, uint32_t vine_id)=
+
+Fill a =thirdPartyHosted= descriptor.
+The fields are where to go and which Provide to claim.
+The vine is the third field. Returns 0 on success.
+
+=int capn_rpc_embargoed_accepts(struct capn_rpc_conn *c)=
+
+Count Accepts that are claimed and still waiting for Disembargo.
+
+=int capn_rpc_pending_provisions(struct capn_rpc_conn *c, uint64_t *out, int cap)=
+
+Write up to =cap= provision nonces into =out=. Returns how many exist.
+
+=int capn_rpc_provision_recipient(struct capn_rpc_conn *c, uint64_t nonce, char *host, size_t hostcap, uint16_t *port)=
+
+Returns 1 when the provision stored a recipient.
+It returns 0 when the slot is in use and names none.
+It returns -1 when no such provision exists.
+
+=int capn_rpc_fd_send(void *ctx, const uint8_t *data, size_t len)=
+
+A send callback. =ctx= points at an =int= file descriptor.
+Returns 0 on success and -1 on a short write.
+Unix-like systems only.
+
+=int capn_rpc_fd_read_frame(int fd, uint8_t **frame, size_t *len)=
+
+Read one stream-framed message into a malloc'd buffer.
+Returns 0 on a frame. It returns 1 on a clean end before any byte.
+It returns -1 on error or on a message over 64 MiB. The caller frees =*frame=.
+
+=int capn_rpc_fd_pump(struct capn_rpc_conn *c, int fd)=
+
+Read one frame and handle it.
+Returns 0 on a handled frame. It returns 1 at end of stream.
+It returns -1 on error.
+
+=void capn_rpc_stream_init(struct capn_rpc_stream *s, int window)=
+
+Prepare a flow-control window. The window is clamped to
+=CAPN_RPC_STREAM_MAX_WINDOW=.
+
+=int capn_rpc_stream_send(struct capn_rpc_conn *c, struct capn_rpc_stream *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
+
+Send one streaming call.
+Returns 0 on success and nonzero once the stream has failed.
+
+=int capn_rpc_stream_finish(struct capn_rpc_conn *c, struct capn_rpc_stream *s)=
+
+Wait for every outstanding streaming call.
+Returns 0 when all succeeded.
+
+* Generated schema functions
+
+For a struct =Foo=, =$C.fieldgetset= emits:
+
+- =Foo_ptr new_Foo(struct capn_segment *)=
+- =Foo_list new_Foo_list(struct capn_segment *, int len)=
+- =void read_Foo(struct Foo *, Foo_ptr)=
+- =void write_Foo(const struct Foo *, Foo_ptr)=
+- =void get_Foo(struct Foo *, Foo_list, int i)=
+- =void set_Foo(const struct Foo *, Foo_list, int i)=
+- =Foo_get_<field>= and =Foo_set_<field>= for each field, plus =Foo_has_<field>= for pointer fields
+
+=read_= and =get_= substitute schema defaults.
+=Foo_has_<field>= is nonzero when the wire pointer is present.
+Zero the C struct before =write_= so unset pointer fields stay null.
+
+A union becomes an enum =Foo_<union>_which= and a C union.
+A group becomes a nested struct in that C struct.
+=tests/addressbook.capnp.h= and =compiler/test.capnp.h= are the shapes
+the examples compile against.
+
+=$C.reflect= adds =Foo_dyn=.
+=$C.rpcstubs= adds =Foo_call_<method>= and =Foo_results_<method>=.
+It also adds =struct Foo_server= and =Foo_dispatch=.
+=$C.codecgen= adds encode and decode functions that use the
+=mapname= annotations. It adds a free function too.
+=tests/codec-roundtrip-test.cpp= exercises them.
+
+Constants become =extern const= objects and, when the name fits, a
+macro in screaming snake case. =answer= in
+=tests/codegen-defaults.capnp= is both =answer= and =ANSWER=.

@@ -26,8 +26,8 @@ static void one(const char *label, const char *json) {
   capnp::MallocMessageBuilder mb;
   auto root = mb.initRoot<T>();
   capnp::JsonCodec codec;
-  codec.handleByAnnotation<T>();
   try {
+    codec.handleByAnnotation<T>();
     codec.decode(kj::ArrayPtr<const char>(json, strlen(json)), root);
     auto words = capnp::canonicalize(root.asReader());
     std::cout << "OK " << label << " hex=";
@@ -57,5 +57,15 @@ int main() {
   one<BoxU>("box-payload", "{\"payload\":\"zz\"}");
   one<BoxU>("box-both", "{\"kind\":\"left\",\"payload\":\"zz\"}");
   one<BoxU>("box-rev", "{\"payload\":\"zz\",\"kind\":\"left\"}");
+  one<TwoEmpty>("c1", "{}");
+  one<TwoK>("c2", "{}");
+  one<ValK>("c5", "{}");
+  one<BothEmpty>("c6", "{}");
+  one<MemberKey>("mk", "{\"k\":1,\"v\":5}");
+  one<NamedVal>("c7", "{\"kind\":\"n\",\"n\":5}");
+  one<NamedVal>("c7-rev", "{\"n\":5,\"kind\":\"n\"}");
+  one<BothEmptyHueBox>("c10b", "{\"hue\":\"\"}");
+  one<FlatBoth>("flat-both", "{}");
+  one<RecEmpty>("rec-empty-name", "{}");
   return 0;
 }

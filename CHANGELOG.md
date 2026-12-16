@@ -199,6 +199,45 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   `.pc` file lacked `codegen`; `make dist` failed and the tarball lacked
   files; `.travis.yml` was dead and is removed.
 
+
+## [0.4.4] - 2026-12-16
+
+### Fixed
+
+- A present empty `$Json` name, discriminator name or valueName is
+  the empty JSON key. The code generator records whether a struct,
+  group or enum has repeated JSON keys, and encode and decode reject
+  it. A struct's keys are its own names and its discriminator. A
+  flattened struct or group adds its keys with the flatten prefix.
+  Two of those keys may match only when both come from flattened
+  members of one union. A group outside a union, a flattened struct
+  or group, or an enum field with repeated keys also marks the
+  struct that holds it. Through a flatten cycle that mark reaches
+  every node in the cycle and every node that reaches it, in any
+  declaration order. A node in or reaching a flatten cycle adds none of its keys
+  to its parent, so keys that repeat only across the cycle are
+  accepted as before. A flatten cycle with null pointers still
+  encodes and decodes. A struct or enum with repeated keys keeps an
+  empty name unset, as before, so a flattened generic parameter
+  bound to it encodes and decodes as it did. A generated enum with
+  repeated JSON names stores a negative `n`, and the enumerant count
+  is its magnitude. A hand-built `n` of `INT_MIN` is malformed, and
+  encode and decode fail. A failed schema read exits before a
+  descriptor is written. An annotation value that sits in the next
+  segment of the request is read in full. Regenerate sources to detect repeated JSON
+  keys. An older generated file has unique names.
+
+### Added
+
+- The user guide and the API reference document the public library.
+  `scripts/check-api-docs.py` checks pinned sentences in
+  `docs/orgmode/reference.org` and `docs/orgmode/parity.org`. Guide
+  programs live under `examples/doc/`. `tests/setp-extent-test.c` pins
+  the quoted wire words. Meson test `cpp14-oracle` runs
+  `tests/cpp14-oracle-check.sh`. That script compares
+  `tests/cpp14-oracle.out` when Cap'n Proto 1.4.0 is installed.
+  Another capnp version exits 77.
+
 ## [0.4.3] - 2026-12-09
 
 ### Fixed

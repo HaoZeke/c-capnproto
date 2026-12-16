@@ -1,0 +1,118 @@
+#+title: Contributing
+#+options: toc:2 num:nil
+
+* Layout
+
+| Path | Role |
+|------+------|
+| =lib/= | runtime, RPC vat, reflection |
+| =compiler/= | =capnpc-c=, =c.capnp=, checked-in schema sources |
+| =tests/= | gtest suites and checked-in generated examples |
+| =examples/= | programs the guide cites, including =examples/quickstart= |
+| =examples/kernel/= | optional kernel module, outside CI |
+| =fuzz/= | one-shot readers over a seed corpus |
+| =interop/= | live C++ peer |
+| =docs/orgmode/= | documentation source |
+| =docs/source/= | Sphinx project; =.rst= files are generated |
+| =scripts/= | version check, regeneration, packaging smoke |
+
+Public headers installed by all three builds:
+
+- =capnp_c.h= and =capn-rpc.h=
+- =capn-dyn.h= and =c.capnp.h=
+- =rpc.capnp.h= and =rpc-threeparty.capnp.h=
+
+* Tests
+
+Meson is the suite CI treats as complete. From a checkout with the
+=gtest= subproject available:
+
+#+begin_src sh
+meson setup build -Denable_tests=enabled -Dfuzz=true
+meson compile -C build
+meson test -C build --print-errorlogs
+#+end_src
+
+=enable_tests= defaults to =auto=. Setup skips the unit tests when
+=gtest= is absent. =-Denable_tests=enabled= fails if =gtest= cannot
+be built. The =capnp= program must be on =PATH= before =meson setup=,
+because =find_program= bakes that path into the CLI tests.
+
+The guide programs are part of that run: =doc-quickstart=,
+=doc-packed=, =doc-canonical=, =doc-empty=, =doc-defaults=,
+=doc-groups=, =doc-limits=, =doc-multiseg=, =doc-rpc-call=, and, when
+=capnp= was found, =doc-reflect=. =doc-api-names= checks that
+=docs/orgmode/reference.org= names every =CAPN_EXPORT= function.
+Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh=.
+That script compiles =tests/cpp14-oracle.cc= when pkg-config reports
+Cap'n Proto 1.4.0. Its stdout must match =tests/cpp14-oracle.out=.
+Another capnp version exits 77. A missing pkg-config exits 77.
+
+CMake and autotools build the library and run a smaller set.
+CMake runs =ctest=. That includes =capn-test= when an installed GTest is found.
+It also includes =rpc-schema-export-test= and the two export checks.
+Autotools =make check= runs that same set.
+The RPC programs and the codec programs are the Meson suite.
+The =capnp= CLI programs are too.
+
+Other CI jobs, from =.github/workflows/ci.yml=:
+
+- =bash scripts/check-versions.sh= and =python3 scripts/check_workflow_pins.py=
+- ASan and UBSan via =meson setup= with =-Db_sanitize=address,undefined=
+- =bash scripts/packaging-smoke.sh=
+- =meson test -C build rpc_interop_cpp= after the C++ peer is built
+- =autoreconf -fi && ./configure && make && make check=
+- =cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON= then =ctest=
+- the s390x cross build with =cross/s390x.ini=
+
+Windows CI builds the library and =capnpc-c= with
+=-Denable_tests=disabled=. That job compiles those two targets.
+
+* Generated sources
+
+=scripts/regen-generated.sh= runs =capnp compile= over the schemas
+listed in that script and copies =.c= and =.h= next to them.
+=scripts/regen-generated.sh --check build/capnpc-c= fails when a
+checked-in file differs. Linux CI runs that check.
+Schemas that Meson compiles during the test build, such as
+=tests/reflect.capnp= and =examples/doc/note.capnp=, are not in that
+list. Their outputs stay in the build directory.
+
+=scripts/gen-rpc-frames.sh --check= rebuilds the level 3 fixtures
+under =tests/fixtures/= and compares them to the =capnp= tool.
+
+* Versions
+
+The version is the single line in =VERSION.txt=.
+=meson.build= and =AC_INIT= in =configure.ac= carry the same =X.Y.Z=.
+CMake reads =VERSION.txt=.
+=scripts/check-versions.sh= fails when they differ.
+The current line is =0.4.4=.
+
+Versions follow semantic versioning. Before 1.0, a minor release may
+include a breaking wire or API change. =CONVENTIONS.md= records the
+release steps, and =MAINTAINING.md= is the maintainer checklist.
+=CHANGELOG.md= uses Keep a Changelog. A change to library code adds
+an entry. A change that only touches documentation does not.
+A CI-only change does not either.
+=scripts/check-changelog.sh= enforces that.
+
+* Documentation site
+
+Org sources live in =docs/orgmode/=.
+The documentation workflow exports them with Emacs and builds HTML
+with Sphinx:
+
+#+begin_src sh
+emacs --batch -l docs/export.el
+uv venv --python 3.12
+uv pip install -r docs/requirements.lock
+uv run sphinx-build docs/source docs/build -b html
+#+end_src
+
+=docs/source/*.rst= is generated. Edit the org file, then export.
+Pages already linked from the site keep their file names:
+
+- =install= and =tutorial=
+- =usage= and =wire=
+- =interop=

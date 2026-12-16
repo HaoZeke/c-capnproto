@@ -134,11 +134,18 @@ struct capn_dyn_struct {
 	const char *json_disc_name;
 	const char *json_disc_value;
 	uint8_t json_has_disc;
+	/* The code generator writes json_dup. A hand-built descriptor
+	 * with this byte at 0 has unique names. */
+	uint8_t json_dup;
 };
 
 struct capn_dyn_enum {
 	const char *name;
 	uint64_t id;
+	/* The code generator stores a negative count when JSON names
+	 * repeat. A hand-built descriptor and an older generated file
+	 * keep a non-negative count and have unique names. The
+	 * enumerant count is the magnitude. INT_MIN is malformed. */
 	int n;
 	const char *const *names; /* indexed by value */
 	/* $Json.name per enumerant. NULL, or a parallel list whose NULL

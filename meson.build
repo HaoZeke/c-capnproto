@@ -4,7 +4,7 @@
 project(
   'c-capnproto',
   'c',
-  version: '0.4.3',
+  version: '0.4.4',
   # c_shared_args / c_static_args below arrived in 1.3.0.
   meson_version: '>=1.3.0',
   default_options: ['c_std=c99', 'cpp_std=c++14', 'warning_level=1'],
@@ -287,6 +287,15 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       ],
       timeout: 120,
     )
+    test(
+      'cpp14-oracle',
+      export_sh,
+      args: [
+        export_tests / 'cpp14-oracle-check.sh',
+        meson.project_source_root(),
+      ],
+      timeout: 120,
+    )
   endif
 
   null_ptr_write_test = executable(
@@ -310,6 +319,17 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     implicit_include_directories: false,
   )
   test('zero-overwrite-test', zero_overwrite_test)
+
+  setp_extent_test = executable(
+    'setp-extent-test',
+    'tests' / 'setp-extent-test.c',
+    include_directories: include_directories(['lib', 'compiler']),
+    dependencies: test_dependencies,
+    c_args: common_c_args,
+    install: false,
+    implicit_include_directories: false,
+  )
+  test('setp-extent-test', setp_extent_test)
 
   packed_header_write_test = executable(
     'packed-header-write-test',
@@ -664,6 +684,26 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'CAPNP_CLI': capnp_host.full_path(),
         'CAPNP_SOURCE_ROOT': meson.project_source_root(),
       },
+    )
+    test(
+      'json-dup-gen',
+      find_program('sh', native: true),
+      args: [
+        meson.project_source_root() / 'scripts' / 'check-json-dup-gen.sh',
+        capnp_host.full_path(),
+        capnpc_codegen.full_path(),
+      ],
+      timeout: 180,
+    )
+    test(
+      'json-arena-pages',
+      find_program('sh', native: true),
+      args: [
+        meson.project_source_root() / 'scripts' / 'check-json-arena.sh',
+        capnp_host.full_path(),
+        capnpc_codegen.full_path(),
+      ],
+      timeout: 180,
     )
 
 
@@ -1159,6 +1199,95 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     endforeach
   endif
   endif
+
+  # Programs from the user guide. They link the runtime and the
+  # checked-in generated sources the pages cite.
+  doc_inc = include_directories(['lib', 'compiler', 'tests'])
+  doc_dep = [libcapnp_dep]
+  doc_quick = executable(
+    'doc-quickstart',
+    'examples' / 'quickstart' / 'main.c',
+    'tests' / 'addressbook.capnp.c',
+    include_directories: doc_inc,
+    dependencies: doc_dep,
+    install: false,
+  )
+  test('doc-quickstart', doc_quick)
+
+  foreach name : ['packed', 'canonical', 'limits']
+    doc_exe = executable(
+      'doc-' + name,
+      'examples' / 'doc' / (name + '.c'),
+      'tests' / 'addressbook.capnp.c',
+      include_directories: doc_inc,
+      dependencies: doc_dep,
+      install: false,
+    )
+    test('doc-' + name, doc_exe)
+  endforeach
+
+  foreach name : ['empty', 'multiseg', 'rpc-call']
+    doc_exe = executable(
+      'doc-' + name,
+      'examples' / 'doc' / (name + '.c'),
+      include_directories: doc_inc,
+      dependencies: doc_dep,
+      install: false,
+    )
+    test('doc-' + name, doc_exe)
+  endforeach
+
+  doc_defaults = executable(
+    'doc-defaults',
+    'examples' / 'doc' / 'defaults.c',
+    'tests' / 'codegen-defaults.capnp.c',
+    include_directories: doc_inc,
+    dependencies: doc_dep,
+    install: false,
+  )
+  test('doc-defaults', doc_defaults)
+
+  doc_groups = executable(
+    'doc-groups',
+    'examples' / 'doc' / 'groups.c',
+    'compiler' / 'test.capnp.c',
+    include_directories: doc_inc,
+    dependencies: doc_dep,
+    install: false,
+  )
+  test('doc-groups', doc_groups)
+
+  capnp_doc = find_program('capnp', native: true, required: false)
+  if capnp_doc.found()
+    note_gen = custom_target(
+      'doc-note-capnp',
+      input: 'examples' / 'doc' / 'note.capnp',
+      output: ['note.capnp.c', 'note.capnp.h'],
+      command: [
+        capnp_doc, 'compile',
+        '--src-prefix', meson.current_source_dir() / 'examples' / 'doc',
+        '-I', meson.current_source_dir() / 'compiler',
+        '-o', capnpc_codegen.full_path() + ':' + '@OUTDIR@',
+        '@INPUT@',
+      ],
+      depends: [capnpc_codegen],
+    )
+    doc_reflect = executable(
+      'doc-reflect',
+      'examples' / 'doc' / 'reflect.c',
+      note_gen,
+      include_directories: doc_inc,
+      dependencies: doc_dep,
+      install: false,
+    )
+    test('doc-reflect', doc_reflect)
+  endif
+
+  test(
+    'doc-api-names',
+    find_program('python3', native: true),
+    args: [meson.project_source_root() / 'scripts' / 'check-api-docs.py'],
+  )
 endif
 
 if get_option('fuzz')
