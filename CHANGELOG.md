@@ -10,6 +10,34 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Fixed
 
+- Overwriting a pointer clears the old object with one walk.
+  A one-pointer struct clears its data when the child misses the tag.
+  It clears its pointer word too.
+  The child runs after those words.
+  A struct with more pointers clears each child, then the body.
+  A child that sets the struct tag to zero leaves that body in place.
+  A list reads its count first.
+  A child that covers the list word does not stop the rest.
+  A capability pointer returns -1 and no byte is written.
+  A one-pointer struct cycle returns 0 and every word becomes 0.
+  A body that starts outside the segment is not written.
+  The pointer word becomes 0.
+  A chain past the shallow frames is still cleared.
+  Every pointer word in that chain is cleared.
+  A far chain long enough to fault both clears returns -1.
+  The bytes of that chain stay.
+  The walk does not add a frame per hop.
+  A nested multi-pointer cycle returns -1.
+  No byte is written.
+  capn_setp allocates two pointer stacks for the copy.
+  It frees both stacks before it returns.
+  If either allocation fails, capn_setp returns -1 and the bytes stay.
+  The clear itself allocates nothing.
+  An inline composite tag keeps the low 29 bits of its element count.
+  A product past the list maximum returns -1 and the bytes stay.
+  A far word whose pad is that same word returns -1 and that word stays.
+  A far cycle returns -1 and the far words stay.
+  A capability child of a struct returns -1 and the parent words stay.
 - A present empty `$Json` name, discriminator name or valueName is
   the empty JSON key. The code generator records whether a struct,
   group or enum has repeated JSON keys, and encode and decode reject
@@ -32,17 +60,21 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   descriptor is written. An annotation value that sits in the next
   segment of the request is read in full. Regenerate sources to detect repeated JSON
   keys. An older generated file has unique names.
-- Overwriting a pointer zeroes the object that slot held. A null
-  source stores null and does not allocate. Any other source is
-  copied into new space. The zero stops at the segment. A null slot
-  set from a standalone struct in this message adopts. A composite
-  list element in this message is copied. A null slot set from
-  another message copies the source. A pointer set to the object it
-  already names becomes zero. A child shared with the replaced object
-  is copied as zero, and the next set of that source is a separate
-  copy. A list element set to itself is left as it is. Any other
-  element zeroes its old pointer targets, then copies the source's
-  pointers. A rejected composite keeps its old bytes.
+- Overwriting a pointer zeroes the object that slot held.
+  A null source stores null and does not allocate.
+  Any other source is copied into new space.
+  The zero stops at the segment.
+  A null slot set from a standalone struct in this message adopts.
+  A composite list element in this message is copied.
+  A null slot set from another message copies the source.
+  A pointer set to the object it already names becomes zero.
+  A child shared with the replaced object is copied as zero.
+  The next set of that source is a separate copy.
+  A list element set to itself is left as it is.
+  Any other element zeroes its old pointer targets.
+  It then copies the source's pointers.
+  An inline composite is cleared from its tag word through its elements.
+  The clear stops at the end of the segment.
 - The soname test reads a Mach-O install name with `otool -D`, and RPC
   listeners are detected with `netstat` when `/proc/net/tcp` is absent.
 - The soname test checks the install name of every architecture in a fat

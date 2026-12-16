@@ -186,15 +186,35 @@ An object from another message is copied.
 A capability pointer stores its index.
 An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.
+A one-pointer struct clears its data when the child misses the tag.
+It clears its pointer word too.
+The child runs after those words.
+A struct with more pointers clears each child, then the body.
+A child that sets the struct tag to zero leaves that body in place.
+A list reads its count first.
+A child that covers the list word does not stop the remaining elements.
+A capability pointer returns -1 and no byte is written.
+A one-pointer struct cycle returns 0 and every word becomes 0.
+A body that starts outside the segment is not written.
+The pointer word becomes 0.
+A chain past the shallow frames is still cleared.
+Every pointer word in that chain becomes 0.
+capn_setp allocates two pointer stacks for the copy.
+Each stack is freed before capn_setp returns.
+If either allocation fails, capn_setp returns -1 and the bytes stay.
+The clear itself allocates nothing.
+An inline composite tag keeps the low 29 bits of its element count.
+A product past the list maximum returns -1 and the bytes stay.
 =zero_word= in =lib/capn.c= walks that object and clears those bytes.
 Bytes past that object keep the values they already hold.
-A near pointer whose claimed extent runs past the segment clears that pointer word.
+A near claim past the segment clears that pointer word.
 The other words in that segment keep the bytes they held.
-A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.
+A same-segment far claim past the end clears the far word and pad.
 The claimed body keeps the bytes it held.
 That overrun result is the C result.
 C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.
 That is 784 bytes past a 32-byte segment.
+An 816-byte segment holding that claim clears offsets 16 through 815.
 Offset 816 stays =0xCD=.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.

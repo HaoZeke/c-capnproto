@@ -276,12 +276,19 @@ write_schema 0 "$work/control.capnp"
 compile_req "$work/chain.capnp" "$work/chain.req"
 compile_req "$work/control.capnp" "$work/control.req"
 
-san_args=
+# b_sanitize links the sanitizer runtime into the shared library.
+# A clang shared link with --no-undefined does not pull that runtime.
+# A plain -fsanitize flag does not provide it.
+san_mode=
 if nm "$plugin" 2>/dev/null | grep -q '__asan_'; then
-	san_args="$san_args -fsanitize=address"
+	san_mode=address
 fi
 if nm "$plugin" 2>/dev/null | grep -q '__ubsan_'; then
-	san_args="$san_args -fsanitize=undefined"
+	if [ -n "$san_mode" ]; then
+		san_mode="$san_mode,undefined"
+	else
+		san_mode=undefined
+	fi
 fi
 
 if ldd "$plugin" 2>/dev/null | grep -q 'libasan'; then
@@ -525,7 +532,8 @@ if [ -n "$cross_file" ]; then
 fi
 if ! CC="$cc" meson setup "$base_dir/build" "$base_dir/src" \
 	--buildtype=release -Denable_tests=disabled $setup_cross \
-	-Dc_args="$bits $san_args" -Dc_link_args="$bits $san_args" \
+	-Dc_args="$bits" -Dc_link_args="$bits" \
+	${san_mode:+-Db_sanitize=$san_mode} \
 	> "$base_dir/meson.log" 2>&1; then
 	echo "json-arena-pages: base generator did not configure" >&2
 	tail -n 40 "$base_dir/meson.log" >&2

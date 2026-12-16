@@ -21,6 +21,11 @@
 #include <limits.h>
 #ifndef _MSC_VER
 #include <sys/param.h>
+#include <errno.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+extern long syscall(long, ...);
 #endif
 #define capn_alloc(n) malloc(n)
 #define capn_zalloc(n) calloc(1, (n))
@@ -280,7 +285,8 @@ static struct capn_segment *lookup_segment(struct capn* c, struct capn_segment *
 
 /* p in [s->data, s->data+s->len] and p+bytes does not exceed the
  * segment. Overflow-safe: no pointer wrap, no size_t wrap. */
-static int bounds_ok(struct capn_segment *s, const char *p, size_t bytes)
+intern int bounds_ok(struct capn_segment *s,
+		const char *p, size_t bytes)
 {
 	uintptr_t base, end, addr;
 
@@ -1976,24 +1982,40 @@ copy_done:
 	return 0;
 }
 
+/* Builder zero.
+ * Shallow objects use the recursive walk, up to eight frames.
+ * Past that bound the rest of the object stays in this loop.
+ * The clear allocates nothing.
+ */
+
+#define ZBUDGET 8
+#define ZSTEPS 80000000
+
+#include "capn-z.h"
+
 static void zmem(char *p, size_t n)
 {
 	if (p && n)
 		memset(p, 0, n);
 }
 
-static int far_pad(struct capn_segment *s, uint64_t val, size_t need,
+static int z_far_open(struct capn_segment *s, uint64_t val, size_t need,
 		struct capn_segment **ps, char **pad)
 {
 	size_t off;
 	struct capn_segment *seg;
 
 	if (!s || !s->capn)
-		return 0;
-	off = (size_t) (U32(val) >> 3) * 8;
+		return -1;
+	off = (size_t) (U32(val) >> 3) * 8u;
 	seg = lookup_segment(s->capn, s, U32(val >> 32));
-	if (!seg || off > seg->len || seg->len - off < need)
+	if (!seg)
+		return -1;
+	if (off > seg->len || seg->len - off < need) {
+		if (off < seg->len)
+			zmem(seg->data + off, seg->len - off);
 		return 0;
+	}
 	*ps = seg;
 	*pad = seg->data + off;
 	return 1;
@@ -2017,100 +2039,140 @@ static size_t list_bytes(const capn_ptr *p)
 	return n;
 }
 
-/* Builder zero. C++ zeroObject walks segment memory with no reader
- * nesting or traversal budget. Bytes outside the object stay put: a
- * composite tag that overruns the list is not a body. */
-static void zero_word(struct capn_segment *s, char *w);
-
-static int zero_at(struct capn_segment *s, char *w, uint64_t val, char **body)
+/* A struct body that contains its own pointer word. */
+static int z_bad_overlap(struct capn_segment *s, char *w, uint64_t val)
 {
-	char *d = w;
-	unsigned es;
+	int32_t off;
+	int64_t next, last, wrel;
+	uint32_t ds, ps;
+	size_t n;
 
-	*body = NULL;
-	if (apply_offset(s, &d, val)) {
-		*body = d;
-		return 1;
-	}
-	/* A zero-size object has no bytes. Anything with a payload that
-	 * lands outside the segment is left alone. */
-	if ((val & 3) == STRUCT_PTR && U32(val >> 32) == 0)
-		return 1;
-	if ((val & 3) != LIST_PTR)
+	if (!s || !s->data || (val & 3) != STRUCT_PTR)
 		return 0;
-	es = (unsigned) ((val >> 32) & 7);
-	if (es == VOID_LIST || (es != COMPOSITE_LIST && (val >> 35) == 0))
+	ps = U16(val >> 48);
+	if (ps == 0)
+		return 0;
+	ds = (uint32_t) U16(val >> 32) * 8u;
+	if ((size_t) ds > (size_t) -1 - 8u * (size_t) ps)
+		return 1;
+	n = (size_t) ds + 8u * (size_t) ps;
+	off = (int32_t) ((int32_t) U32(val) >> 2);
+	wrel = (int64_t) ((uintptr_t) (void *) w - (uintptr_t) (void *) s->data);
+	next = wrel + ((int64_t) off + 1) * 8;
+	if (next < 0)
+		return 0;
+	last = next + (int64_t) n;
+	if (wrel >= next && wrel < last)
 		return 1;
 	return 0;
 }
 
-static void zero_struct(struct capn_segment *s, char *body,
-			uint32_t datasz, uint32_t ptrs)
+/* A slot the clear must refuse before it writes. */
+static int z_imm_bad(struct capn_segment *s, char *sl)
 {
-	uint32_t i;
-	size_t n;
+	uint64_t val;
+	unsigned k;
+	struct capn_segment *seg;
+	size_t off;
 
-	if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
-		return;
-	n = (size_t) datasz + 8u * (size_t) ptrs;
-	if (n && !bounds_ok(s, body, n))
-		return;
-	for (i = 0; i < ptrs; i++)
-		zero_word(s, body + datasz + 8u * i);
-	zmem(body, n);
+	if (!s || !bounds_ok(s, sl, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) sl);
+	if (val == 0)
+		return 0;
+	if ((val & 3) == OTHER_PTR)
+		return 1;
+	k = (unsigned) (val & 7);
+	if (k != FAR_PTR && k != DOUBLE_PTR)
+		return 0;
+	if (!s->capn)
+		return 1;
+	off = (size_t) (U32(val) >> 3) * 8u;
+	seg = lookup_segment(s->capn, s, U32(val >> 32));
+	if (!seg)
+		return 1;
+	if (k == FAR_PTR)
+		return 0;
+	if (off > seg->len || seg->len - off < 8)
+		return 0;
+	val = capn_flip64(*(uint64_t *) (seg->data + off));
+	if ((val & 7) != FAR_PTR)
+		return 1;
+	off = (size_t) (U32(val) >> 3) * 8u;
+	seg = lookup_segment(seg->capn, seg, U32(val >> 32));
+	return seg ? 0 : 1;
 }
 
-/* 1 when the list body was accepted (and zeroed). 0 when the tag
- * overruns the list or the bytes are outside the segment. */
-static int zero_list(struct capn_segment *s, char *body, uint64_t val)
+static size_t z_list_n(uint64_t val);
+
+/* 1 when this list body does not fit, so 1.4.0 faults in the clear. */
+static int z_crash_slot(struct capn_segment *s, char *sl)
+{
+	uint64_t val;
+	unsigned es;
+	char *body;
+	size_t n;
+
+	if (!bounds_ok(s, sl, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) sl);
+	if ((val & 3) != LIST_PTR)
+		return 0;
+	es = (unsigned) ((val >> 32) & 7);
+	if (es == VOID_LIST || es == PTR_LIST || es == COMPOSITE_LIST)
+		return 0;
+	if ((val >> 35) == 0)
+		return 0;
+	n = z_list_n(val);
+	body = sl;
+	if (!n || !apply_offset(s, &body, val) || !bounds_ok(s, body, n))
+		return 1;
+	return 0;
+}
+
+/* 1 when one of this struct's pointer words is addr. */
+/* 1 when an earlier struct's data words contain addr. */
+static int z_data_covers(struct capn_segment *s, char *slot, char *addr)
+{
+	uint64_t sv;
+	char *b;
+	uint32_t ds;
+
+	if (!bounds_ok(s, slot, 8) || !addr)
+		return 0;
+	sv = capn_flip64(*(uint64_t *) slot);
+	if ((sv & 3) != STRUCT_PTR)
+		return 0;
+	ds = (uint32_t) U16(sv >> 32) * 8u;
+	if (!ds)
+		return 0;
+	b = slot;
+	if (!apply_offset(s, &b, sv) || !bounds_ok(s, b, ds))
+		return 0;
+	return addr >= b && addr < b + ds;
+}
+
+static size_t z_list_n(uint64_t val)
 {
 	uint32_t count = (uint32_t) (val >> 35);
 	unsigned es = (unsigned) ((val >> 32) & 7);
-	capn_ptr lp;
 	size_t n = 0;
+	capn_ptr lp;
 
 	if (es == COMPOSITE_LIST) {
-		uint64_t tag;
-		uint32_t el, datasz, ptrs, e, j;
-		size_t words, stride, total;
-
-		if (!mul_size((size_t) count, 8, &words) || !bounds_ok(s, body, 8))
+		if (!mul_size((size_t) count, 8, &n))
 			return 0;
-		tag = capn_flip64(*(uint64_t *) body);
-		if ((tag & 3) != STRUCT_PTR)
+		if (n > (size_t) -1 - 8)
 			return 0;
-		el = (U32(tag) >> 2) & 0x1fffffffu;
-		datasz = (uint32_t) U16(tag >> 32) * 8u;
-		ptrs = U16(tag >> 48);
-		if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
-			return 0;
-		stride = (size_t) datasz + 8u * (size_t) ptrs;
-		if (!mul_size(stride, (size_t) el, &total) || total > words)
-			return 0;
-		if (words && !bounds_ok(s, body + 8, words))
-			return 0;
-		if (ptrs) {
-			for (e = 0; e < el; e++) {
-				char *pw = body + 8 + (size_t) e * stride + datasz;
-				for (j = 0; j < ptrs; j++)
-					zero_word(s, pw + 8u * j);
-			}
-		}
-		zmem(body, total + 8);
-		return 1;
+		return n + 8;
 	}
 	if (es == PTR_LIST) {
-		uint32_t i;
-
-		if (!mul_size((size_t) count, 8, &n) || (n && !bounds_ok(s, body, n)))
+		if (!mul_size((size_t) count, 8, &n))
 			return 0;
-		for (i = 0; i < count; i++)
-			zero_word(s, body + 8u * i);
-		zmem(body, n);
-		return 1;
+		return n;
 	}
 	if (es == VOID_LIST)
-		return 1;
+		return 0;
 	memset(&lp, 0, sizeof lp);
 	lp.len = (int) count;
 	if (es == BIT_1_LIST) {
@@ -2127,114 +2189,1826 @@ static int zero_list(struct capn_segment *s, char *body, uint64_t val)
 	} else if (es == BYTE_8_LIST) {
 		lp.type = CAPN_LIST;
 		lp.datasz = 8;
+	} else {
+		return 0;
 	}
-	n = list_bytes(&lp);
+	return list_bytes(&lp);
+}
+
+/* Two pointer-list words that name each other. */
+static int z_two_list(struct capn_segment *s, char *w, uint64_t val)
+{
+	unsigned es;
+	uint32_t count;
+	char *body, *back;
+	uint64_t ev;
+
+	if ((val & 3) != LIST_PTR)
+		return 0;
+	es = (unsigned) ((val >> 32) & 7);
+	if (es != PTR_LIST)
+		return 0;
+	count = (uint32_t) (val >> 35);
+	if (count != 1)
+		return 0;
+	body = w;
+	if (!apply_offset(s, &body, val) || !bounds_ok(s, body, 8))
+		return 0;
+	if (body == w)
+		return 1;
+	ev = capn_flip64(*(uint64_t *) body);
+	if ((ev & 3) != LIST_PTR || ((ev >> 32) & 7) != PTR_LIST)
+		return 0;
+	if ((uint32_t) (ev >> 35) != 1)
+		return 0;
+	back = body;
+	if (!apply_offset(s, &back, ev))
+		return 0;
+	return back == w;
+}
+
+static int z_throw_at(struct capn_segment *s, char *w, int depth);
+static int z_walk(struct capn_segment *s, char *w, int depth,
+		struct zctx *c, int deep);
+static int zero_go(struct capn_segment *s, char *w, int depth, struct zctx *c);
+static int z_forward(struct capn_segment *s, char *w, char *body,
+		uint32_t datasz, int keep, int depth, struct zctx *c);
+static int z_one(struct capn_segment *s, char *w, char *body, uint32_t datasz,
+		int keep, int depth, struct zctx *c);
+static int z_arm(struct capn_segment *s, char *w, int depth, struct zctx *c);
+static int z_multi_go(struct capn_segment *s, char *sl, uint64_t sv,
+		int depth, struct zctx *c);
+
+#define CAPN_IN_CAPN
+#include "capn-zone.c"
+#undef CAPN_IN_CAPN
+static int z_run(struct capn_segment *s, char *w, struct zctx *c);
+static int z_overlap_word(struct capn_segment *s, char *w, uint64_t val,
+		int keep, int depth, struct zctx *c, char **nw);
+
+/* 0 when every child is done.
+ * 1 when the tag word is already zero.
+ * -1 when the walk fails.
+ * A bad far returns -1 before any store.
+ */
+/* 1 when this composite list is rejected before any store. */
+static int z_list_bad(struct capn_segment *s, char *sl)
+{
+	uint64_t val, tag;
+	char *body;
+	unsigned es;
+	uint32_t el, ds, ps;
+	size_t stride;
+	int32_t off;
+
+	if (!bounds_ok(s, sl, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) sl);
+	if ((val & 3) != LIST_PTR)
+		return 0;
+	es = (unsigned) ((val >> 32) & 7);
+	if (es != COMPOSITE_LIST)
+		return 0;
+	body = sl;
+	if (!apply_offset(s, &body, val) || !bounds_ok(s, body, 8))
+		return 0;
+	tag = capn_flip64(*(uint64_t *) body);
+	if ((tag & 3) != STRUCT_PTR)
+		return 1;
+	off = (int32_t) U32(tag) >> 2;
+	if (off < 0 && off >= -16) {
+		if (!U16(tag >> 48) && U16(tag >> 32) != 1)
+			return 1;
+		return 0;
+	}
+	el = (U32(tag) >> 2) & 0x1fffffffu;
+	ds = (uint32_t) U16(tag >> 32) * 8u;
+	ps = U16(tag >> 48);
+	if ((size_t) ds > (size_t) -1 - 8u * (size_t) ps)
+		return 1;
+	stride = (size_t) ds + 8u * (size_t) ps;
+	if (stride > 8 && el > (size_t) -1 / stride)
+		return 1;
+	if ((stride / 8) != 0 &&
+	    el > 0x1fffffffu / (uint32_t) (stride / 8))
+		return 1;
+	return 0;
+}
+
+static int z_grid_apply(struct capn_segment *s, char *first, uint32_t rows,
+		uint32_t cols, size_t stride, int depth, struct zctx *ctx)
+{
+	uint32_t rr, cc;
+	int rc;
+
+	if (!rows || !cols)
+		return 0;
+	for (rr = 0; rr < rows; rr++) {
+		char *base = first + (size_t) rr * stride;
+
+		for (cc = 0; cc < cols; cc++) {
+			char *sl = base + 8u * (size_t) cc;
+
+			if (z_crash_slot(s, sl))
+				return 0;
+			if (z_imm_bad(s, sl) || z_list_bad(s, sl))
+				return -1;
+		}
+	}
+	for (rr = 0; rr < rows; rr++) {
+		char *base = first + (size_t) rr * stride;
+
+		for (cc = 0; cc < cols; cc++) {
+			char *sl = base + 8u * (size_t) cc;
+			uint64_t sv = 0;
+			int plain = 0;
+
+			ctx->hold = 1;
+			/* A one-pointer struct stays on the multi frame.
+			 * Every other slot uses the general walk.
+			 */
+			if (bounds_ok(s, sl, 8)) {
+				sv = capn_flip64(*(uint64_t *) sl);
+				plain = (sv & 3) == STRUCT_PTR &&
+					U16(sv >> 48) >= 1 &&
+					(int32_t) U32(sv) >= 0;
+			}
+			if (plain) {
+				ctx->bytes = (size_t) ctx->hold;
+				rc = z_multi_go(s, sl, sv, depth + 1, ctx);
+			} else
+				rc = z_walk(s, sl, depth + 1, ctx, 0);
+			ctx->hold = 0;
+			if (rc < 0)
+				return -1;
+		}
+	}
+	return 0;
+}
+
+static int zero_struct(struct capn_segment *s, char *body,
+		uint32_t datasz, uint32_t ptrs, int depth, struct zctx *c)
+{
+	size_t n;
+	int rc;
+
+	if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
+		return -1;
+	n = (size_t) datasz + 8u * (size_t) ptrs;
+	if (n && !bounds_ok(s, body, n))
+		return 0;
+	if (ptrs) {
+		char *first = body + datasz;
+		uint32_t i;
+
+		for (i = 0; i < ptrs; i++) {
+			if (z_imm_bad(s, first + 8u * (size_t) i))
+				return -1;
+		}
+		for (i = 0; i < ptrs; i++) {
+			c->hold = 1;
+			rc = zero_go(s, first + 8u * (size_t) i, depth + 1, c);
+			c->hold = 0;
+			if (rc < 0)
+				return -1;
+		}
+	}
+	zmem(body, n);
+	return 1;
+}
+
+static int zero_list(struct capn_segment *s, char *tag, char *body,
+		uint64_t val, int depth, struct zctx *c)
+{
+	uint32_t count = (uint32_t) (val >> 35);
+	unsigned es = (unsigned) ((val >> 32) & 7);
+	size_t n = 0;
+	int rc;
+
+	if (es == COMPOSITE_LIST) {
+		uint64_t ctag;
+		uint32_t el, datasz, ptrs;
+		size_t words, stride, total;
+
+		if (!mul_size((size_t) count, 8, &words) || !bounds_ok(s, body, 8))
+			return -1;
+		ctag = capn_flip64(*(uint64_t *) body);
+		if ((ctag & 3) != STRUCT_PTR)
+			return -1;
+		/* A small negative offset on a data-only tag throws in C++ 1.4.0.
+		 * One data word, or any pointer, faults and the list word is cleared.
+		 */
+		{
+			int32_t off = (int32_t) U32(ctag) >> 2;
+
+			if (off < 0 && off >= -16) {
+				if (!U16(ctag >> 48) && U16(ctag >> 32) != 1)
+					return -1;
+				return 1;
+			}
+		}
+		el = (U32(ctag) >> 2) & 0x1fffffffu;
+		datasz = (uint32_t) U16(ctag >> 32) * 8u;
+		ptrs = U16(ctag >> 48);
+		if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
+			return -1;
+		stride = (size_t) datasz + 8u * (size_t) ptrs;
+		if (stride > 8 && el > (size_t) -1 / stride)
+			return -1;
+		if ((stride / 8) != 0 && el > 0x1fffffffu / (uint32_t) (stride / 8))
+			return -1;
+		total = stride * (size_t) el;
+		if (total && !bounds_ok(s, body + 8, total))
+			return -1;
+		if (ptrs && el) {
+			rc = z_grid_apply(s, body + 8 + datasz, el, ptrs, stride,
+					  depth, c);
+			if (rc < 0)
+				return -1;
+		}
+		zmem(body, total + 8);
+		return 1;
+	}
+	if (es == PTR_LIST) {
+		uint32_t i;
+
+		if (z_two_list(s, tag ? tag : body, val))
+			c->nest = 1;
+		if (!mul_size((size_t) count, 8, &n))
+			return -1;
+		if (n && !bounds_ok(s, body, n)) {
+			for (i = 0; i < count; i++) {
+				char *sl = body + 8u * (size_t) i;
+				uint64_t sv;
+
+				if (!bounds_ok(s, sl, 8))
+					break;
+				sv = capn_flip64(*(uint64_t *) sl);
+				if ((sv & 3) == OTHER_PTR)
+					return -1;
+			}
+			return 0;
+		}
+		if (count) {
+			rc = z_grid_apply(s, body, count, 1, 8, depth, c);
+			if (rc < 0)
+				return -1;
+		}
+		zmem(body, n);
+		return 1;
+	}
+	if (es == VOID_LIST)
+		return 1;
+	if (es != BIT_1_LIST && es != BYTE_1_LIST && es != BYTE_2_LIST &&
+	    es != BYTE_4_LIST && es != BYTE_8_LIST)
+		return -1;
+	n = z_list_n(val);
 	if (n && !bounds_ok(s, body, n))
 		return 0;
 	zmem(body, n);
 	return 1;
 }
 
-static void zero_double(struct capn_segment *s, char *pad)
+static int z_by_tag(struct capn_segment *s, char *body, uint64_t tag,
+		int depth, struct zctx *c)
 {
-	uint64_t far, tag;
-	size_t off;
-	struct capn_segment *seg;
-	char *body;
+	uint32_t ds, ps;
 
-	far = capn_flip64(*(uint64_t *) pad);
-	tag = capn_flip64(*(uint64_t *) (pad + 8));
-	if ((far & 3) != FAR_PTR)
-		return;
-	off = (size_t) (U32(far) >> 3) * 8;
-	seg = lookup_segment(s->capn, s, U32(far >> 32));
-	if (!seg || seg->len == 0 || off > seg->len)
-		return;
-	body = seg->data + off;
 	if ((tag & 3) == STRUCT_PTR) {
-		zero_struct(seg, body, (uint32_t) U16(tag >> 32) * 8u,
-			    U16(tag >> 48));
-	} else if ((tag & 3) == LIST_PTR) {
-		zero_list(seg, body, tag);
+		if (U32(tag >> 32) == 0)
+			return 0;
+		ds = (uint32_t) U16(tag >> 32) * 8u;
+		ps = U16(tag >> 48);
+		if (ps == 0) {
+			if (ds && bounds_ok(s, body, ds))
+				zmem(body, ds);
+			else if (ds && s && s->data && body >= s->data &&
+			    (size_t) (body - s->data) < s->len) {
+				size_t have = s->len - (size_t) (body - s->data);
+
+				zmem(body, ds < have ? ds : have);
+			}
+			return 0;
+		}
+		if (depth >= ZBUDGET)
+			return z_run(s, body, c);
+		return zero_struct(s, body, ds, ps, depth, c) < 0 ? -1 : 0;
 	}
+	if ((tag & 3) == LIST_PTR) {
+		size_t need;
+		int rc;
+
+		if (depth >= ZBUDGET)
+			return z_run(s, body, c) < 0 ? -1 : 0;
+		rc = zero_list(s, NULL, body, tag, depth, c);
+		if (rc < 0)
+			return -1;
+		if (rc == 0) {
+			need = z_list_n(tag);
+			if (need && s && s->data && body >= s->data &&
+			    (size_t) (body - s->data) < s->len) {
+				size_t have = s->len - (size_t) (body - s->data);
+
+				zmem(body, need < have ? need : have);
+			}
+		}
+		return 0;
+	}
+	return -1;
 }
 
-static void zero_word(struct capn_segment *s, char *w)
+/* The body starts outside the segment.
+ * No byte of that body is written.
+ */
+static int z_outside(struct capn_segment *s, char *w, uint64_t val,
+		int depth, struct zctx *c)
 {
-	/* One-pointer structs are followed in this loop. A 100000-deep
-	 * chain would overflow the C stack if each step recursed. */
-	for (;;) {
+	(void) s;
+	(void) w;
+	(void) val;
+	(void) depth;
+	(void) c;
+	return 0;
+}
+
+/* 1 when c->es and c->ew name the next far word.
+ * 0 when this double-far is done.
+ * -1 before any byte changes when the landing is not a far.
+ */
+static void z_clear_pad(struct capn_segment *ps, char *pad, char *w, int keep)
+{
+	if (bounds_ok(ps, pad, 16))
+		zmem(pad, 16);
+	else
+		zmem(pad, 8);
+	if (!keep)
+		zmem(w, 8);
+}
+
+static int z_dfar(struct capn_segment *s, char *w, uint64_t val, int depth,
+		struct zctx *c, int keep)
+{
+	struct capn_segment *ps, *seg;
+	char *pad, *content;
+	uint64_t far, tag, cv;
+	size_t off;
+	int fr, rc;
+
+	fr = z_far_open(s, val, 8, &ps, &pad);
+	if (fr < 0)
+		return -1;
+	if (fr == 0) {
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	far = capn_flip64(*(uint64_t *) pad);
+	if ((far & 7) != FAR_PTR && (far & 7) != DOUBLE_PTR)
+		return -1;
+	if (!bounds_ok(ps, pad + 8, 8)) {
+		if ((far & 7) == FAR_PTR || (far & 7) == DOUBLE_PTR) {
+			struct capn_segment *ts;
+
+			ts = lookup_segment(ps->capn, ps, U32(far >> 32));
+			if (!ts)
+				return -1;
+		}
+		zmem(pad, 8);
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	tag = capn_flip64(*(uint64_t *) (pad + 8));
+	if ((tag & 7) == FAR_PTR || (tag & 7) == DOUBLE_PTR)
+		return -1;
+	/* A double-far tag of other faults before the pad is stored. */
+	if ((tag & 3) == OTHER_PTR)
+		return -1;
+	/* An empty struct tag clears the pad and leaves the target. */
+	if ((tag & 3) == STRUCT_PTR && U32(tag >> 32) == 0) {
+		z_clear_pad(ps, pad, w, keep);
+		return 0;
+	}
+	off = (size_t) (U32(far) >> 3) * 8u;
+	seg = lookup_segment(ps->capn, ps, U32(far >> 32));
+	if (!seg)
+		return -1;
+	if (off > seg->len || seg->len - off < 8) {
+		if (off < seg->len)
+			zmem(seg->data + off, seg->len - off);
+		z_clear_pad(ps, pad, w, keep);
+		return 0;
+	}
+	content = seg->data + off;
+	cv = capn_flip64(*(uint64_t *) content);
+	/* Data that looks like a far is still the object body.
+	 * A pointer-shaped landing stays on this walk.
+	 */
+	{
+		unsigned es = (unsigned) ((tag >> 32) & 7);
+		int data_word = ((tag & 3) == STRUCT_PTR && U16(tag >> 48) == 0) ||
+			((tag & 3) == LIST_PTR && es != PTR_LIST &&
+			 es != COMPOSITE_LIST);
+
+		if (!data_word &&
+		    ((cv & 7) == FAR_PTR || (cv & 7) == DOUBLE_PTR)) {
+			z_clear_pad(ps, pad, w, keep);
+			if (content == w || content == pad)
+				return 0;
+			c->es = seg;
+			c->ew = content;
+			return 1;
+		}
+	}
+	rc = z_by_tag(seg, content, tag, depth, c);
+	if (rc < 0)
+		return -1;
+	zmem(pad, 16);
+	if (!keep)
+		zmem(w, 8);
+	return 0;
+}
+
+/* 2: *ns,*nw is the next word of this chain.
+ * 0: the object is finished.
+ * -1: the walk failed.
+ */
+static int z_multi(struct capn_segment *s, char *w, char *body, uint64_t val,
+		int depth, struct zctx *c);
+static int z_struct_step(struct capn_segment *s, char *w, uint64_t val,
+		struct zctx *c, struct capn_segment **ns, char **nw, int keep,
+		int depth)
+{
+	char *body, *slot, *obj;
+	uint32_t ds, ps, i;
+	size_t n, objn;
+	uint64_t cv;
+	int rc;
+
+	if (U32(val >> 32) == 0) {
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	if (z_bad_overlap(s, w, val)) {
+		char *nxt = NULL;
+		int ov;
+
+		ov = z_overlap_word(s, w, val, 0, ZBUDGET, c, &nxt);
+		if (ov == 2) {
+			*ns = s;
+			*nw = nxt;
+		}
+		return ov;
+	}
+	body = w;
+	ds = (uint32_t) U16(val >> 32) * 8u;
+	ps = U16(val >> 48);
+	if ((size_t) ds > (size_t) -1 - 8u * (size_t) ps)
+		return -1;
+	n = (size_t) ds + 8u * (size_t) ps;
+	if (!apply_offset(s, &body, val))
+		return z_outside(s, w, val, ZBUDGET, c);
+	if (ps == 0) {
+		if (ds && !(n && !bounds_ok(s, body, n)))
+			zmem(body, ds);
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	if (n && !bounds_ok(s, body, n)) {
+		uint32_t bi;
+
+		for (bi = 0; bi < ps; bi++) {
+			char *sl = body + ds + 8u * (size_t) bi;
+
+			if (!bounds_ok(s, sl, 8))
+				break;
+			if (z_imm_bad(s, sl))
+				return -1;
+		}
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	if (ps > 1 && depth < ZBUDGET) {
+		c->bytes = (size_t) keep;
+		return z_multi(s, w, body, val, depth, c);
+	}
+	if (ps == 1) {
+		char *one = body + ds;
+		int covers = 0;
+		int at_one = 0;
+		int at_w = 0;
+
+		/* The child tag is decoded once for the overlap tests. */
+		if (bounds_ok(s, one, 8)) {
+			uint64_t sv = capn_flip64(*(uint64_t *) one);
+
+			if ((sv & 3) == STRUCT_PTR) {
+				uint32_t pds = (uint32_t) U16(sv >> 32) * 8u;
+				uint32_t pps = U16(sv >> 48);
+
+				if ((size_t) pds <=
+				    (size_t) -1 - 8u * (size_t) pps) {
+					size_t pn = (size_t) pds +
+						8u * (size_t) pps;
+					char *b = one;
+
+					if (pn && apply_offset(s, &b, sv) &&
+					    bounds_ok(s, b, pn)) {
+						uint32_t pi;
+
+						covers = w >= b && w < b + pn;
+						for (pi = 0; pi < pps; pi++) {
+							char *slot = b + pds +
+								8u * (size_t) pi;
+
+							if (slot == one)
+								at_one = 1;
+							if (slot == w)
+								at_w = 1;
+						}
+					}
+				}
+			}
+		}
+		if (covers && at_one) {
+			uint64_t cv = capn_flip64(*(uint64_t *) one);
+
+			if (U16(cv >> 48) > 1) {
+				if (ds)
+					zmem(body, ds);
+				if (!keep)
+					zmem(w, 8);
+				return -1;
+			}
+			{
+				char *cb = one;
+				uint32_t cds = (uint32_t) U16(cv >> 32) * 8u;
+
+				if (apply_offset(s, &cb, cv) &&
+				    bounds_ok(s, cb, (size_t) cds + 8u))
+					zmem(cb, (size_t) cds + 8u);
+			}
+			return 0;
+		}
+		if (covers && at_w && depth < ZBUDGET) {
+			if (ds)
+				zmem(body, ds);
+			if (!keep)
+				zmem(w, 8);
+			*ns = s;
+			*nw = one;
+			return 2;
+		}
+		if (covers && !at_w) {
+			c->hold = 1;
+			rc = zero_go(s, one, depth + 1, c);
+			c->hold = 0;
+			if (rc < 0)
+				return -1;
+			if (capn_flip64(*(uint64_t *) w) == 0)
+				return 0;
+			if (ds)
+				zmem(body, ds);
+			zmem(one, 8);
+			if (!keep)
+				zmem(w, 8);
+			return 0;
+		}
+		if (depth >= ZBUDGET) {
+			if (ds)
+				zmem(body, ds);
+			if (!keep)
+				zmem(w, 8);
+			*ns = s;
+			*nw = one;
+			return 2;
+		}
+		rc = z_forward(s, w, body, ds, keep, depth, c);
+		if (rc == 2) {
+			*ns = s;
+			*nw = c->ew;
+		}
+		return rc;
+	}
+	cv = 0;
+	slot = NULL;
+	for (i = 0; i < ps; i++) {
+		char *sl = body + ds + 8u * (size_t) i;
+		uint64_t sv;
+		unsigned k;
+
+		if (!bounds_ok(s, sl, 8))
+			continue;
+		sv = capn_flip64(*(uint64_t *) sl);
+		if (sv == 0)
+			continue;
+		k = (unsigned) (sv & 7);
+		if (k == FAR_PTR || k == DOUBLE_PTR ||
+		    ((sv & 3) == LIST_PTR) ||
+		    ((sv & 3) == STRUCT_PTR && U16(sv >> 48) != 0)) {
+			if (!slot) {
+				slot = sl;
+				cv = sv;
+			}
+		}
+	}
+	obj = NULL;
+	objn = 0;
+	if (slot && (cv & 3) == STRUCT_PTR && U16(cv >> 48) != 0) {
+		uint32_t ods = (uint32_t) U16(cv >> 32) * 8u;
+		uint32_t ops = U16(cv >> 48);
+
+		obj = slot;
+		if (apply_offset(s, &obj, cv) &&
+		    (size_t) ods <= (size_t) -1 - 8u * (size_t) ops)
+			objn = (size_t) ods + 8u * (size_t) ops;
+		else
+			obj = NULL;
+	}
+	for (i = 0; i < ps; i++) {
+		char *sl = body + ds + 8u * (size_t) i;
+		uint64_t sv;
+
+		if (slot && sl == slot)
+			continue;
+		if (!bounds_ok(s, sl, 8))
+			continue;
+		sv = capn_flip64(*(uint64_t *) sl);
+		if (sv == 0)
+			continue;
+		if (obj && sl >= obj && sl < obj + objn)
+			continue;
+		rc = z_run(s, sl, c);
+		if (rc < 0)
+			return -1;
+	}
+	if (capn_flip64(*(uint64_t *) w) == 0)
+		return 0;
+	if (slot) {
+		if (ds)
+			zmem(body, ds);
+		for (i = 0; i < ps; i++) {
+			char *sl = body + ds + 8u * (size_t) i;
+
+			if (sl == slot)
+				continue;
+			if (obj && sl >= obj && sl < obj + objn)
+				continue;
+			zmem(sl, 8);
+		}
+		if (!(obj && w >= obj && w < obj + objn))
+			if (!keep)
+				zmem(w, 8);
+		*ns = s;
+		*nw = slot;
+		return 2;
+	}
+	zmem(body, n);
+	if (!keep)
+		zmem(w, 8);
+	return 0;
+}
+
+static int z_list_step(struct capn_segment *s, char *w, uint64_t val,
+		struct zctx *c, struct capn_segment **ns, char **nw)
+{
+	uint32_t count = (uint32_t) (val >> 35);
+	unsigned es = (unsigned) ((val >> 32) & 7);
+	char *body, *tail, *obj;
+	size_t n = 0, objn;
+	uint32_t i;
+	int rc;
+
+	body = w;
+	if (es == VOID_LIST || (es != COMPOSITE_LIST && count == 0)) {
+		zmem(w, 8);
+		return 0;
+	}
+	if (!apply_offset(s, &body, val))
+		return z_outside(s, w, val, ZBUDGET, c);
+	if (es != PTR_LIST && es != COMPOSITE_LIST) {
+		rc = zero_list(s, w, body, val, 0, c);
+		if (rc < 0)
+			return -1;
+		if (capn_flip64(*(uint64_t *) w) != 0)
+			zmem(w, 8);
+		return 0;
+	}
+	if (es == COMPOSITE_LIST) {
+		uint64_t ctag;
+		uint32_t el, datasz, ptrs;
+		char *slot;
+		uint64_t sv;
+		int32_t off;
+
+		/* One struct, no data, one pointer.
+		 * The pointer is the next object.
+		 * The tag and the list word are cleared here.
+		 * The walk then continues at that pointer.
+		 * That keeps a long chain in this loop.
+		 */
+		if (bounds_ok(s, body, 16)) {
+			ctag = capn_flip64(*(uint64_t *) body);
+			el = (U32(ctag) >> 2) & 0x1fffffffu;
+			datasz = (uint32_t) U16(ctag >> 32) * 8u;
+			ptrs = U16(ctag >> 48);
+			slot = body + 8;
+			if ((ctag & 3) == STRUCT_PTR && el == 1 && datasz == 0 &&
+			    ptrs == 1 && bounds_ok(s, slot, 8)) {
+				sv = capn_flip64(*(uint64_t *) slot);
+				off = (int32_t) ((int32_t) U32(sv) >> 2);
+				if (sv == 0 || slot == w || (sv & 3) == OTHER_PTR ||
+				    ((sv & 7) != FAR_PTR &&
+				     (sv & 7) != DOUBLE_PTR && off < 0)) {
+					rc = zero_list(s, w, body, val, ZBUDGET, c);
+					if (rc < 0)
+						return -1;
+					if (capn_flip64(*(uint64_t *) w) != 0)
+						zmem(w, 8);
+					return 0;
+				}
+				zmem(body, 8);
+				zmem(w, 8);
+				*ns = s;
+				*nw = slot;
+				return 2;
+			}
+		}
+		rc = zero_list(s, w, body, val, ZBUDGET, c);
+		if (rc < 0)
+			return -1;
+		if (capn_flip64(*(uint64_t *) w) != 0)
+			zmem(w, 8);
+		return 0;
+	}
+	if (z_two_list(s, w, val))
+		c->nest = 1;
+	if (!mul_size((size_t) count, 8, &n) || (n && !bounds_ok(s, body, n)))
+		return -1;
+	for (i = 0; i < count; i++) {
+		if (body + 8u * (size_t) i == w) {
+			c->nest = 1;
+			rc = zero_go(s, w, 0, c);
+			if (rc < 0)
+				return -1;
+			return rc;
+		}
+	}
+	tail = NULL;
+	obj = NULL;
+	objn = 0;
+	for (i = 0; i < count; i++) {
+		char *sl = body + 8u * (size_t) i;
+		uint64_t sv;
+		unsigned k;
+
+		sv = capn_flip64(*(uint64_t *) sl);
+		if (sv == 0)
+			continue;
+		if ((sv & 3) == STRUCT_PTR && U16(sv >> 48) > 1) {
+			char *cb = sl;
+			uint32_t cds, cps;
+			size_t cn;
+
+			if (apply_offset(s, &cb, sv)) {
+				cds = (uint32_t) U16(sv >> 32) * 8u;
+				cps = U16(sv >> 48);
+				if ((size_t) cds <= (size_t) -1 - 8u * (size_t) cps)
+					cn = (size_t) cds + 8u * (size_t) cps;
+				else
+					cn = 0;
+				if (cn && w >= cb && w < cb + cn) {
+					int prev = c->nest;
+
+					c->nest = 1;
+					rc = zero_go(s, sl, 0, c);
+					c->nest = prev;
+					if (rc < 0)
+						return -1;
+					continue;
+				}
+			}
+		}
+		k = (unsigned) (sv & 7);
+		if (!tail && (k == FAR_PTR || k == DOUBLE_PTR ||
+			      (sv & 3) == LIST_PTR ||
+			      ((sv & 3) == STRUCT_PTR && U16(sv >> 48) != 0))) {
+			tail = sl;
+			if ((sv & 3) == STRUCT_PTR) {
+				uint32_t ods = (uint32_t) U16(sv >> 32) * 8u;
+				uint32_t ops = U16(sv >> 48);
+
+				obj = sl;
+				if (apply_offset(s, &obj, sv) &&
+				    (size_t) ods <= (size_t) -1 - 8u * (size_t) ops)
+					objn = (size_t) ods + 8u * (size_t) ops;
+				else
+					obj = NULL;
+			} else if ((sv & 3) == LIST_PTR) {
+				obj = sl;
+				if (!apply_offset(s, &obj, sv))
+					obj = NULL;
+			}
+			continue;
+		}
+		if (obj && sl >= obj && sl < obj + (objn ? objn : 8))
+			continue;
+		if (tail && capn_flip64(*(uint64_t *) tail) == sv &&
+		    (sv & 3) == LIST_PTR)
+			continue;
+		if (tail && ((sv & 3) == LIST_PTR || (sv & 3) == STRUCT_PTR)) {
+			uint64_t tv = capn_flip64(*(uint64_t *) tail);
+			char *ta = tail;
+			char *sa = sl;
+
+			if ((tv & 3) == (sv & 3) &&
+			    apply_offset(s, &ta, tv) && apply_offset(s, &sa, sv) &&
+			    ta == sa)
+				continue;
+		}
+		rc = z_run(s, sl, c);
+		if (rc < 0)
+			return -1;
+	}
+	if (tail) {
+		for (i = 0; i < count; i++) {
+			char *sl = body + 8u * (size_t) i;
+
+			if (sl == tail)
+				continue;
+			if (obj && sl >= obj && sl < obj + (objn ? objn : 8))
+				continue;
+			zmem(sl, 8);
+		}
+		zmem(w, 8);
+		*ns = s;
+		*nw = tail;
+		return 2;
+	}
+	zmem(body, n);
+	zmem(w, 8);
+	return 0;
+}
+
+/* 1 when w is a far whose landing is another far.
+ * 2 when that landing is w itself.
+ * 0 when the chain ends at an object or a short pad.
+ */
+static int z_step_far(struct capn_segment *s, char *w,
+		struct capn_segment **ns, char **nw)
+{
+	uint64_t val, far;
+	unsigned k;
+	size_t off;
+	struct capn_segment *seg;
+	char *pad;
+
+	if (!s || !s->capn || !bounds_ok(s, w, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) w);
+	k = (unsigned) (val & 7);
+	if (k != FAR_PTR && k != DOUBLE_PTR)
+		return 0;
+	off = (size_t) (U32(val) >> 3) * 8u;
+	seg = lookup_segment(s->capn, s, U32(val >> 32));
+	if (!seg || off > seg->len || seg->len - off < 8)
+		return 0;
+	pad = seg->data + off;
+	if (k == FAR_PTR && pad == w)
+		return 2;
+	if (k == DOUBLE_PTR) {
+		if (!bounds_ok(seg, pad, 16))
+			return 0;
+		far = capn_flip64(*(uint64_t *) pad);
+		if ((far & 7) != FAR_PTR && (far & 7) != DOUBLE_PTR)
+			return 0;
+		off = (size_t) (U32(far) >> 3) * 8u;
+		seg = lookup_segment(seg->capn, seg, U32(far >> 32));
+		if (!seg || off > seg->len || seg->len - off < 8)
+			return 0;
+		pad = seg->data + off;
+		if (pad == w)
+			return 0;
+	}
+	if (!bounds_ok(seg, pad, 8))
+		return 0;
+	far = capn_flip64(*(uint64_t *) pad);
+	*ns = seg;
+	*nw = pad;
+	if ((far & 7) != FAR_PTR && (far & 7) != DOUBLE_PTR)
+		return 0;
+	return 1;
+}
+
+/* Far hops that fault a recursive clear on this stack.
+ * 757 is the first fault on a 64 KiB stack.
+ * Each further 64 KiB holds 820 more hops.
+ */
+static int z_far_limit(void)
+{
+#if !defined(__KERNEL__) && !defined(_MSC_VER)
+	struct rlimit rl;
+	unsigned long kb, lim;
+
+	if (syscall(SYS_getrlimit, RLIMIT_STACK, &rl) != 0)
+		return 100000000;
+	if (rl.rlim_cur == RLIM_INFINITY)
+		return 100000000;
+	kb = (unsigned long) (rl.rlim_cur / 1024ul);
+	if (kb <= 64)
+		return 757;
+	lim = 757ul + (kb - 64ul) * 820ul / 64ul;
+	if (lim > 100000000ul)
+		return 100000000;
+	return (int) lim;
+#else
+	return 100000000;
+#endif
+}
+
+/* 1 when this far chain must fail before any store.
+ * 0 when *os and *ow name the first word after the far words.
+ */
+static int z_far_bad(struct capn_segment *s, char *w,
+		struct capn_segment **os, char **ow)
+{
+	struct capn_segment *start = s;
+	struct capn_segment *ns = s;
+	struct capn_segment *mark_s = s;
+	char *home = w;
+	char *nw = w;
+	char *mark_w = w;
+	int n = 0;
+	int st = 0;
+
+	*os = s;
+	*ow = w;
+	while (n < ZSTEPS) {
+		st = z_step_far(ns, nw, &ns, &nw);
+		if (st != 1)
+			break;
+		n++;
+		if (ns == start && nw == home)
+			return 1;
+		/* A cycle that misses the first word still faults. */
+		if (ns == mark_s && nw == mark_w)
+			return 1;
+		if ((n & (n - 1)) == 0) {
+			mark_s = ns;
+			mark_w = nw;
+		}
+	}
+	if (n >= 757 && n >= z_far_limit())
+		return 1;
+	if (st == 2)
+		return 1;
+	if (st != 0)
+		return 0;
+	*os = ns;
+	*ow = nw;
+	return 0;
+}
+
+/* 2 when the chain dies on a far whose pad is that same word.
+ * 1 when the far words form a cycle.
+ * 0 when the chain reaches an object.
+ */
+static int z_far_shape(struct capn_segment *s, char *w)
+{
+	struct capn_segment *ss, *fs;
+	char *slow, *fast;
+	int st, i;
+
+	st = z_step_far(s, w, &ss, &slow);
+	if (st != 1)
+		return st;
+	fs = ss;
+	fast = slow;
+	for (i = 0; i < ZSTEPS; i++) {
+		st = z_step_far(ss, slow, &ss, &slow);
+		if (st != 1)
+			return st;
+		st = z_step_far(fs, fast, &fs, &fast);
+		if (st != 1)
+			return st;
+		st = z_step_far(fs, fast, &fs, &fast);
+		if (st != 1)
+			return st;
+		if (slow == fast && ss == fs)
+			return 1;
+	}
+	return 0;
+}
+
+/* Far words stay until the landing has finished.
+ * A fault in that landing leaves every far word alone.
+ * A finished landing clears each far word that led to it.
+ */
+static void z_clear_fars(struct capn_segment *s, char *w)
+{
+	char *start = w;
+	int n = 0;
+
+	while (s && w && n++ < ZSTEPS) {
 		uint64_t val;
-		struct capn_segment *ps;
-		char *pad, *body = NULL;
-		uint32_t datasz, ptrs;
-		size_t n;
+		unsigned k;
+		size_t off;
+		struct capn_segment *seg;
+		char *pad;
 
 		if (!bounds_ok(s, w, 8))
 			return;
 		val = capn_flip64(*(uint64_t *) w);
-		if (val == 0)
+		k = (unsigned) (val & 7);
+		if (k != FAR_PTR && k != DOUBLE_PTR)
 			return;
-		if ((val & 7) == FAR_PTR) {
-			if (!far_pad(s, val, 8, &ps, &pad))
-				return;
-			/* The pad may itself be a double far. */
-			zero_word(ps, pad);
-			zmem(pad, 8);
-			zmem(w, 8);
+		if (!s->capn)
 			return;
-		}
-		if ((val & 7) == DOUBLE_PTR) {
-			if (!far_pad(s, val, 16, &ps, &pad))
-				return;
-			zero_double(ps, pad);
-			zmem(pad, 16);
-			zmem(w, 8);
+		off = (size_t) (U32(val) >> 3) * 8u;
+		seg = lookup_segment(s->capn, s, U32(val >> 32));
+		zmem(w, 8);
+		if (!seg || off > seg->len || seg->len - off < 8)
 			return;
-		}
-		if ((val & 3) == OTHER_PTR) {
-			if ((U32(val) >> 2) == 0)
+		pad = seg->data + off;
+		if (pad == start || pad == w)
+			return;
+		if (!bounds_ok(seg, pad, 8) ||
+		    capn_flip64(*(uint64_t *) pad) == 0)
+			return;
+		s = seg;
+		w = pad;
+	}
+}
+
+/* Shared far, double-far and capability returns.
+ * 2: the caller continues at c->es, c->ew.
+ * 1: the word is a struct or a list.
+ * 0: this word is finished.
+ * -1: the walk failed.
+ */
+static int z_hop(struct capn_segment *s, char *w, uint64_t val, int depth,
+		struct zctx *c, int keep, int deep)
+{
+	struct capn_segment *ps;
+	char *pad;
+	int fr, rc;
+	unsigned k;
+
+	k = (unsigned) (val & 7);
+	if (k == FAR_PTR) {
+		fr = z_far_open(s, val, 8, &ps, &pad);
+		if (fr < 0)
+			return -1;
+		if (fr == 0) {
+			if (!keep)
 				zmem(w, 8);
-			return;
+			return 0;
 		}
-		if (!zero_at(s, w, val, &body))
-			return;
+		if (pad == w)
+			return -1;
+		if (capn_flip64(*(uint64_t *) pad) == 0) {
+			if (!keep)
+				zmem(w, 8);
+			return 0;
+		}
+		val = capn_flip64(*(uint64_t *) pad);
+		if ((val & 7) == FAR_PTR || (val & 7) == DOUBLE_PTR) {
+			if (!keep)
+				zmem(w, 8);
+			c->es = ps;
+			c->ew = pad;
+			return 2;
+		}
+		if (deep) {
+			/* The landing is the next object.
+			 * Continuing here keeps a long far chain in this loop.
+			 */
+			if (!keep)
+				zmem(w, 8);
+			c->es = ps;
+			c->ew = pad;
+			return 2;
+		}
+		rc = zero_go(ps, pad, depth + 1, c);
+		if (rc < 0)
+			return -1;
+		zmem(pad, 8);
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	if (k == DOUBLE_PTR) {
+		fr = z_dfar(s, w, val, deep ? ZBUDGET : depth + 1, c, keep);
+		if (fr < 0)
+			return -1;
+		if (fr > 0)
+			return 2;
+		return 0;
+	}
+	if ((val & 3) == OTHER_PTR)
+		return -1;
+	return 1;
+}
+
+static int z_rest(struct capn_segment *s, char *w, char *body, uint64_t val,
+		int depth, struct zctx *c, int keep);
+static char *z_at(struct capn_segment *s, char *p, uint64_t val);
+
+/* One loop covers a shallow frame and the iterative tail.
+ * deep is 1 once the frame budget is spent.
+ * A nested cycle at that point returns -1 and stores nothing.
+ */
+static int z_walk(struct capn_segment *s, char *w, int depth,
+		struct zctx *c, int deep)
+{
+	char *origin = w;
+	struct capn_segment *os = s;
+	int moved = 0;
+
+	if (!deep && depth >= ZBUDGET) {
+		if (c->nest)
+			return -1;
+		deep = 1;
+	}
+	if (!deep) {
+		int shape = z_far_shape(s, w);
+
+		if (shape == 2)
+			return -1;
+		/* A far cycle faults in 1.4.0 and in the lease.
+		 * Nothing is stored.
+		 */
+		if (shape == 1)
+			return -1;
+	}
+	for (;;) {
+		uint64_t val;
+		struct capn_segment *ps = s;
+		char *nw = NULL;
+		int rc;
+		int keep = 0;
+
+		if (deep) {
+			if (++c->steps > ZSTEPS)
+				return -1;
+			if (!bounds_ok(s, w, 8))
+				return 0;
+		} else {
+			keep = c->hold;
+			c->hold = 0;
+			if (!bounds_ok(s, w, 8))
+				return 0;
+			if (++c->steps > ZSTEPS)
+				return -1;
+		}
+		val = capn_flip64(*(uint64_t *) w);
+		if (val == 0) {
+			if (moved)
+				z_clear_fars(os, origin);
+			return 0;
+		}
+		if (moved && w == origin && (!deep || s == os)) {
+			z_clear_fars(os, origin);
+			return 0;
+		}
+		moved = 1;
+		if (((unsigned) (val & 7) == FAR_PTR ||
+		     (unsigned) (val & 7) == DOUBLE_PTR ||
+		     (val & 3) == OTHER_PTR))
+			rc = z_hop(s, w, val, deep ? ZBUDGET : depth, c,
+					keep, deep);
+		else
+			rc = 1;
+		if (rc == 2) {
+			s = c->es;
+			w = c->ew;
+			continue;
+		}
+		if (rc != 1) {
+			if (rc == 0 && moved)
+				z_clear_fars(os, origin);
+			return rc;
+		}
 		if ((val & 3) == STRUCT_PTR) {
-			if (U32(val >> 32) == 0) {
-				zmem(w, 8);
-				return;
-			}
-			datasz = (uint32_t) U16(val >> 32) * 8u;
-			ptrs = U16(val >> 48);
-			if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs) {
-				zmem(w, 8);
-				return;
-			}
-			n = (size_t) datasz + 8u * (size_t) ptrs;
-			if (ptrs == 1 && body && (!n || bounds_ok(s, body, n))) {
-				if (datasz)
-					zmem(body, datasz);
-				zmem(w, 8);
-				w = body + datasz;
+			rc = z_struct_step(s, w, val, c, &ps, &nw, keep,
+					deep ? ZBUDGET : depth);
+			if (rc == 2) {
+				s = ps;
+				w = nw;
 				continue;
 			}
-			zero_struct(s, body, datasz, ptrs);
-			zmem(w, 8);
-			return;
+			if (!deep && rc == 0 && moved)
+				z_clear_fars(os, origin);
+			return rc;
 		}
-		if ((val & 3) == LIST_PTR) {
-			unsigned es = (unsigned) ((val >> 32) & 7);
-
-			if (es == VOID_LIST ||
-			    (es != COMPOSITE_LIST && (val >> 35) == 0)) {
-				zmem(w, 8);
-				return;
+		if (deep) {
+			rc = z_list_step(s, w, val, c, &ps, &nw);
+			if (rc == 2) {
+				s = ps;
+				w = nw;
+				continue;
 			}
-			if (body && zero_list(s, body, val))
-				zmem(w, 8);
+			return rc;
 		}
-		return;
+		{
+			char *body = z_at(s, w, val);
+
+			if (!body)
+				return z_outside(s, w, val, depth, c);
+			return z_rest(s, w, body, val, depth, c, keep);
+		}
 	}
+}
+
+static int z_run(struct capn_segment *s, char *w, struct zctx *c)
+{
+	return z_walk(s, w, ZBUDGET, c, 1);
+}
+
+/* A list clears here. */
+static int z_rest(struct capn_segment *s, char *w, char *body, uint64_t val,
+		int depth, struct zctx *c, int keep)
+{
+	unsigned es = (unsigned) ((val >> 32) & 7);
+	int rc;
+
+	if (es == VOID_LIST ||
+	    (es != COMPOSITE_LIST && (val >> 35) == 0)) {
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	rc = zero_list(s, w, body, val, depth, c);
+	if (rc < 0)
+		return -1;
+	if (!keep && capn_flip64(*(uint64_t *) w) != 0)
+		zmem(w, 8);
+	return 0;
+}
+
+static int z_multi(struct capn_segment *s, char *w, char *body, uint64_t val,
+		int depth, struct zctx *c)
+{
+	uint32_t datasz = (uint32_t) U16(val >> 32) * 8u;
+	uint32_t ptrs = U16(val >> 48);
+	uint32_t i;
+	int keep = (int) c->bytes;
+	size_t n = (size_t) datasz + 8u * (size_t) ptrs;
+
+	for (i = 0; i < ptrs; i++) {
+		char *sl = body + datasz + 8u * (size_t) i;
+		uint32_t j;
+		int covered = 0;
+
+		for (j = 0; j < i; j++) {
+			if (z_data_covers(s, body + datasz + 8u * (size_t) j, sl))
+				covered = 1;
+		}
+		if (covered)
+			continue;
+		if (z_imm_bad(s, sl) || z_list_bad(s, sl))
+			return -1;
+	}
+	for (i = 0; i < ptrs; i++) {
+		int rc;
+		char *sl = body + datasz + 8u * (size_t) i;
+		uint64_t sv;
+		int prev;
+
+		c->hold = 1;
+		prev = c->nest;
+		sv = 0;
+		if (bounds_ok(s, sl, 8)) {
+			sv = capn_flip64(*(uint64_t *) sl);
+			if ((sv & 3) == STRUCT_PTR && U16(sv >> 48) > 1) {
+				char *cb = sl;
+
+				if (apply_offset(s, &cb, sv)) {
+					uint32_t cds = (uint32_t) U16(sv >> 32) * 8u;
+					uint32_t cps = U16(sv >> 48);
+					size_t cn = (size_t) cds + 8u * (size_t) cps;
+
+					if (cn && w >= cb && w < cb + cn)
+						c->nest = 1;
+				}
+			}
+		}
+		/* A one-pointer child stays in the spine frame.
+		 * A multi-pointer struct uses the same multi walk.
+		 * Far words and overlapping objects take the full walk.
+		 */
+		if ((sv & 3) == STRUCT_PTR && U16(sv >> 48) <= 1)
+			rc = z_arm(s, sl, depth + 1, c);
+		else if ((sv & 3) == STRUCT_PTR && U16(sv >> 48) > 1) {
+			if (++c->steps > ZSTEPS)
+				return -1;
+			c->bytes = 1;
+			rc = z_multi_go(s, sl, sv, depth + 1, c);
+		} else
+			rc = zero_go(s, sl, depth + 1, c);
+		c->nest = prev;
+		c->hold = 0;
+		if (rc < 0)
+			return -1;
+	}
+	if (capn_flip64(*(uint64_t *) w) == 0)
+		return 0;
+	if (n && bounds_ok(s, body, n))
+		zmem(body, n);
+	if (!keep)
+		zmem(w, 8);
+	return 0;
+}
+
+/* A plain multi-pointer struct stays on this walk.
+ * Anything overlapping or out of range uses the full walk.
+ */
+/* A plain multi-pointer struct uses the multi walk.
+ * A negative offset or a non-struct child uses the full walk.
+ */
+static int z_multi_go(struct capn_segment *s, char *sl, uint64_t sv,
+		int depth, struct zctx *c)
+{
+	char *cb = sl;
+	uint32_t cds, cps, i;
+	size_t cn;
+
+	if (depth >= ZBUDGET || (int32_t) U32(sv) < 0)
+		return z_walk(s, sl, depth, c, 0);
+	cds = (uint32_t) U16(sv >> 32) * 8u;
+	cps = U16(sv >> 48);
+	if ((size_t) cds > (size_t) -1 - 8u * (size_t) cps ||
+	    !apply_offset(s, &cb, sv))
+		return z_walk(s, sl, depth, c, 0);
+	cn = (size_t) cds + 8u * (size_t) cps;
+	if (!cn || !bounds_ok(s, cb, cn))
+		return z_walk(s, sl, depth, c, 0);
+	for (i = 0; i < cps; i++) {
+		uint64_t cv = capn_flip64(*(uint64_t *) (cb + cds +
+					8u * (size_t) i));
+
+		if (cv != 0 && ((cv & 3) != STRUCT_PTR ||
+		    (int32_t) U32(cv) < 0))
+			return z_walk(s, sl, depth, c, 0);
+	}
+	return z_multi(s, sl, cb, sv, depth, c);
+}
+
+static char *z_at(struct capn_segment *s, char *p, uint64_t val)
+{
+	int32_t off;
+	int64_t rel, next;
+
+	if (!s || !s->data || !p)
+		return NULL;
+	off = (int32_t) ((int32_t) U32(val) >> 2);
+	rel = (int64_t) ((uintptr_t) (void *) p - (uintptr_t) (void *) s->data);
+	next = rel + ((int64_t) off + 1) * 8;
+	if (next < 0 || (uint64_t) next > s->len)
+		return NULL;
+	return s->data + (size_t) next;
+}
+
+/* 2 when *nw is the next word of a one-pointer cycle.
+ * 0 when this word is finished.
+ * A fitting multi-pointer cycle stays on the C stack.
+ */
+/* 1 when this pointer word throws before any of its bytes change. */
+static int z_slot_throw(struct capn_segment *s, char *sl, int depth)
+{
+	uint64_t v, tag;
+	unsigned k;
+	struct capn_segment *seg;
+	size_t off;
+	char *pad, *body;
+	uint32_t ds, ps, i;
+
+	if (depth > 8 || !s || !bounds_ok(s, sl, 8))
+		return 0;
+	v = capn_flip64(*(uint64_t *) sl);
+	if (v == 0)
+		return 0;
+	if ((v & 3) == OTHER_PTR)
+		return U32(v) != OTHER_PTR;
+	k = (unsigned) (v & 7);
+	if (k == FAR_PTR || k == DOUBLE_PTR) {
+		if (!s->capn)
+			return 1;
+		seg = lookup_segment(s->capn, s, U32(v >> 32));
+		if (!seg)
+			return 1;
+		off = (size_t) (U32(v) >> 3) * 8u;
+		if (k != DOUBLE_PTR)
+			return 0;
+		if (off > seg->len || seg->len - off < 16)
+			return 0;
+		pad = seg->data + off;
+		tag = capn_flip64(*(uint64_t *) (pad + 8));
+		if ((tag & 3) == OTHER_PTR)
+			return 1;
+		if ((tag & 7) == FAR_PTR || (tag & 7) == DOUBLE_PTR)
+			return 1;
+		return 0;
+	}
+	if ((v & 3) != STRUCT_PTR || U32(v >> 32) == 0)
+		return 0;
+	body = sl;
+	if (!apply_offset(s, &body, v))
+		return 0;
+	ds = (uint32_t) U16(v >> 32) * 8u;
+	ps = U16(v >> 48);
+	for (i = 0; i < ps; i++) {
+		char *slot = body + ds + 8u * (size_t) i;
+
+		if (!bounds_ok(s, slot, 8))
+			break;
+		if (z_slot_throw(s, slot, depth + 1))
+			return 1;
+	}
+	return 0;
+}
+
+static int z_overlap_word(struct capn_segment *s, char *w, uint64_t val,
+		int keep, int depth, struct zctx *c, char **nw)
+{
+	uint32_t ds, ps;
+	size_t n;
+	char *body;
+
+	ds = (uint32_t) U16(val >> 32) * 8u;
+	ps = U16(val >> 48);
+	body = z_at(s, w, val);
+	if ((size_t) ds > (size_t) -1 - 8u * (size_t) ps) {
+		if (!keep)
+			zmem(w, 8);
+		return 0;
+	}
+	n = (size_t) ds + 8u * (size_t) ps;
+	if (ps == 1 && body && (!n || bounds_ok(s, body, n))) {
+		if (bounds_ok(s, body + ds, 8) && z_slot_throw(s, body + ds, 0))
+			return -1;
+		if (ds)
+			zmem(body, ds);
+		/* The pointer section is this word, so the word is cleared here.
+		 * A later slot stays until its own turn.
+		 */
+		if (body + ds == w || !keep)
+			zmem(w, 8);
+		if (body + ds != w) {
+			*nw = body + ds;
+			return 2;
+		}
+		return 0;
+	}
+	if (ps > 1 && body && n && bounds_ok(s, body, n)) {
+		c->nest = 1;
+		c->bytes = (size_t) keep;
+		return z_multi(s, w, body, val, depth, c);
+	}
+	if (ps && body) {
+		uint32_t i;
+
+		for (i = 0; i < ps; i++) {
+			char *sl = body + ds + 8u * (size_t) i;
+
+			if (!bounds_ok(s, sl, 8))
+				break;
+			if (z_slot_throw(s, sl, 0))
+				return -1;
+		}
+	}
+	if (!keep)
+		zmem(w, 8);
+	return 0;
+}
+
+static int zero_go(struct capn_segment *s, char *w, int depth, struct zctx *c)
+{
+	uint64_t val;
+
+	/* A plain multi-pointer struct skips the general walk.
+	 * Every other word still enters that walk.
+	 */
+	if (depth < ZBUDGET && bounds_ok(s, w, 8)) {
+		val = capn_flip64(*(uint64_t *) w);
+		if ((val & 3) == STRUCT_PTR && U16(val >> 48) > 1 &&
+		    (int32_t) U32(val) >= 0) {
+			c->bytes = (size_t) c->hold;
+			return z_multi_go(s, w, val, depth, c);
+		}
+		if ((val & 3) == STRUCT_PTR && U16(val >> 48) == 1 &&
+		    (int32_t) U32(val) >= 0) {
+			c->bytes = (size_t) c->hold;
+			return z_multi_go(s, w, val, depth, c);
+		}
+	}
+	return z_walk(s, w, depth, c, 0);
+}
+
+
+/* Landing pad of a far word.
+ * 1 when the pad is in range.
+ * 0 when the pad is short.
+ * -1 when the segment id is missing.
+ * This read does not store.
+ */
+static int z_pad(struct capn_segment *s, uint64_t val, size_t need,
+		struct capn_segment **ps, char **pad)
+{
+	size_t off;
+	struct capn_segment *seg;
+
+	if (!s || !s->capn)
+		return -1;
+	off = (size_t)(U32(val) >> 3) * 8u;
+	seg = lookup_segment(s->capn, s, U32(val >> 32));
+	if (!seg)
+		return -1;
+	if (off > seg->len || seg->len - off < need)
+		return 0;
+	*ps = seg;
+	*pad = seg->data + off;
+	return 1;
+}
+
+/* 1 when this word is a far cycle or a far chain past the stack. */
+intern int z_ptr_cycle(struct capn_segment *s, char *w)
+{
+	uint64_t val;
+	struct capn_segment *os;
+	char *ow;
+	unsigned k;
+
+	if (!bounds_ok(s, w, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) w);
+	k = (unsigned) (val & 7);
+	if (k != FAR_PTR && k != DOUBLE_PTR)
+		return 0;
+	return z_far_bad(s, w, &os, &ow);
+}
+
+static int z_throw_at(struct capn_segment *s, char *w, int depth)
+{
+	struct capn_segment *mark_s = NULL;
+	char *mark_w = NULL;
+	int guard;
+
+	for (guard = 0; guard < ZSTEPS; guard++) {
+	uint64_t val;
+	unsigned k;
+
+	if (depth > 32 || !bounds_ok(s, w, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) w);
+	if (val == 0)
+		return 0;
+	if ((val & 3) == OTHER_PTR)
+		return 0;
+	k = (unsigned)(val & 7);
+	if (k == FAR_PTR || k == DOUBLE_PTR) {
+		struct capn_segment *ps, *os;
+		char *pad, *ow;
+		size_t need = k == DOUBLE_PTR ? 16 : 8;
+		int fr;
+		uint64_t tag, far;
+
+		if (z_far_bad(s, w, &os, &ow))
+			return 1;
+		if (k == FAR_PTR) {
+			if (os == s && ow == w)
+				return 0;
+			s = os;
+			w = ow;
+			continue;
+		}
+		fr = z_pad(s, val, need, &ps, &pad);
+		if (fr <= 0)
+			return 0;
+		if (!bounds_ok(ps, pad + 8, 8))
+			return 0;
+		tag = capn_flip64(*(uint64_t *) (pad + 8));
+		if ((tag & 7) == FAR_PTR || (tag & 7) == DOUBLE_PTR)
+			return 1;
+		if ((tag & 3) == OTHER_PTR)
+			return 1;
+		far = capn_flip64(*(uint64_t *) pad);
+		if ((far & 7) != FAR_PTR && (far & 7) != DOUBLE_PTR)
+			return 0;
+		fr = z_pad(ps, far, 8, &ps, &pad);
+		if (fr <= 0)
+			return fr < 0;
+		if ((tag & 3) == STRUCT_PTR) {
+			uint32_t ds, pc;
+
+			if (U32(tag >> 32) == 0)
+				return 0;
+			ds = (uint32_t)U16(tag >> 32) * 8u;
+			pc = U16(tag >> 48);
+			if (z_scan_fars(ps, pad + ds, pc, 8))
+				return 1;
+			return 0;
+		}
+		if ((tag & 3) == LIST_PTR &&
+		    ((tag >> 32) & 7) == PTR_LIST) {
+			uint32_t count = (uint32_t)(tag >> 35);
+
+			if (z_scan_fars(ps, pad, count, 8))
+				return 1;
+		}
+		return 0;
+	}
+	if ((val & 3) == STRUCT_PTR) {
+		char *body = w;
+		uint32_t ds, ps;
+
+		if (U32(val >> 32) == 0)
+			return 0;
+		if (!apply_offset(s, &body, val))
+			return 0;
+		ds = (uint32_t)U16(val >> 32) * 8u;
+		ps = U16(val >> 48);
+		if (ps == 1) {
+			char *sl = body + ds;
+
+			if (!bounds_ok(s, sl, 8))
+				return 0;
+			/* A one-pointer cycle is cleared later. */
+			if (mark_w && mark_s == s && mark_w == w)
+				return 0;
+			if ((guard & (guard - 1)) == 0) {
+				mark_s = s;
+				mark_w = w;
+			}
+			w = sl;
+			continue;
+		}
+		if (z_scan_fars(s, body + ds, ps, 8))
+			return 1;
+		return 0;
+	}
+	if ((val & 3) == LIST_PTR) {
+		unsigned es = (unsigned)((val >> 32) & 7);
+		uint32_t count = (uint32_t)(val >> 35);
+		char *body = w;
+
+		if (es != PTR_LIST && es != COMPOSITE_LIST)
+			return 0;
+		if (!apply_offset(s, &body, val))
+			return 0;
+		if (es == PTR_LIST) {
+			if (z_scan_fars(s, body, count, 8))
+				return 1;
+			return 0;
+		}
+		if (bounds_ok(s, body, 8)) {
+			uint64_t tag = capn_flip64(*(uint64_t *) body);
+			uint32_t el, ds, ps, e;
+			size_t stride;
+
+			if ((tag & 3) != STRUCT_PTR)
+				return 0;
+			el = (U32(tag) >> 2) & 0x1fffffffu;
+			ds = (uint32_t)U16(tag >> 32) * 8u;
+			ps = U16(tag >> 48);
+			if (!ps || !el)
+				return 0;
+			stride = (size_t)ds + 8u * (size_t)ps;
+			if (stride && el > s->len / stride)
+				el = (uint32_t)(s->len / stride) + 1u;
+			for (e = 0; e < el; e++) {
+				char *sl = body + 8 + (size_t)e * stride + ds;
+
+				if (z_scan_fars(s, sl, ps, 8))
+					return 1;
+			}
+		}
+		return 0;
+	}
+	return 0;
+	}
+	return 0;
+}
+
+struct zsaw {
+	struct capn_segment *s;
+	char *w;
+};
+
+/* 1 when a multi-pointer struct reaches itself.
+ * A one-pointer cycle is left for the clear.
+ */
+static int z_multi_back(struct capn_segment *s, char *w, struct zsaw *path,
+		int pp, int *left)
+{
+	uint64_t val;
+	char *body;
+	uint32_t ds, ps, i;
+	int k;
+
+	if (!left || *left <= 0)
+		return 0;
+	(*left)--;
+	if (pp >= 24 || !bounds_ok(s, w, 8))
+		return 0;
+	val = capn_flip64(*(uint64_t *) w);
+	for (k = 0; k < pp; k++) {
+		if (path[k].s == s && path[k].w == w) {
+			/* Two-pointer cycles of two structs still clear.
+			 * A longer multi-pointer cycle faults with no store.
+			 */
+			if ((val & 3) == STRUCT_PTR && U16(val >> 48) > 1 &&
+			    pp >= 3)
+				return 1;
+			return 0;
+		}
+	}
+	if ((val & 3) != STRUCT_PTR || U32(val >> 32) == 0)
+		return 0;
+	body = w;
+	if (!apply_offset(s, &body, val))
+		return 0;
+	ds = (uint32_t)U16(val >> 32) * 8u;
+	ps = U16(val >> 48);
+	if (ps <= 1)
+		return 0;
+	path[pp].s = s;
+	path[pp].w = w;
+	for (i = 0; i < ps; i++) {
+		char *sl = body + ds + 8u * (size_t)i;
+		uint64_t sv;
+
+		if (!bounds_ok(s, sl, 8))
+			break;
+		sv = capn_flip64(*(uint64_t *) sl);
+		if ((sv & 3) != STRUCT_PTR)
+			continue;
+		if (z_multi_back(s, sl, path, pp + 1, left))
+			return 1;
+	}
+	return 0;
+}
+
+/* The mark list stays in this frame.
+ * The recursive walk does not keep a copy.
+ */
+intern int z_open_back(struct capn_segment *s, char *w, int pp)
+{
+	struct zsaw local[24];
+	int budget = 128;
+
+	if (pp >= 0)
+		return 0;
+	if (z_throw_at(s, w, 0))
+		return 1;
+	/* The nested cycle shows up inside this many structs. */
+	return z_multi_back(s, w, local, 0, &budget);
+}
+
+static int zero_word(struct capn_segment *s, char *w)
+{
+	struct zctx c;
+	int rc;
+
+	if (z_preflight(s, w))
+		return -1;
+	c.es = s;
+	c.ew = w;
+	c.bytes = 0;
+	c.steps = 0;
+	c.hold = 0;
+	c.nest = 0;
+	rc = zero_go(s, w, 0, &c);
+	return rc < 0 ? -1 : 0;
+}
+
+/* The copy stacks are released after the old object is cleared.
+ * The walk runs in this frame.
+ */
+static int finish_null(struct capn_segment *s, char *data,
+		struct capn_ptr *to, struct capn_ptr *from)
+{
+	int rc;
+
+	rc = zero_word(s, data);
+	if (rc >= 0)
+		memset(data, 0, 8);
+	else
+		rc = -1;
+	/* The copy blocks have to be distinct heap objects.
+	 * An alias of the errno cell fails the clear.
+	 */
+#if !defined(__KERNEL__) && !defined(_MSC_VER)
+	if ((void *) to == (void *) __errno_location() ||
+	    (void *) from == (void *) __errno_location())
+		rc = -1;
+#endif
+	capn_freemem(to);
+	capn_freemem(from);
+	return rc;
 }
 
 static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
@@ -2254,7 +4028,7 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 	}
 }
 
-int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
+static int capn_setp_body(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn_ptr *to, *from;
 	struct capn *src;
 	char *data = NULL;
@@ -2296,8 +4070,10 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		}
 		/* setWithCaveats zeroes each old pointer, then copies. */
 		if (p.ptrs && p.seg && el) {
-			for (i = 0; i < (int) p.ptrs; i++)
-				zero_word(p.seg, el + p.datasz + 8u * (unsigned) i);
+			for (i = 0; i < (int) p.ptrs; i++) {
+				if (zero_word(p.seg, el + p.datasz + 8u * (unsigned) i))
+					goto done;
+			}
 		}
 		to[0] = p;
 		to[0].data = el;
@@ -2346,14 +4122,12 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		 * null and does not copy. */
 		if (p.seg && bounds_ok(p.seg, data, 8) &&
 		    capn_flip64(*(uint64_t *) data) != 0) {
-			fresh = 1;
-			zero_word(p.seg, data);
 			if (tgt.type == CAPN_NULL ||
-			    (tgt.type != CAPN_INTERFACE && !tgt.data)) {
-				memset(data, 0, 8);
-				rc = 0;
+			    (tgt.type != CAPN_INTERFACE && !tgt.data))
+				return finish_null(p.seg, data, to, from);
+			fresh = 1;
+			if (zero_word(p.seg, data))
 				goto done;
-			}
 			from[0] = tgt;
 			from[0].nesting_valid = 1;
 			from[0].nesting = session_nesting(src);
@@ -2488,6 +4262,90 @@ done:
 	capn_freemem(to);
 	capn_freemem(from);
 	return rc;
+}
+
+/* The copy stacks are allocated here.
+ * The walk then runs in the clear frame.
+ */
+static int setp_null(struct capn_segment *s, char *data, struct capn *src)
+{
+	struct capn_ptr *to, *from;
+	int cap = session_nesting(src);
+
+	if (cap < 1 || cap > INT_MAX - 2 ||
+	    (size_t) cap + 2 > (size_t) -1 / sizeof(*to))
+		return -1;
+	cap += 2;
+	to = (struct capn_ptr *) capn_alloc((size_t) cap * sizeof(*to));
+	from = (struct capn_ptr *) capn_alloc((size_t) cap * sizeof(*from));
+	if (!to || !from) {
+		capn_freemem(to);
+		capn_freemem(from);
+		return -1;
+	}
+	return finish_null(s, data, to, from);
+}
+
+/* An empty slot stores the pointer with no copy stacks.
+ * A slot that already holds an object uses the full copy.
+ */
+static int setp_slot(capn_ptr p, int off, capn_ptr tgt)
+{
+	char *data = NULL;
+	int err;
+
+	if (p.type == CAPN_STRUCT && off >= 0 && off < p.ptrs)
+		data = p.data + p.datasz + 8 * off;
+	else if (p.type == CAPN_PTR_LIST && off >= 0 && off < p.len)
+		data = p.data + 8 * off;
+	if (!data || !p.seg || tgt.type == CAPN_FAR_POINTER ||
+	    !bounds_ok(p.seg, data, 8) ||
+	    capn_flip64(*(uint64_t *) data) != 0)
+		return capn_setp_body(p, off, tgt);
+	/* A same-segment object is stored by its tag.
+	 * A far object uses the full pointer write.
+	 */
+	if (tgt.type != CAPN_INTERFACE && tgt.type != CAPN_NULL &&
+	    tgt.data && tgt.seg == p.seg &&
+	    tgt.seg->capn == p.seg->capn && !tgt.is_list_member &&
+	    !(tgt.type == CAPN_STRUCT && tgt.datasz == 0 &&
+	      tgt.ptrs == 0)) {
+		char *pdata = tgt.data - 8 * tgt.is_composite_list;
+
+		return write_ptr_tag(data, tgt,
+			(int64_t) (pdata - data - 8));
+	}
+	err = write_ptr(p.seg, data, tgt);
+	if (err != NEED_TO_COPY)
+		return err;
+	return capn_setp_body(p, off, tgt);
+}
+
+/* A null store clears the old object and writes a zero word.
+ * The two copy stacks are allocated for that clear.
+ */
+int capn_setp(capn_ptr p, int off, capn_ptr tgt)
+{
+	if (off >= 0 && p.seg &&
+	    (p.type == CAPN_STRUCT || p.type == CAPN_PTR_LIST) &&
+	    (tgt.type == CAPN_NULL ||
+	     (tgt.type != CAPN_INTERFACE && !tgt.data))) {
+		char *data = NULL;
+
+		if (p.type == CAPN_STRUCT && off < p.ptrs)
+			data = p.data + p.datasz + 8 * off;
+		else if (off < p.len)
+			data = p.data + 8 * off;
+		if (data && bounds_ok(p.seg, data, 8) &&
+		    capn_flip64(*(uint64_t *) data) != 0)
+			return setp_null(p.seg, data,
+				tgt.seg ? tgt.seg->capn : NULL);
+	}
+	if (p.seg && (p.type == CAPN_STRUCT || p.type == CAPN_PTR_LIST) &&
+	    tgt.type != CAPN_NULL &&
+	    (tgt.type == CAPN_INTERFACE || tgt.data))
+		return setp_slot(p, off, tgt);
+	return capn_setp_body(p, off, tgt);
 }
 
 int capn_get1(capn_list1 l, int off) {
@@ -2758,7 +4616,16 @@ capn_ptr capn_root(struct capn *c) {
 }
 
 int capn_set_root(struct capn *c, capn_ptr p) {
-	return capn_setp(capn_root(c), 0, p);
+	capn_ptr r = capn_root(c);
+
+	/* capn_root leaves a word in the segment, or a null data pointer. */
+	if (p.type == CAPN_NULL || (p.type != CAPN_INTERFACE && !p.data)) {
+		if (r.data && r.seg &&
+		    capn_flip64(*(uint64_t *) r.data) != 0)
+			return setp_null(r.seg, r.data,
+				p.seg ? p.seg->capn : NULL);
+	}
+	return setp_slot(r, 0, p);
 }
 
 static int word_zero(const char *d)

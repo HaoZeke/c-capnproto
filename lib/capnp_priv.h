@@ -64,5 +64,12 @@ intern int capn_inflate(struct capn_stream*);
 intern int capn_using_malloc(const struct capn *c);
 intern struct capn_segment *capn_malloc_segment(size_t sz);
 
+/* The far-run scan lives in its own unit so the clear keeps one copy. */
+intern int bounds_ok(struct capn_segment *s, const char *p, size_t bytes);
+intern int z_ptr_cycle(struct capn_segment *s, char *w);
+intern int z_scan_fars(struct capn_segment *s, char *p, uint32_t n,
+		size_t stride);
+intern int z_open_back(struct capn_segment *s, char *w, int pp);
+intern int z_preflight(struct capn_segment *s, char *w);
 
 #endif /* CAPNP_PRIV_H */

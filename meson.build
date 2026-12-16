@@ -20,6 +20,7 @@ libcapnp_src = [
   'lib' / 'capn-malloc.c',
   'lib' / 'capn-stream.c',
   'lib' / 'capn.c',
+  'lib' / 'capn-scan.c',
   'lib' / 'capn-rpc.c',
   'lib' / 'capn-dyn.c',
   # RPC needs the rpc.capnp / rpc-threeparty.capnp accessors; the wrappers
@@ -314,11 +315,30 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'tests' / 'zero-overwrite-test.c',
     include_directories: include_directories(['lib', 'compiler']),
     dependencies: test_dependencies,
-    c_args: common_c_args,
+    c_args: common_c_args + [
+      '-DOV_EXPECT_PATH="' + meson.current_source_dir() + '/tests/overlap-expect.bin"',
+    ],
     install: false,
     implicit_include_directories: false,
   )
   test('zero-overwrite-test', zero_overwrite_test)
+  # The long walks are a second native test.
+  # The cross build keeps the short cases in zero-overwrite-test.
+  if not meson.is_cross_build()
+    test(
+      'zero-overwrite-deep-test',
+      zero_overwrite_test,
+      env: {'ZERO_HEAVY': '1'},
+    )
+    # Counts 1 through 4, every fan-out, depths 4000 and 12000.
+    # Native only.
+    # The cross job keeps zero-overwrite-test.
+    test(
+      'zero-overwrite-list-test',
+      zero_overwrite_test,
+      env: {'ZERO_LISTS': '1'},
+    )
+  endif
 
   setp_extent_test = executable(
     'setp-extent-test',
@@ -347,6 +367,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     [
       'tests' / 'create-min-sz-test.cpp',
       'lib' / 'capn.c',
+      'lib' / 'capn-scan.c',
       'lib' / 'capn-malloc.c',
       'lib' / 'capn-stream.c',
     ],

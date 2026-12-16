@@ -36,6 +36,7 @@ libcapnp_c_la_SOURCES = \
 	lib/capn-malloc.c \
 	lib/capn-stream.c \
 	lib/capn.c \
+	lib/capn-scan.c \
 	lib/capn-rpc.c \
 	lib/capn-dyn.c \
 	lib/capn-rpc-schema.c \
@@ -344,10 +345,10 @@ fuzz/in/Person.bin: fuzz/Person.txt
 	mkdir -p fuzz/in
 	$(CAPNP) encode tests/addressbook.capnp Person < $< > $@
 
-fuzz/read-mem: fuzz/read_mem.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c
+fuzz/read-mem: fuzz/read_mem.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c lib/capn-scan.c
 	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -Ilib -Itests -Icompiler  $^ -o $@
 
-fuzz/read-fp: fuzz/read_fp.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c
+fuzz/read-fp: fuzz/read_fp.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c lib/capn-scan.c
 	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -Ilib -Itests -Icompiler  $^ -o $@
 
 fuzz-mem: fuzz/read-mem fuzz/in/Person.bin

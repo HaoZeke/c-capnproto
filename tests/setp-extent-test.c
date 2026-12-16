@@ -61,6 +61,9 @@ static void overrun(void)
 		bad("overrun-rc");
 	if (rd8(buf) != 0)
 		bad("overrun-word0");
+	/* The body runs past the segment.
+	 * Only the pointer word is cleared.
+	 */
 	for (i = 8; i < 64; i++) {
 		if (buf[i] != 0xAB)
 			bad("overrun-tail");
@@ -393,7 +396,9 @@ static void far_overrun(void)
 		bad("far-over-rc");
 	if (rd8(buf) != 0 || rd8(buf + 8) != 0)
 		bad("far-over-pad");
-	/* Body bytes that stay are the C result. */
+	/* The body runs past the segment.
+	 * The landing words are cleared and that body stays.
+	 */
 	for (i = 16; i < 32; i++) {
 		if (buf[i] != 0xAB)
 			bad("far-over-body");

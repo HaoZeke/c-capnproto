@@ -15,8 +15,9 @@ DOC = ROOT / "docs" / "orgmode" / "reference.org"
 PARITY = ROOT / "docs" / "orgmode" / "parity.org"
 MULTISEG = ROOT / "examples" / "doc" / "multiseg.c"
 SENTENCES = (
-    "A near pointer whose claimed extent runs past the segment clears that pointer word.",
-    "A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.",
+    "A near claim past the segment clears that pointer word.",
+    "The other words in that segment keep the bytes they held.",
+    "A same-segment far claim past the end clears the far word and pad.",
     "The claimed body keeps the bytes it held.",
     "That overrun result is the C result.",
     "C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.",

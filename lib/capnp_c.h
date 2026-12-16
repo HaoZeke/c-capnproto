@@ -368,11 +368,69 @@ CAPN_INLINE int capn_checked_len(capn_ptr *p) {
  * A null slot set from a standalone struct in this message adopts. A composite list
  * element in this message is copied. A null slot set from another message copies
  * the source. An occupied slot set from null zeroes the old object and stores null.
- * Any other occupied slot is zeroed, then the source is copied. The zero stops at
- * the segment. A slot set to the object it already names leaves zeros. A shared
- * child is copied as zero, and each later set copies again. A list element set to
- * itself is left as it is. Any other element zeroes its old pointer targets, then
- * copies the source's pointers. A rejected composite keeps its old bytes.
+ * Any other occupied slot is zeroed, then the source is copied.
+ * A one-pointer struct clears its data when the child misses the tag.
+ * It clears its pointer word too.
+ * The child runs after those words.
+ * A struct with more pointers clears each child, then the body.
+ * A child that sets the struct tag to zero leaves that body in place.
+ * A list reads its count first.
+ * A child that covers the list word does not stop the remaining elements.
+ * A capability pointer returns -1 and no byte is written.
+ * A one-pointer struct cycle returns 0 and every word becomes 0.
+ * A body that starts outside the segment is not written.
+ * The pointer word becomes 0.
+ * A chain past the shallow frames is still cleared.
+ * Every pointer word in that chain becomes 0.
+ * A far chain long enough to fault both clears returns -1.
+ * The bytes of that chain stay.
+ * The walk does not add a frame per hop.
+ * A nested multi-pointer cycle returns -1.
+ * No byte is written.
+ * capn_setp allocates two pointer stacks for the copy.
+ * Each stack is freed before capn_setp returns.
+ * If either allocation fails, capn_setp returns -1 and the bytes stay.
+ * The clear itself allocates nothing.
+ * The zero stops at the segment.
+ * An inline composite tag keeps the low 29 bits of its element count.
+ * That count times the element size can pass the list maximum.
+ * That product returns -1 and the bytes stay.
+ * A far word whose pad is that same word returns -1.
+ * That word stays.
+ * A far cycle returns -1 and the far words stay.
+ * C++ 1.4.0 faults on a far word whose pad is that same word.
+ * It also faults on a two-word far cycle.
+ * A far pointer to a segment the message lacks returns -1.
+ * The bytes of that pointer stay.
+ * An earlier element's data can cover a later element's pointer word.
+ * That word keeps the bytes it named.
+ * A double-far pad whose first word names a missing segment returns -1.
+ * That pad leaves those bytes.
+ * The landing kind is checked first, then the segment id.
+ * A missing segment returns -1 and the bytes stay.
+ * A double-far landing word whose kind is far returns -1.
+ * Those bytes stay.
+ * The upper half is the segment id.
+ * The shifted low half is the word offset.
+ * A double-far landing word of any other kind returns -1.
+ * Words cleared earlier in the walk stay.
+ * The landing word and every byte after it stay.
+ * The object is cleared, then the pad.
+ * A target past the segment clears the pad and leaves the later bytes.
+ * A far or other tag fails before the pad is cleared.
+ * An unknown pointer kind returns -1.
+ * A throw found before the first store leaves every byte.
+ * Objects reached earlier in the walk may already be cleared.
+ * The bad word and everything after it stay.
+ * An inline composite whose element tag is a struct is cleared.
+ * Any other element tag returns -1 and that list's words stay.
+ * A slot set to the object it already names leaves zeros.
+ * A shared child is copied as zero, and each later set copies again.
+ * A list element set to itself is left as it is.
+ * Any other element zeroes its old pointer targets.
+ * It then copies the source's pointers.
+ * An inline composite is cleared from its tag word through its elements.
+ * The clear stops at the end of the segment.
  * Both of these will use/return inner pointers for composite lists.
  * For CAPN_BIT_LIST (List(Bool), wire C=1) off is a bit index.
  * capn_getp returns a 1-element inner bit-list member (is_list_member=1;

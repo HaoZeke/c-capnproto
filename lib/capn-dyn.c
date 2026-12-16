@@ -2772,9 +2772,10 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 			return berr(b, n, "no such enumerant: %s", n->s);
 		}
 		if (b->json && n->kind == V_NUM) {
-			unsigned long v = strtoul(n->s, &end, 10);
-			if (*end == '\0' && v < 65536) {
-				*bits = v;
+			unsigned long long wide = strtoull(n->s, &end, 10);
+
+			if (*end == '\0' && wide < 65536ull) {
+				*bits = (uint64_t) wide;
 				return 0;
 			}
 		}

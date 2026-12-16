@@ -49,6 +49,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # under compiler/ rather than generated at build time.
 add_library(capnp_c
   lib/capn.c
+  lib/capn-scan.c
   lib/capn-malloc.c
   lib/capn-stream.c
   lib/capn-rpc.c
