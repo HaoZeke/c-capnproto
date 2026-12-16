@@ -58,4 +58,4 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The changelog header records the pre-1.0 caveat: a minor release before 1.0
 may include a breaking wire or API change. A release of fixes bumps the patch.
 A new feature bumps the minor. Record a wire or API break under a Breaking
-heading. The version in this tree is `0.4.3`.
+heading. The version in this tree is `0.4.4`.
