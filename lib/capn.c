@@ -2411,7 +2411,9 @@ static int zstruct_finish(struct zfr *f, uint64_t tag)
 	 */
 	if (ptrs == 1 && f->count)
 		n = datasz;
-	if (n)
+	if (n == 8u)
+		*(uint64_t *) (void *) f->body = 0;
+	else if (n)
 		zzero(f->body, n);
 	return 0;
 }
@@ -2745,7 +2747,9 @@ decode_val:
 			if (!zspan(s, w, val, n, &body))
 				return -1;
 			if (!ptrs) {
-				if (n)
+				if (n == 8u)
+					*(uint64_t *) (void *) body = 0;
+				else if (n)
 					zzero(body, n);
 				goto resume;
 			}
