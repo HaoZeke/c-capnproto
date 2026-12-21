@@ -2095,6 +2095,26 @@ static int zfit(struct capn_segment *s, const char *p, size_t n)
 	return 1;
 }
 
+/* A short clear is a few word copies. memset is for a longer span. */
+static void zzero(char *p, size_t n)
+{
+	uint64_t z = 0;
+
+	if (n <= 24u) {
+		while (n >= 8u) {
+			memcpy(p, &z, 8);
+			p += 8;
+			n -= 8u;
+		}
+		while (n) {
+			*p++ = 0;
+			n--;
+		}
+		return;
+	}
+	memset(p, 0, n);
+}
+
 static int zmul(size_t a, size_t b, size_t *out)
 {
 	if (b && a > (size_t) -1 / b)
@@ -2391,7 +2411,7 @@ static int zstruct_finish(struct zfr *f, uint64_t tag)
 	if (ptrs == 1 && f->count)
 		n = datasz;
 	if (n)
-		memset(f->body, 0, n);
+		zzero(f->body, n);
 	return 0;
 }
 
@@ -2713,6 +2733,7 @@ static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 		}
 decode:
 		val = zc_load(w);
+decode_val:
 		if (!val)
 			goto resume;
 		switch (val & 3) {
@@ -2747,7 +2768,7 @@ decode:
 				return -1;
 			if (!ptrs) {
 				if (n)
-					memset(body, 0, n);
+					zzero(body, n);
 				goto resume;
 			}
 			f = k->top + 1;
@@ -2800,7 +2821,7 @@ resume:
 				fin = 1;
 				continue;
 			}
-			goto struct_slots;
+			goto struct_slots_body;
 		case ZK_PTRS:
 			goto ptr_slots;
 		case ZK_COMP:
@@ -2833,7 +2854,8 @@ struct_slots_body:
 				f->slot = idx;
 				s = f->s;
 				w = slot;
-				goto decode;
+				val = sv;
+				goto decode_val;
 			}
 		}
 		if (zstruct_finish(f, tag))
@@ -2856,7 +2878,8 @@ ptr_slots:
 				f->slot = idx;
 				s = f->s;
 				w = slot;
-				goto decode;
+				val = sv;
+				goto decode_val;
 			}
 			f->slot = idx;
 		}
@@ -2893,7 +2916,8 @@ comp_slots:
 				continue;
 			s = f->s;
 			w = slot;
-			goto decode;
+			val = sv;
+			goto decode_val;
 		}
 		if (!zmul(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
