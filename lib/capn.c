@@ -2586,10 +2586,11 @@ list_body:
 	count = (uint32_t) (val >> 35);
 	if (!known) {
 		if (!znear(s, w, val, &body)) {
-			if (es == VOID_LIST ||
-			    (es != COMPOSITE_LIST && !count))
-				return ZD_RESUME;
-			return -1;
+			/* The list payload starts outside this segment.
+			 * Develop does not fail the clear. The caller
+			 * still replaces the pointer word.
+			 */
+			return ZD_RESUME;
 		}
 	}
 	if (es == VOID_LIST || (es != COMPOSITE_LIST && !count))
@@ -2745,7 +2746,7 @@ decode_val:
 			ptrs = U16(val >> 48);
 			n = (size_t) datasz + 8u * (size_t) ptrs;
 			if (!zspan(s, w, val, n, &body))
-				return -1;
+				goto resume;
 			if (!ptrs) {
 				if (n == 8u)
 					*(uint64_t *) (void *) body = 0;
