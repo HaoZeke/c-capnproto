@@ -2765,6 +2765,10 @@ decode:
 			f->count = 0;
 			f->slot = 0;
 			f->kind = ZK_STRUCT;
+			/* Hash growth reinserts live frames. A frame that is
+			 * not placed yet must not look hashed.
+			 */
+			f->hslot = 0;
 			k->top = f;
 			if (h->used >= h->cap / 2u) {
 				if (zgrow(h, k))
