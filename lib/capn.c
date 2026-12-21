@@ -2750,9 +2750,13 @@ decode:
 					memset(body, 0, n);
 				goto resume;
 			}
-			if (zslot(k, &f))
-				return -1;
-			/* One push writes the frame. */
+			f = k->top + 1;
+			if (f == k->lim) {
+				if (zpush_grow(k))
+					return -1;
+				f = k->base;
+			}
+			/* One push writes the frame. zplace records the hash slot. */
 			f->s = s;
 			f->w = w;
 			f->body = body;
@@ -2761,7 +2765,6 @@ decode:
 			f->count = 0;
 			f->slot = 0;
 			f->kind = ZK_STRUCT;
-			f->hslot = 0;
 			k->top = f;
 			if (h->used >= h->cap / 2u) {
 				if (zgrow(h, k))
@@ -2769,9 +2772,11 @@ decode:
 			}
 			if (zplace(h, f))
 				return -1;
-			/* The push ends here. The body clear uses this word. */
+			/* The push ends here. The body clear uses this word.
+			 * The new frame is already the local cursor.
+			 */
 			tag = val;
-			goto struct_slots;
+			goto struct_slots_body;
 		default:
 			return -1;
 		}
@@ -2803,6 +2808,7 @@ resume:
 		}
 struct_slots:
 		f = k->top;
+struct_slots_body:
 		/* The slot cursor stays in a local across null slots.
 		 * It is stored on the frame only before a live slot
 		 * leaves this loop, because the child returns through
@@ -2825,7 +2831,6 @@ struct_slots:
 				w = slot;
 				goto decode;
 			}
-			f->slot = idx;
 		}
 		if (zstruct_finish(f, tag))
 			return -1;
