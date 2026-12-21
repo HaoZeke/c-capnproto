@@ -2614,7 +2614,19 @@ list_body:
 	if (!body)
 		return -1;
 	if (es == COMPOSITE_LIST) {
-		int cr = zcomp_body(s, body, val, &el, &datasz, &ptrs,
+		int cr;
+
+		/* The composite tag is the first payload word.
+		 * When that word starts at or past the end, the
+		 * body is outside. Only the first pointer word
+		 * reports that. A nested list still fails.
+		 */
+		if (!zfit(s, body, 8) && !known &&
+		    k->top < k->base) {
+			k->outside = 1;
+			return ZD_RESUME;
+		}
+		cr = zcomp_body(s, body, val, &el, &datasz, &ptrs,
 			&stride, &total, &store);
 
 		if (cr < 0)
@@ -2652,9 +2664,22 @@ list_body:
 		return ZD_COMP;
 	}
 	if (es == PTR_LIST) {
-		if (!zmul((size_t) count, 8u, &n) ||
-		    (n && !zfit(s, body, n)))
+		if (!zmul((size_t) count, 8u, &n))
 			return -1;
+		if (n && !zfit(s, body, n)) {
+			/* The pointer list payload starts at or
+			 * past the end of the segment. Only the
+			 * first pointer word reports that, so a
+			 * non-null replacement can still store.
+			 * A null clear of that word stays a
+			 * failure. A nested list still fails.
+			 */
+			if (!known && k->top < k->base) {
+				k->outside = 1;
+				return ZD_RESUME;
+			}
+			return -1;
+		}
 		if (zslot(k, &f))
 			return -1;
 		f->s = s;
