@@ -2031,6 +2031,12 @@ struct zst {
 	struct zfr *base;
 	struct zfr *lim;
 	void *block;
+	/* Set when the pointer being cleared is the first word and its
+	 * body starts outside the segment. A non-null replacement may
+	 * still store the new pointer. A null clear returns -1 and does
+	 * not clear that word.
+	 */
+	int outside;
 };
 
 struct zent {
@@ -2586,11 +2592,21 @@ list_body:
 	count = (uint32_t) (val >> 35);
 	if (!known) {
 		if (!znear(s, w, val, &body)) {
+			/* A void or empty list has no payload. */
+			if (es == VOID_LIST ||
+			    (es != COMPOSITE_LIST && !count))
+				return ZD_RESUME;
 			/* The list payload starts outside this segment.
-			 * Develop does not fail the clear. The caller
-			 * still replaces the pointer word.
+			 * Only the first pointer word reports that, so a
+			 * non-null replacement can still store. A null
+			 * clear of that word stays a failure. A nested
+			 * list still fails the walk.
 			 */
-			return ZD_RESUME;
+			if (k->top < k->base) {
+				k->outside = 1;
+				return ZD_RESUME;
+			}
+			return -1;
 		}
 	}
 	if (es == VOID_LIST || (es != COMPOSITE_LIST && !count))
@@ -2745,8 +2761,18 @@ decode_val:
 			datasz = (uint32_t) U16(val >> 32) * 8u;
 			ptrs = U16(val >> 48);
 			n = (size_t) datasz + 8u * (size_t) ptrs;
-			if (!zspan(s, w, val, n, &body))
-				goto resume;
+			if (!zspan(s, w, val, n, &body)) {
+				/* The struct body starts outside the
+				 * segment. Only the first pointer word
+				 * reports that. A nested struct still
+				 * fails the walk.
+				 */
+				if (k->top < k->base) {
+					k->outside = 1;
+					goto resume;
+				}
+				return -1;
+			}
 			if (!ptrs) {
 				if (n == 8u)
 					*(uint64_t *) (void *) body = 0;
@@ -2789,8 +2815,11 @@ decode_val:
 			return -1;
 		}
 resume:
-		if (k->top < k->base)
+		if (k->top < k->base) {
+			if (k->outside)
+				return 2;
 			return 0;
+		}
 		f = k->top;
 		switch (f->kind) {
 		case ZK_PAD:
@@ -3000,7 +3029,9 @@ static int zclear_word(struct capn_segment *s, char *w)
 	}
 	rc = zrun(&k, &h, s, w);
 	zrelease(&k, &h);
-	return rc ? -1 : 0;
+	if (rc < 0)
+		return -1;
+	return rc;
 }
 static int finish_null(struct capn_segment *s, char *data,
 		struct capn_ptr *to, struct capn_ptr *from)
@@ -3008,7 +3039,10 @@ static int finish_null(struct capn_segment *s, char *data,
 	int rc;
 
 	rc = zclear_word(s, data);
-	if (rc >= 0)
+	/* 2 means the body's start is outside the segment. The null
+	 * clear does not erase the pointer word in that case.
+	 */
+	if (rc == 0)
 		memset(data, 0, 8);
 	else
 		rc = -1;
@@ -3167,8 +3201,13 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 				goto done;
 			{
 				struct capn_ptr hold = *to;
+				int crc = zclear_word(p.seg, data);
 
-				if (zclear_word(p.seg, data))
+				/* 2 means the old body's start is outside
+				 * the segment. The new pointer is still
+				 * stored.
+				 */
+				if (crc && crc != 2)
 					goto done;
 				*to = hold;
 			}
