@@ -58,8 +58,8 @@ path contains =lib/= and =compiler/=. The public headers are
 
 Link =libcapnp_c=. A program that only encodes can compile
 =lib/capn.c= and =lib/capn-malloc.c= together with =lib/capn-stream.c=.
-The installed library also contains =lib/capn-rpc.c= and
-=lib/capn-dyn.c=, plus the two RPC schema objects.
+The installed library also contains =lib/capn-rpc.c= and the two RPC
+schema objects. =lib/capn.c= includes =lib/capn-dyn.c=.
 
 Make's built-in rule may try to compile =${x}.capnp= from =${x}.capnp.c=.
 Disable that with the no-op rule: =%.capnp: ;=.
@@ -141,7 +141,8 @@ binary:json=. The decoders build the same message =capnp encode= builds
 for the types they cover. Interface and =AnyPointer= fields stay opaque.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
 =capn_dyn_get_text=. =capn_dyn_has= stays 0 while the wire pointer is
-null. Compile =lib/capn-dyn.c= when you are not linking =libcapnp_c=.
+null. =lib/capn.c= includes =lib/capn-dyn.c=, which includes
+=lib/capn-json-plain.inc= in that translation unit.
 JSON names and flatten use the annotation ids from
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
 =tests/json-parity-test.cpp=

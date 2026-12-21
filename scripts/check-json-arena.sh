@@ -48,6 +48,8 @@ skip() {
 	exit 77
 }
 
+# CC is the compiler this build configured. Meson exports it on the
+# json-arena-pages test. A bare cc is the fallback for a hand run.
 pick_cc() {
 	if [ -n "${CC:-}" ] && command -v "$CC" >/dev/null 2>&1; then
 		printf '%s\n' "$CC"

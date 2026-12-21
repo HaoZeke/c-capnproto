@@ -17,9 +17,9 @@ That writes =addressbook.capnp.c= and =addressbook.capnp.h= next to
 the schema. Generated headers include =<capnp_c.h>=.
 The installed library =libcapnp_c= contains =lib/capn.c= and
 =lib/capn-malloc.c=. It also contains =lib/capn-stream.c= and
-=lib/capn-rpc.c=. =lib/capn-dyn.c= and the RPC schema objects are in
-that library too. A program that only encodes can compile the first
-three files and skip the RPC and reflection objects.
+=lib/capn-rpc.c=. =lib/capn.c= includes =lib/capn-dyn.c=. The RPC schema
+objects are in that library too. A program that only encodes can compile
+the first three files and skip the RPC objects.
 
 * Schema
 

@@ -14,8 +14,13 @@
 static int g_AddTag = 1;
 #define ADD_TAG g_AddTag
 
+#define CAPN_TEST_INCLUDE 1
 #include "capn.c"
 #include "capn-malloc.c"
+/* The static archive stores the encoder inside capn.c.
+ * This include supplies capn_dyn_to_json for the other test files. */
+#define CAPN_DYN_INCLUDED 1
+#include "capn-dyn.c"
 #include "test.capnp.h"
 
 template <int wordCount>
@@ -1075,6 +1080,121 @@ TEST(WireFormat, SetpDeepCopiesAFarPointerInsteadOfAliasingIt) {
   const_cast<char *>(orig.str)[0] = 'X';
   EXPECT_EQ('f', copy.str[0]);
   EXPECT_EQ(0, memcmp(copy.str, "far", 3));
+}
+
+/* A pointer-list element is a pointer word.
+ * follow 1 reads that word. follow 0 returns the slot struct.
+ * The byte list is what the read produces. */
+TEST(WireFormat, GetpFollowsAPointerListElement) {
+  Session ctx;
+  capn_ptr root = capn_root(&ctx.capn);
+  capn_ptr list = capn_new_ptr_list(root.seg, 1);
+  capn_text word = {2, "hi", NULL};
+  capn_ptr got;
+  capn_ptr slot;
+
+  ASSERT_EQ(CAPN_PTR_LIST, list.type);
+  ASSERT_EQ(0, capn_set_text(list, 0, word));
+  got = capn_getp(list, 0, 1);
+  ASSERT_EQ(CAPN_LIST, got.type);
+  ASSERT_EQ(1, got.datasz);
+  ASSERT_GE(got.len, 2);
+  EXPECT_EQ('h', got.data[0]);
+  EXPECT_EQ('i', got.data[1]);
+  slot = capn_getp(list, 0, 0);
+  EXPECT_EQ(CAPN_STRUCT, slot.type);
+  EXPECT_EQ(0, slot.datasz);
+  EXPECT_EQ(1, slot.ptrs);
+}
+
+/* Copying a composite list follows each element's pointer.
+ * capn_getp on the element follows the pointer inside it.
+ * resolve 0 on that pointer leaves the far word, and the integer is absent. */
+TEST(WireFormat, CopyFollowsAListElementPointer) {
+  Session src, dst;
+  capn_ptr list, el, inner, holder, copied, cel, got;
+
+  src.capn.create = &CreateSmallSegment;
+  list = capn_new_struct_list(capn_root(&src.capn).seg, 1, 0, 1);
+  ASSERT_EQ(CAPN_LIST, list.type);
+  ASSERT_EQ(1, list.is_composite_list);
+  el = capn_getp(list, 0, 0);
+  ASSERT_EQ(CAPN_STRUCT, el.type);
+  inner = capn_new_struct(capn_root(&src.capn).seg, 8, 0);
+  ASSERT_EQ(0, capn_write32(inner, 0, 7));
+  ASSERT_EQ(0, capn_setp(el, 0, inner));
+  holder = capn_new_struct(capn_root(&dst.capn).seg, 0, 1);
+  ASSERT_EQ(0, capn_setp(holder, 0, list));
+  copied = capn_getp(holder, 0, 1);
+  ASSERT_EQ(CAPN_LIST, copied.type);
+  cel = capn_getp(copied, 0, 1);
+  ASSERT_EQ(CAPN_STRUCT, cel.type);
+  got = capn_getp(cel, 0, 1);
+  ASSERT_EQ(CAPN_STRUCT, got.type) << "follow 0 leaves the pointer word";
+  EXPECT_EQ(7, capn_read32(got, 0));
+  EXPECT_NE(inner.data, got.data);
+}
+
+/* The list element lives in one segment and the integer lives in another.
+ * The element pointer is a far word. The copy writes 11 into the destination.
+ * A copy that leaves the far word reads a different value. */
+TEST(WireFormat, CopyKeepsAFarElementInteger) {
+  Session src, dst;
+  capn_ptr list, el, inner, raw, holder, copied, cel, got;
+
+  src.capn.create = &CreateSmallSegment;
+  list = capn_new_struct_list(capn_root(&src.capn).seg, 1, 0, 1);
+  ASSERT_EQ(CAPN_LIST, list.type);
+  el = capn_getp(list, 0, 0);
+  ASSERT_EQ(CAPN_STRUCT, el.type);
+  inner = capn_new_struct(capn_root(&src.capn).seg, 8, 0);
+  ASSERT_NE(el.seg, inner.seg);
+  ASSERT_EQ(0, capn_write32(inner, 0, 11));
+  ASSERT_EQ(0, capn_setp(el, 0, inner));
+  raw = capn_getp(el, 0, 0);
+  ASSERT_EQ(CAPN_FAR_POINTER, raw.type);
+  holder = capn_new_struct(capn_root(&dst.capn).seg, 0, 1);
+  ASSERT_EQ(0, capn_setp(holder, 0, list));
+  copied = capn_getp(holder, 0, 1);
+  ASSERT_EQ(CAPN_LIST, copied.type);
+  cel = capn_getp(copied, 0, 1);
+  ASSERT_EQ(CAPN_STRUCT, cel.type);
+  got = capn_getp(cel, 0, 1);
+  ASSERT_EQ(CAPN_STRUCT, got.type);
+  EXPECT_EQ(11, capn_read32(got, 0));
+  EXPECT_NE(inner.data, got.data);
+}
+
+/* The copy loop reads element 0, then steps the cursor.
+ * Each element has data and a pointer, so the loop uses that read.
+ * Two elements carry different integers. The copy keeps that order. */
+TEST(WireFormat, CopyReadsTheListElementAtOffsetZero) {
+  Session src, dst;
+  capn_ptr list, el0, el1, holder, copied, c0, c1;
+
+  src.capn.create = &CreateSmallSegment;
+  list = capn_new_struct_list(capn_root(&src.capn).seg, 2, 8, 1);
+  ASSERT_EQ(CAPN_LIST, list.type);
+  ASSERT_TRUE(list.datasz != 0 && list.ptrs != 0);
+  el0 = capn_getp(list, 0, 0);
+  el1 = capn_getp(list, 1, 0);
+  ASSERT_EQ(CAPN_STRUCT, el0.type);
+  ASSERT_EQ(CAPN_STRUCT, el1.type);
+  ASSERT_EQ(0, capn_write32(el0, 0, 3));
+  ASSERT_EQ(0, capn_write32(el1, 0, 9));
+  holder = capn_new_struct(capn_root(&dst.capn).seg, 0, 1);
+  ASSERT_EQ(0, capn_setp(holder, 0, list));
+  copied = capn_getp(holder, 0, 1);
+  ASSERT_EQ(CAPN_LIST, copied.type);
+  ASSERT_EQ(2, copied.len);
+  c0 = capn_getp(copied, 0, 0);
+  c1 = capn_getp(copied, 1, 0);
+  ASSERT_EQ(CAPN_STRUCT, c0.type);
+  ASSERT_EQ(CAPN_STRUCT, c1.type);
+  EXPECT_EQ(3, capn_read32(c0, 0));
+  EXPECT_EQ(9, capn_read32(c1, 0));
+  EXPECT_NE(el0.data, c0.data);
+  EXPECT_NE(el1.data, c1.data);
 }
 
 TEST(WireFormat, SetpDropsAFarPointerThatDoesNotResolve) {

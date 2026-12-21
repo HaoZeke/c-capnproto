@@ -47,10 +47,14 @@ if ! command -v "$cc" >/dev/null 2>&1 || ! command -v "$objdump" >/dev/null 2>&1
   exit 77
 fi
 
+# capn.c includes capn-dyn.c. The body of capn-dyn.c sits inside
+# CAPN_DYN_INCLUDED, so a standalone compile of that file is an empty
+# object. This DLL is built from capn.c.
 if ! "$cc" -shared -fvisibility=hidden -DCAPNP_C_BUILDING \
     -I"$root/lib" -I"$root/compiler" \
-    "$root/lib/capn.c" "$root/lib/capn-malloc.c" "$root/lib/capn-stream.c" \
-    "$root/lib/capn-rpc.c" "$root/lib/capn-dyn.c" \
+    "$root/lib/capn.c" \
+    "$root/lib/capn-malloc.c" "$root/lib/capn-stream.c" \
+    "$root/lib/capn-rpc.c" \
     "$root/lib/capn-rpc-schema.c" "$root/lib/capn-rpc-threeparty-schema.c" \
     -lws2_32 -o "$tmpdir/capnp_c.dll" 2> "$tmpdir/cc.log"; then
   cat "$tmpdir/cc.log" >&2

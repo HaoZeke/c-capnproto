@@ -37,11 +37,15 @@ libcapnp_c_la_SOURCES = \
 	lib/capn-stream.c \
 	lib/capn.c \
 	lib/capn-rpc.c \
-	lib/capn-dyn.c \
 	lib/capn-rpc-schema.c \
 	lib/capn-rpc-threeparty-schema.c
+# capn.c includes capn-dyn.c. capn-dyn.c includes capn-json-plain.inc.
 EXTRA_DIST += \
 	lib/capn-list.inc \
+	lib/capn-dyn.c \
+	lib/capn-json-plain.inc \
+	scripts/check-json-arena.sh \
+	scripts/check-json-dup-gen.sh \
 	compiler/rpc.capnp.c \
 	compiler/rpc-threeparty.capnp.c
 
@@ -266,6 +270,7 @@ EXTRA_DIST += \
 	tests/reflect-test.cpp \
 	tests/reflect.capnp \
 	tests/jsonann.capnp \
+	tests/json-budget.capnp \
 	tests/json-ann-test.cpp \
 	tests/json-parity-test.cpp \
 	tests/brand-test.cpp \
@@ -297,7 +302,8 @@ capn_test_CPPFLAGS = $(AM_CPPFLAGS) $(GTEST_CPPFLAGS) \
 capn_test_CXXFLAGS = -std=gnu++14 -pthread
 capn_test_LDADD = libcapnp_c.la $(GTEST_LDADD)
 capn_test_LDFLAGS = -pthread
-check_SCRIPTS = capn-public-exports.sh capn-public-exports-comment.sh
+check_SCRIPTS = capn-public-exports.sh capn-public-exports-comment.sh \
+	json-oom-check.sh
 CLEANFILES = $(check_SCRIPTS)
 
 capn-public-exports.sh: libcapnp_c.la $(srcdir)/tests/check-dyn-export.sh
@@ -323,7 +329,32 @@ capn-public-exports-comment.sh: libcapnp_c.la \
 	@chmod +x $@
 
 TESTS = capn-test rpc-schema-export-test \
-	capn-public-exports.sh capn-public-exports-comment.sh
+	capn-public-exports.sh capn-public-exports-comment.sh \
+	json-stack-test json-peak-test json-oom-check.sh
+
+check_PROGRAMS += json-stack-test json-peak-test json-oom-test
+json_stack_test_SOURCES = tests/json-stack-test.c
+json_stack_test_LDADD = libcapnp_c.la
+json_peak_test_SOURCES = tests/json-peak-test.c
+json_peak_test_LDADD = libcapnp_c.la
+json_peak_test_LDFLAGS = -ldl
+json_oom_test_SOURCES = tests/json-oom-test.c
+json_oom_test_LDADD = libcapnp_c.la
+json_oom_test_LDFLAGS = -ldl
+
+EXTRA_DIST += tests/json-oom-preload.c
+CLEANFILES += json-oom-preload.so
+json-oom-preload.so: $(srcdir)/tests/json-oom-preload.c
+	$(CC) -shared -fPIC -o $@ $< -ldl
+
+json-oom-check.sh: json-oom-preload.so json-oom-test
+	@{ \
+	  printf '%s\n' '#!/bin/sh' 'set -eu'; \
+	  printf '%s\n' 'pre=./json-oom-preload.so'; \
+	  printf '%s\n' 'test -f "$$pre"'; \
+	  printf '%s\n' 'LD_PRELOAD="$$pre$${LD_PRELOAD:+:$$LD_PRELOAD}" ./json-oom-test'; \
+	} > $@
+	@chmod +x $@
 endif
 
 CAPNP_SCHEMA_FILES := $(shell find . -type f -name \*.capnp)
@@ -345,10 +376,10 @@ fuzz/in/Person.bin: fuzz/Person.txt
 	$(CAPNP) encode tests/addressbook.capnp Person < $< > $@
 
 fuzz/read-mem: fuzz/read_mem.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c
-	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -Ilib -Itests -Icompiler  $^ -o $@
+	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -DCAPN_TEST_INCLUDE -Ilib -Itests -Icompiler  $^ -o $@
 
 fuzz/read-fp: fuzz/read_fp.c tests/addressbook.capnp.c lib/capn-malloc.c lib/capn-stream.c lib/capn.c
-	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -Ilib -Itests -Icompiler  $^ -o $@
+	AFL_USE_ASAN=1 $(AFLCC) $(CFLAGS) -DCAPN_TEST_INCLUDE -Ilib -Itests -Icompiler  $^ -o $@
 
 fuzz-mem: fuzz/read-mem fuzz/in/Person.bin
 	$(AFL-FUZZ) -i fuzz/in -o fuzz/out ./fuzz/read-mem @@

@@ -200,6 +200,7 @@ A same-segment far pointer whose struct fits clears the far word and the landing
 The body becomes 0.
 The following word keeps the bytes it held.
 C++ 1.4.0 =clear= zeros that fitting body.
+A list element that points at itself is written as a near self-pointer.
 A composite list element set to itself keeps its bytes.
 C++ 1.4.0 =setWithCaveats= keeps those bytes.
 A text element =hi= set to itself keeps length 2.
@@ -591,14 +592,97 @@ It returns null in the same cases as =capn_dyn_to_text=.
 
 Malloc JSON in the shape of =capnp convert binary:json=.
 =CAPN_DYN_COMPACT= omits the spaces after =:= and =,=.
+=CAPN_DYN_PLAIN= selects plain naming.
+A union's first text, list, or data member is omitted when its word is zero.
+A set text on that member is written.
+Any other unset text, list, or data arm is null.
+A struct arm is written as its default image.
+A struct arm that points back at the struct being encoded is omitted when its word is zero.
+=$Json.flatten= stays a nested object.
+The flag combines with =CAPN_DYN_COMPACT=.
 64-bit integers are strings. Enums are names.
 Non-finite floats are the strings =NaN= and =Infinity=.
 =-Infinity= is the third.
-The caller frees the string. Returns null on allocation failure.
-It also returns null when a struct it writes has repeated JSON keys.
-A list of such structs does too, unless the list is empty.
-So does an enum with repeated JSON names under a list or a bound generic parameter.
+The caller frees the string.
+Allocation failure returns null and sets decode_err.
+A live-path back edge returns no document with decode_err 1.
+Past nesting 64 a non-union field keeps a partial compact prefix with decode_err 1.
+The base encoder writes that prefix.
+An active union arm returns no document with decode_err 1 at the nesting stop.
+A decoy union of 70 nodes returns no document on a cycle and on an open chain.
+Compact traversal_used is 3072 and spaced traversal_used is 6144.
+Builder cycles of 65 and 70 structs are 386 compact bytes, hash 1042152997, and 450 spaced bytes, hash 2798791653.
+The 64-struct builder cycle returns no document.
+Each JSON read charges the traversal limit the way a base encode charges it.
+An in-range double-far pad whose inner far names a missing segment charges 16 traversal bytes.
+Compact and spaced both return no document on that pad, and decode_err is 1.
+A single-far landing pad whose traversal charge fails keeps the sibling fields.
+decode_err is 1 on that pad.
+The first encode records that charge.
+A builder then writes the rest of an acyclic document, and that pass leaves traversal_used unchanged.
+The nesting lift applies to the builder pass.
+A wire read keeps the session nesting limit of 64.
+Reading a 70-link chain from the wire yields 535 compact bytes, hash 128627850, with decode_err 1.
+The spaced wire text is 1559 bytes, hash 577548140.
+Develop yields 542 compact bytes, hash 1822264427, with decode_err 0, and 1629 spaced bytes, hash 2089760533.
+A builder of 70, 2000, 10000, or a million links keeps 543 compact bytes, hash 1564294405.
+decode_err is 1 on the builder prefix.
+The spaced 70-link builder is 1630 bytes, hash 3076276363.
+A field read charges.
+A shared diamond of 512 data words at depth 14 is past that budget.
+A list of 131072 pointers at one 64-word struct is past that budget.
+A parameter bound to the same slot is that slot in the parent frame.
+=struct Node(T) { v @0 :T; next @1 :Node(T); }= bound to a struct writes that struct.
+A builder with a clear nesting word encodes a one-field group chain in full.
+A one-element list of that struct is the same chain.
+A fork of 70, 130, or 2500 structs keeps 1528 compact bytes, hash 1692936961, and 9718 spaced bytes, hash 3062070337.
+decode_err is 1 on the fork prefix.
+A fork builder of 62 or 64 returns no document.
+A struct that stores an integer beside a group encodes that chain in full.
+Pretty output of a fork is written in one buffer.
+An allocation failure on that buffer returns no document, and decode_err is 1.
+A struct whose group contains a second group encodes that chain in full.
+A struct in a one-field list chain may store an integer beside the list.
+A set AnyPointer stays out of the object, and the fields beside it remain.
+decode_err stays 0 on that object.
+A wire read of a list chain past that budget returns no document.
+Depths 64, 70, and 130 of a wire fork keep 1504 compact bytes, hash 3542452716, and 9440 spaced bytes, hash 3709321796.
+The 62-struct wire fork returns no document.
+gcc 13.3.0 with -O2 -DNDEBUG -fstack-usage measures these frames.
+A spaced chain keeps json_pretty_struct at 288, json_fill_fields at 288, and json_fill_one at 528.
+The count walk returns before the child write.
+capn_dyn_to_json is 16. The encode body is capn_json_encode_body, and that frame is 720.
+A compact chain keeps capn_json_struct at 240, json_fields_at at 304, emit_span at 752, and json_value at 48.
+prlimit on capn_dyn_to_json: compact chain 2000 and spaced chain 2000 each overflow 96 KiB and fit in 128 KiB.
+Link 70 compact and Link 70 spaced each overflow 64 KiB and fit in 96 KiB.
+Both forms of that link also fit in 128 KiB.
+json-stack paints a 16 MiB pthread stack with the byte 0xA5 and reads the high-water mark after the thread joins.
+The shapes are a compact chain, a spaced chain, a compact group cycle, and a spaced group cycle.
+Depth is the number of structs. The marks are taken at 16, 32, and 64.
+Sixteen steps, depth 16 through depth 32, produce g16.
+g32 covers the thirty-two steps from depth 32 out to depth 64.
+The pass condition is linear growth: |g32 - 2*g16| <= one page.
+The page tolerance covers frame alignment and the group cycle's extra visit on the back edge.
+gcc and clang each pass that check at -O0, at -O2, and at -O3.
+A null Hold writes {"v":4}.
+The spaced form is {"v": 4}.
+decode_err stays 0 on that value.
+A Data list element encodes as [] for a wider list or a struct.
+That element sets decode_err to 1.
+Plain mode writes null for an unset text arm after the first.
+Annotated mode returns no document when JSON keys repeat.
+decode_err is 1.
+Plain mode writes both fields.
+A flattened pair writes {"c1":{"b":9},"c2":{"b":4}}.
+Two fields that share a JSON name write {"a":1,"b":2}.
+A list of such structs returns no document in annotated mode.
+Annotated mode returns no document when an enum JSON name repeats.
+A bound generic with a non-negative count follows that rule.
+Plain mode writes the schema enumerant name for that value.
 A malformed enum descriptor does too.
+An empty list with distinct keys encodes as {"xs":[]}.
+decode_err stays 0 on that list.
+Plain mode writes an empty repeated-key list and leaves decode_err at 0.
 
 =int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *text, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 

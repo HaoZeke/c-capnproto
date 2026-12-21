@@ -193,6 +193,14 @@ CAPN_EXPORT int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_
 /* --- text and JSON --------------------------------------------------- */
 
 #define CAPN_DYN_COMPACT 1 /* JSON without spaces after ':' and ',' */
+/* A union arm whose pointer is unset.
+ * The union's first text, list, or data member is omitted when its word is zero.
+ * A set text on that member is written.
+ * Any other unset text, list, or data arm is null.
+ * A struct arm is written as its default image.
+ * A struct arm that points back at the struct being encoded is omitted when its word is zero.
+ * $Json.flatten is left as a nested object. */
+#define CAPN_DYN_PLAIN 2
 
 /* Single-line text format, as `capnp decode --short` prints it. Returns
  * a malloc'd string, or NULL on out of memory. */

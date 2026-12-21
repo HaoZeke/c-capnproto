@@ -47,12 +47,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Same source set as meson.build. The RPC vat needs the readers for
 # rpc.capnp and the three-party network layer, which are checked in
 # under compiler/ rather than generated at build time.
+# capn.c includes capn-dyn.c. capn-dyn.c includes capn-json-plain.inc.
+# HEADER_FILE_ONLY keeps CMake from compiling a second copy.
+set_source_files_properties(lib/capn-dyn.c lib/capn-json-plain.inc PROPERTIES HEADER_FILE_ONLY TRUE)
 add_library(capnp_c
   lib/capn.c
   lib/capn-malloc.c
   lib/capn-stream.c
   lib/capn-rpc.c
   lib/capn-dyn.c
+  lib/capn-json-plain.inc
   lib/capn-rpc-schema.c
   lib/capn-rpc-threeparty-schema.c
 )
@@ -173,6 +177,35 @@ if(BUILD_TESTING)
   )
   target_link_libraries(rpc-schema-export-test PRIVATE capnp_c)
   add_test(NAME rpc-schema-export-test COMMAND rpc-schema-export-test)
+
+  add_executable(json-stack-test tests/json-stack-test.c)
+  target_link_libraries(json-stack-test PRIVATE capnp_c)
+  target_include_directories(json-stack-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler"
+  )
+  add_test(NAME json-stack-test COMMAND json-stack-test)
+
+  add_executable(json-peak-test tests/json-peak-test.c)
+  target_link_libraries(json-peak-test PRIVATE capnp_c ${CMAKE_DL_LIBS})
+  target_include_directories(json-peak-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler"
+  )
+  add_test(NAME json-peak-test COMMAND json-peak-test)
+
+  add_library(json-oom-preload SHARED tests/json-oom-preload.c)
+  target_link_libraries(json-oom-preload PRIVATE ${CMAKE_DL_LIBS})
+  add_executable(json-oom-test tests/json-oom-test.c)
+  target_link_libraries(json-oom-test PRIVATE capnp_c ${CMAKE_DL_LIBS})
+  target_include_directories(json-oom-test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compiler"
+  )
+  add_test(NAME json-oom-test COMMAND json-oom-test)
+  set_tests_properties(json-oom-test PROPERTIES
+    ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:json-oom-preload>"
+  )
 
   find_program(CAPNP_SH sh)
   if(CAPNP_SH)

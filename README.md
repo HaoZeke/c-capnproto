@@ -239,7 +239,8 @@ Link `libcapnp_c`. A program that only encodes can compile these three files:
 * [`lib/capn-malloc.c`](lib/capn-malloc.c)
 * [`lib/capn-stream.c`](lib/capn-stream.c)
 
-The installed library also contains `lib/capn-rpc.c` and `lib/capn-dyn.c`. The RPC schema objects are in that library too.
+The installed library also contains `lib/capn-rpc.c`. The RPC schema objects are in that library too.
+`lib/capn.c` includes `lib/capn-dyn.c`. `lib/capn-dyn.c` includes `lib/capn-json-plain.inc` in that translation unit.
 
 Your include path must contain the runtime library directory
 [`lib`](lib). Header file [`lib/capnp_c.h`](lib/capnp_c.h) contains
@@ -279,7 +280,7 @@ same canonical message `capnp encode` does. Field access by name
 setters) works on any message. Interface and AnyPointer fields are
 opaque. Pointer defaults are returned by `capn_dyn_get_ptr` and
 `capn_dyn_get_text`. `capn_dyn_has` stays 0 while the wire pointer is
-null. `libcapnp_c` already contains `lib/capn-dyn.c`.
+null. `lib/capn.c` includes `lib/capn-dyn.c`, so `libcapnp_c` contains those entry points.
 
 ## Linux kernel (optional)
 
@@ -421,8 +422,12 @@ This fork also carries C-level fixes from Jonah Beckford (DKML/MSVC),
 Rongsong Shen (packed-header alignment, copy-tree parent), and Angelo
 Haller (AFL harness). See [MAINTAINING.md](MAINTAINING.md).
 Windows CI is x64; 32-bit coverage is the compile-time
-`sizeof(capn_segment)%8` check. Optional `sh scripts/smoke-m32.sh` when
-an ILP32 `gcc -m32` exists (N/A on the maintainer builder).
+`sizeof(capn_segment)%8` check. Optional
+`sh scripts/smoke-m32.sh <directory> [base-ref]` when an ILP32
+`gcc -m32` exists. Exit 0 builds the i386 objects and the alignment
+asserts pass. Exit 2 is a missing directory argument or no working
+`gcc -m32`. Exit 1 is a compile, alignment, or new-warning failure.
+N/A on the maintainer builder.
 
 ## Install layout
 

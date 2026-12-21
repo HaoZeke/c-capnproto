@@ -3829,3 +3829,8 @@ int capn_is_canonical(struct capn *c)
 		return 0;
 	return head == s->data + s->len;
 }
+
+#if !defined(CAPN_TEST_INCLUDE) && !defined(__KERNEL__)
+#define CAPN_DYN_INCLUDED 1
+#include "capn-dyn.c"
+#endif

@@ -8,7 +8,73 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ## [Unreleased]
 
+### Changed
+
+- JSON encoding stops at the nesting limit of 64.
+- The closed prefix stays in the document and decode_err is 1.
+- A pointer cycle returns no document.
+- A three-struct flatten hop matches Cap'n Proto 1.4.0.
+- That hop is root to A, then A to B, then B back to A.
+- JsonAnn.BuilderFlattenCycleMatches140 omits the document.
+- decode_err is 1 on that row.
+- JsonAnn.JoinFrameAtTheLiveCountStaysADocument pins a nested flatten.
+- Its base equals the live key count.
+- That nested document stays.
+- `$Json.flatten` joins the child's fields into the parent object.
+- A self-typed flatten cycle is walked once.
+- The joined keys stay in the document.
+- An acyclic message encodes as before.
+- `lib/capn.c` includes `lib/capn-dyn.c`.
+- The ancestor check is a heap set in that file.
+- The first struct stays one pointer on the encode state.
+- A second struct allocates the set.
+- The set grows by doubling.
+- A reset frees the blocks the used slots live in.
+- A kernel build that defines `__KERNEL__` leaves that include out.
+- A vendored link that listed `lib/capn-dyn.c` drops that object.
+- `CAPN_DYN_PLAIN` selects schema names.
+- It combines with `CAPN_DYN_COMPACT`.
+- A JSON session is single-thread.
+- During a bounded follow the encoder lifts the traversal limit.
+- It clears lookup, then restores both.
+- A second thread can observe the lifted limit and the NULL lookup.
+- That thread can restore them and leave the limit off.
+- ThreadSanitizer reports a traversal_used read in json_take.
+- The previous write is the rewind in json_hard.
+- The same report names the traversal_limit lift.
+- It also names the lookup clear and the decode_err write.
+- Some completed runs also report the traversal_used write in json_hard.
+
 ### Fixed
+
+- A struct list element at the nesting limit is omitted.
+- The closed prefix stays in the document and decode_err is 1.
+- A null self-flatten under another parent type records the joined keys.
+- Those keys are real names.
+- A repeated key returns no document and decode_err is 1.
+- Distinct keys stay in the document.
+- Two union arms that share a JSON name return no document.
+- `capn_dyn_from_json` rejects that text.
+- Two union arms whose JSON name is empty return no document.
+- `capn_dyn_from_json` rejects `{"":9}`.
+- Cap'n Proto 1.4.0 throws "inserted row already exists in table".
+- Encoding drops a flatten cycle that reaches a type on the path.
+- decode_err becomes 1.
+- Detection stays inside the walk, and key names play no part.
+- Distinct scalars on a two-type cycle follow this drop.
+- P and A under root R drop the same way.
+- The edge from R into P leaves the duplicate-key allowance unchanged.
+- Cap'n Proto 1.4.0 throws "cyclic JSON flattening detected".
+- A JSON object that needs a second name entry reports out of memory.
+- That failure sets the error offset to -1.
+- Two fields that share a name still report a duplicate JSON key.
+- Field-name checks cover a struct with more than 64 names.
+- Joined-key checks cover an object past 256 joined keys.
+- Closing a joined object removes the keys that object inserted.
+- A flatten walk records each struct once per encode.
+- A JSON list past the segment with a typed element drops the document.
+- Cap'n Proto 1.4.0 throws on that word.
+- The throw leaves no document, so decode_err is 1.
 
 - Overwriting a pointer zeroes the object that slot held. A null
   source stores null and does not allocate. Any other source is

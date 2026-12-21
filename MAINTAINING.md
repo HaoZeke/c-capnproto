@@ -73,12 +73,16 @@ includes `<stdint.h>` (needs `gnu/stubs-32.h` from a 32-bit libc
 dev package: Debian/Ubuntu `gcc-multilib`, Arch `lib32-glibc`):
 
 ```sh
-sh scripts/smoke-m32.sh
+sh scripts/smoke-m32.sh <directory> [base-ref]
 ```
 
-That recompiles `lib/capn*.c` plus `_Static_assert` companions under
-`-m32`, so the bitfield check sees 32-bit pointers. Exit 2 is honest
-**N/A** (no ILP32 headers or no `-m32`).
+`<directory>` is the work area. The script creates its files there.
+`[base-ref]` defaults to `develop`. That recompiles `lib/capn*.c`
+plus `_Static_assert` companions under `-m32`, so the bitfield check
+sees 32-bit pointers. Exit 0 means the i386 objects built, the
+alignment asserts pass, and the new lib warnings are 0. Exit 2 is a missing
+directory argument, or honest **N/A** (no ILP32 headers or no
+`-m32`). Exit 1 is a compile, alignment, or new-warning failure.
 
 On the maintainer builder this is **N/A**: `gcc -print-multi-lib`
 lists `32;@m32`, but `lib32-glibc` / `lib32-gcc-libs` are not

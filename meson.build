@@ -21,7 +21,6 @@ libcapnp_src = [
   'lib' / 'capn-stream.c',
   'lib' / 'capn.c',
   'lib' / 'capn-rpc.c',
-  'lib' / 'capn-dyn.c',
   # RPC needs the rpc.capnp / rpc-threeparty.capnp accessors; the wrappers
   # push default visibility so generated accessors stay exported under
   # hidden builds.
@@ -47,6 +46,8 @@ endif
 libcapnp_c = library(
   'capnp_c',
   libcapnp_src,
+  # capn.c includes capn-dyn.c. capn-dyn.c includes the plain encoder.
+  extra_files: ['lib' / 'capn-dyn.c', 'lib' / 'capn-json-plain.inc'],
   c_args: common_c_args + libcapnp_c_args + capnp_c_consumer_args,
   c_shared_args: ['-DCAPNP_C_BUILDING'],
   c_static_args: ['-DCAPNP_C_STATIC'],
@@ -352,7 +353,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     ],
     include_directories: include_directories(['lib']),
     dependencies: [gtest_dep, gtest_main_dep, thread_dep],
-    c_args: common_c_args + ['-DCAPN_CREATE_MIN_SZ=512'],
+    c_args: common_c_args + ['-DCAPN_CREATE_MIN_SZ=512', '-DCAPN_TEST_INCLUDE'],
     cpp_args: common_cpp_args,
     install: false,
     implicit_include_directories: false,
@@ -685,6 +686,53 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'CAPNP_SOURCE_ROOT': meson.project_source_root(),
       },
     )
+    if get_option('b_sanitize') == 'none'
+      json_oom_preload = shared_library(
+        'json-oom-preload',
+        'tests' / 'json-oom-preload.c',
+        c_args: ['-fPIC'],
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      json_oom_test = executable(
+        'json-oom-test',
+        'tests' / 'json-oom-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_dep],
+        c_args: common_c_args,
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      test(
+        'json-oom',
+        json_oom_test,
+        env: {'LD_PRELOAD': json_oom_preload.full_path()},
+        depends: [json_oom_preload],
+      )
+      json_stack_test = executable(
+        'json-stack-test',
+        'tests' / 'json-stack-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_dep, thread_dep],
+        c_args: common_c_args,
+        install: false,
+        implicit_include_directories: false,
+      )
+      test('json-stack', json_stack_test)
+      json_peak_test = executable(
+        'json-peak-test',
+        'tests' / 'json-peak-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_dep],
+        c_args: common_c_args,
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      test('json-peak', json_peak_test)
+    endif
     test(
       'json-dup-gen',
       find_program('sh', native: true),
@@ -703,6 +751,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         capnp_host.full_path(),
         capnpc_codegen.full_path(),
       ],
+      env: {'CC': cc.cmd_array()[-1]},
       timeout: 180,
     )
 
