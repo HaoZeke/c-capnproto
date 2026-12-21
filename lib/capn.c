@@ -2381,28 +2381,17 @@ static int zstruct_finish(struct zfr *f, uint64_t tag)
 		if (!zfit(f->s, f->body, n))
 			return -1;
 	}
-	/* A one-pointer struct keeps its slot. Develop clears the data
-	 * words and the struct word, then treats the slot as the next
-	 * word, and does not memset the slot afterwards. The slots were
-	 * already walked. This test is after that walk.
+	/* A one-pointer struct keeps its slot only when the slot walk
+	 * recorded a far pad past the end of a present segment, or a
+	 * composite tag that overruns the list, in f->count. Otherwise
+	 * one body memset clears the data words and that slot. The slot
+	 * is inside the body span checked on entry, and the changed-size
+	 * check above uses the full body.
 	 */
-	if (ptrs == 1)
+	if (ptrs == 1 && f->count)
 		n = datasz;
 	if (n)
 		memset(f->body, 0, n);
-	/* The single slot is cleared here only when develop clears it.
-	 * The slot walk records a far pad past the end of a present
-	 * segment, or a composite tag that overruns the list, in
-	 * f->count. Those are the two cases where develop leaves the
-	 * slot. A multi-pointer struct, a pointer list, and a composite
-	 * list clear their slots with the body memset.
-	 */
-	if (ptrs == 1 && !f->count) {
-		char *slot = f->body + datasz;
-
-		if (zfit(f->s, slot, 8))
-			memset(slot, 0, 8);
-	}
 	return 0;
 }
 
