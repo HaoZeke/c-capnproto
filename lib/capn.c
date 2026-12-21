@@ -2703,34 +2703,11 @@ static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 	uint64_t val, tag, sv;
 	uint32_t datasz, ptrs;
 	size_t n, stride, total, slots, e, j;
-	int fin, rc;
+	int rc;
 
 	if (!zfit(s, w, 8))
 		return -1;
-	fin = 0;
 	for (;;) {
-		if (fin) {
-			/* One pop clears the slot and steps to the parent frame. */
-			f = k->top;
-			if (f->hslot) {
-				h->e[f->hslot - 1u].w = 0;
-				h->used--;
-			}
-			if (f == k->base) {
-				if (k->cur->prev) {
-					k->cur = k->cur->prev;
-					zfocus(k);
-					k->top = k->lim - 1;
-				} else {
-					k->top = k->base - 1;
-					return 0;
-				}
-			} else
-				k->top = f - 1;
-			/* The pop ends here. */
-			fin = 0;
-			goto resume;
-		}
 decode:
 		val = zc_load(w);
 decode_val:
@@ -2813,13 +2790,11 @@ resume:
 		case ZK_PAD:
 			if (f->datasz)
 				memset(f->body, 0, f->datasz);
-			fin = 1;
-			continue;
+			goto pop_frame;
 		case ZK_STRUCT:
 			tag = zc_load(f->w);
 			if (!tag || U32(tag >> 32) == 0) {
-				fin = 1;
-				continue;
+				goto pop_frame;
 			}
 			goto struct_slots_body;
 		case ZK_PTRS:
@@ -2860,8 +2835,7 @@ struct_slots_body:
 		}
 		if (zstruct_finish(f, tag))
 			return -1;
-		fin = 1;
-		continue;
+		goto pop_frame;
 ptr_slots:
 		f = k->top;
 		{
@@ -2887,8 +2861,7 @@ ptr_slots:
 			return -1;
 		if (n)
 			memset(f->body, 0, n);
-		fin = 1;
-		continue;
+		goto pop_frame;
 comp_slots:
 		f = k->top;
 		stride = (size_t) f->datasz + 8u * (size_t) f->ptrs;
@@ -2900,8 +2873,7 @@ comp_slots:
 			if (total > (size_t) -1 - 8u)
 				return -1;
 			memset(f->body, 0, total + 8u);
-			fin = 1;
-			continue;
+			goto pop_frame;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
 			return -1;
@@ -2923,9 +2895,28 @@ comp_slots:
 		    total > (size_t) -1 - 8u)
 			return -1;
 		memset(f->body, 0, total + 8u);
-		fin = 1;
-		continue;
+		goto pop_frame;
 	}
+pop_frame:
+	/* One pop clears the slot and steps to the parent frame. */
+	f = k->top;
+	if (f->hslot) {
+		h->e[f->hslot - 1u].w = 0;
+		h->used--;
+	}
+	if (f == k->base) {
+		if (k->cur->prev) {
+			k->cur = k->cur->prev;
+			zfocus(k);
+			k->top = k->lim - 1;
+		} else {
+			k->top = k->base - 1;
+			return 0;
+		}
+	} else
+		k->top = f - 1;
+	/* The pop ends here. */
+	goto resume;
 }
 
 static void zrelease(struct zst *k, struct zhash *h)
