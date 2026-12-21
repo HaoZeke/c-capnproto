@@ -186,16 +186,16 @@ An object from another message is copied.
 A capability pointer stores its index.
 An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.
-=zero_word= in =lib/capn.c= walks that object and clears those bytes.
+=zclear_word= in =lib/capn.c= walks that object and clears those bytes.
 Bytes past that object keep the values they already hold.
-A near pointer whose claimed extent runs past the segment clears that pointer word.
+A near claim past the segment returns -1 and the bytes stay.
 The other words in that segment keep the bytes they held.
-A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.
+A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
 That overrun result is the C result.
 C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.
 That is 784 bytes past a 32-byte segment.
-Offset 816 stays =0xCD=.
+Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
 The following word keeps the bytes it held.

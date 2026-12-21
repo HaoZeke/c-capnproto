@@ -57,9 +57,12 @@ static void overrun(void)
 	root.ptrs = 1;
 	memset(&nil, 0, sizeof nil);
 	rc = capn_setp(root, 0, nil);
-	if (rc != 0)
+	/* C++ 1.4.0 raises SIGSEGV at the first byte past the segment
+	 * and leaves every word. The library returns -1.
+	 */
+	if (rc != -1)
 		bad("overrun-rc");
-	if (rd8(buf) != 0)
+	if (rd8(buf) != (100ull << 32))
 		bad("overrun-word0");
 	for (i = 8; i < 64; i++) {
 		if (buf[i] != 0xAB)
@@ -389,9 +392,13 @@ static void far_overrun(void)
 	root.ptrs = 1;
 	memset(&nil, 0, sizeof nil);
 	rc = capn_setp(root, 0, nil);
-	if (rc != 0)
+	/* C++ 1.4.0 raises SIGSEGV at the first byte past the segment
+	 * and leaves both pad words. The library returns -1.
+	 */
+	if (rc != -1)
 		bad("far-over-rc");
-	if (rd8(buf) != 0 || rd8(buf + 8) != 0)
+	if (rd8(buf) != 0x000000000000000aull ||
+	    rd8(buf + 8) != 0x0000006400000000ull)
 		bad("far-over-pad");
 	/* Body bytes that stay are the C result. */
 	for (i = 16; i < 32; i++) {
@@ -791,10 +798,53 @@ static void write_fd_null(void)
 		bad("write-fd-null");
 }
 
+/* 1.4.0 signal 11 at the first byte past the segment, no store. */
+static void cpp14_throw_image(void)
+{
+	struct capn c;
+	struct capn_segment seg;
+	unsigned char buf[64], snap[64];
+	capn_ptr root, nil;
+	int rc;
+
+	memset(&c, 0, sizeof c);
+	memset(&seg, 0, sizeof seg);
+	memset(buf, 0xAB, 64);
+	seg.data = (char *)buf;
+	seg.cap = 64;
+	seg.len = 64;
+	seg.capn = &c;
+	c.seglist = &seg;
+	c.segnum = 1;
+	put8(buf, 100ull << 32);
+	memcpy(snap, buf, 64);
+	memset(&root, 0, sizeof root);
+	root.type = CAPN_STRUCT;
+	root.seg = &seg;
+	root.data = (char *)buf;
+	root.ptrs = 1;
+	memset(&nil, 0, sizeof nil);
+	rc = capn_setp(root, 0, nil);
+	if (rc != -1 || memcmp(buf, snap, 64))
+		bad("overrun-image");
+
+	memset(buf, 0xAB, 32);
+	seg.cap = 32;
+	seg.len = 32;
+	put8(buf, 0x000000000000000aull);
+	put8(buf + 8, 0x0000006400000000ull);
+	memcpy(snap, buf, 32);
+	root.data = (char *)buf;
+	rc = capn_setp(root, 0, nil);
+	if (rc != -1 || memcmp(buf, snap, 32))
+		bad("far-over-image");
+}
+
 int main(void)
 {
 	overrun();
 	far_overrun();
+	cpp14_throw_image();
 	far_fit();
 	struct_self();
 	root_sibling(8, (1ull << 32) | 8, "sib8");

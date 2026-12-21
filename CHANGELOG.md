@@ -87,6 +87,118 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   copy. A list element set to itself is left as it is. Any other
   element zeroes its old pointer targets, then copies the source's
   pointers. A rejected composite keeps its old bytes.
+- A nested struct, list, or far pointer in the replaced object is
+  cleared before the parent body. The slot itself is cleared only
+  after that walk succeeds.
+- A cycle in the replaced object is left unchanged, and the overwrite
+  fails.
+- A struct pointer that runs past the end of its segment is left
+  unchanged, and the overwrite fails.
+- A capability reached by that walk is left unchanged, and the
+  overwrite fails.
+- A composite of 65536 elements of 32768 pointers is left unchanged,
+  and the overwrite fails.
+- A segment longer than 536870911 words is left unchanged, and the
+  overwrite fails.
+- A composite tag that is not a struct is left unchanged, and the
+  overwrite fails.
+- A composite element that runs past the segment is left unchanged,
+  and the overwrite fails.
+- A pointer list or a composite whose body runs past the segment is
+  left unchanged, and the overwrite fails.
+- A primitive list whose rounded body does not fit clears the pointer
+  and keeps the bytes already in the segment. The overwrite returns 0.
+- A double-far whose landing word is not a far pointer, including a
+  zero word, clears the 16-byte pad and the root. The other words stay.
+- A List(UInt64) of 268435456 elements copies across messages. The
+  byte count is 2147483648. data_size returns 0 for a size past signed
+  int, as develop does, and the copy uses the element count.
+  A product that does not fit is 0 there as well.
+- Count 268435455 copies into a segment of 2147483648 bytes.
+  Element 0 is hex 5a on 1.4.0, on develop, and on this tip.
+- A far or a double far whose pad does not fit in a present segment
+  returns 0. A two-pointer struct and a composite element clear that
+  pointer word. A one-pointer struct leaves that far word, as develop
+  does.
+- `kind0-16`, `dfar-short`, `dfar-miss`, `dfar-a5`, and
+  `dfar-2node-5` return 0 and clear the far word. 1.4.0 throws
+  after clearing word 0 on `kind0-16` and `dfar-short`. The text
+  says the far pointer was unexpected.
+- A one-pointer struct whose far pad is past the end returns 0,
+  clears the struct word, and leaves the far word. Develop does the
+  same. 1.4.0 clears both words.
+- A one-pointer struct whose only slot is a composite list whose
+  tag overruns the list returns 0, clears the struct word, and
+  leaves the slot and the tag. Develop does the same. 1.4.0 returns
+  and clears the slot and the tag.
+- A root composite list whose tag overruns the list returns 0 and
+  clears the pointer word. The tag and the following words stay.
+  Develop does the same. 1.4.0 returns and clears the tag and the
+  next two words.
+- A two-pointer struct, a root far, and a composite element with
+  that pad return 0. Develop clears the same words. 1.4.0 returns
+  and clears those words.
+- A far whose segment id is not in the message returns -1 and keeps
+  the image. `off-1-7` and the offm rows report signal 11 and change
+  no word. `rnd-10` returns -1 and keeps the image. 1.4.0 throws on
+  `rnd-10` and leaves the image until the builder destructor.
+- `nullfar` returns 0. Words 0 and 5 become 0. Words 1, 2, 3, and 6
+  stay. 1.4.0 returns on `nullfar` and also zeroes words 1, 2, and 3.
+  Develop returns 0 and keeps those three words.
+- `kind0`, `kind1`, and `kind3` return 0. Words 0, 1, and 2 become 0.
+  Word 4 stays. 1.4.0 returns and also zeroes word 4. Develop returns
+  0 and keeps word 4. `kind2` clears word 4, because that landing is
+  a far pointer.
+- `dfar-list`, `dfar24`, `dfar24a5`, and `dfar32` return 0. Those
+  rows clear the root and the pad. `dfar32` keeps its last word.
+- `share-cover` returns 0. The first `addr-wrap` case returns 0 and
+  clears its pointer. The wrapped far length returns -1 and keeps its
+  bytes.
+- A primitive list whose body does not fit clears the pointer and
+  keeps the other words. 1.4.0 returns and also zeroes that body.
+- `nest-kind0` and `list-kind0` return 0 and clear words 0, 1, 2,
+  and 8. 1.4.0 throws and zeroes words 0 and 8.
+- `part43` returns -1 after word 3 is zero. 1.4.0 throws and also
+  zeroes word 0. Develop returns 0 and clears words 0 through 3.
+- A pointer whose target starts before the segment is left unchanged,
+  and the overwrite fails.
+- A double-far pointer into a segment of length 0, whose tag is a
+  zero-size struct, clears the landing pad and the root word.
+- A double-far pointer into a segment of length 0, whose tag is one
+  data word, is left unchanged, and the overwrite fails.
+- A double-far pointer whose offset is past the length of a
+  one-word segment, with a zero-size struct tag, clears the pad and
+  the root word. The bytes in that segment stay, and so does every
+  word past that length.
+- The same pointer with a zero-count list tag clears the pad and the
+  root word. Those landing bytes stay.
+- The same pointer with a one-data-word struct tag clears the pad
+  and the root word. The object word past that segment stays.
+- The same pointer with a list tag of one byte clears the pad and
+  the root word. The object word past that segment stays.
+- The same pointer with a composite list tag clears the pad and the
+  root word. The element word past that segment is a struct tag of
+  one data word, and that word stays.
+- An offset equal to the length of a one-word segment, with a
+  one-data-word struct tag, clears the pad and the root. The first
+  word past that segment stays.
+- That same offset with a zero-size struct tag clears the pad and
+  the root. The bytes past that length stay.
+- That same offset with a byte list of count 1 clears the pad and
+  the root. The first word past that segment stays.
+- That same offset with a composite list of one word clears the pad
+  and the root. Its element word is a struct tag of one data word,
+  and that word stays.
+- A segment of length 0 whose pointer is not null, with an offset
+  of 0 and a one-data-word struct tag, clears the pad and the root.
+  Word 0 of that buffer stays.
+- That length of 0, with a non-null pointer, an offset of one word,
+  and the same struct tag, clears the pad and the root. Word 1 of
+  that buffer stays.
+- A 1.4.0 clear writes 0 past the segment on dfar-past-pos,
+  dfar-past-byte1, dfar-past-comp, dfar-eq-pos, dfar-eq-byte,
+  dfar-eq-comp, dfar-zlen-0, and dfar-zlen-1. This clear keeps
+  that word, as develop does.
 - The soname test reads a Mach-O install name with `otool -D`, and RPC
   listeners are detected with `netstat` when `/proc/net/tcp` is absent.
 - The soname test checks the install name of every architecture in a fat

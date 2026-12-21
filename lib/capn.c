@@ -1706,6 +1706,10 @@ static int data_size(struct capn_ptr p) {
 	default:
 		return 0;
 	}
+	/* A size past signed int, or a product that does not fit, is
+	 * zero here. Develop does the same. The copy uses the list
+	 * length, so this is not a cap on the object.
+	 */
 	return n > (size_t) INT_MAX ? 0 : (int) n;
 }
 
@@ -1772,7 +1776,7 @@ static void dup_unwind(struct capn *c, int depth)
 		c->dup_nbusy--;
 }
 
-static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int fresh) {
+static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int fresh, int primed) {
 	struct capn *c = seg->capn;
 	struct copy *cp = NULL;
 	struct capn_tree **xcp = NULL;
@@ -1837,7 +1841,12 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 
 	/* no copy found - have to create a new copy */
 dup_clone:
-	*t = new_clone(seg, *f);
+	/* primed: the caller created this object, then cleared the old
+	 * one, so a shared child is already zero when its bytes are copied. */
+	if (!primed)
+		*t = new_clone(seg, *f);
+	if (f->type != CAPN_NULL && f->type != CAPN_INTERFACE && !t->data)
+		return -1;
 
 	if (write_ptr(seg, data, *t))
 		return -1;
@@ -1976,13 +1985,294 @@ copy_done:
 	return 0;
 }
 
-static void zmem(char *p, size_t n)
+/* One loop clears every pointer.
+ * A child finishes before its parent body is cleared.
+ * The root word stays for the caller.
+ * A failure returns at once. Bytes already stored stay zero.
+ * The first frame chunk and the path table share one heap block.
+ * That block is reserved before the first store.
+ * A path entry is the address of a live word.
+ * The frame records the table slot of its own entry.
+ * Popping that frame clears the slot with one store.
+ * Insert and removal follow the frame stack, so the table has no stale keys.
+ * The first chunk keeps a sentinel, so the next frame is one past the top.
+ * The table starts at 64 slots and doubles when the next key would pass half.
+ * Growth at that half gives 32 live keys a new table of 128 slots.
+ * That is four slots for each of those keys.
+ * memset zeroes every slot of the new table.
+ * A frame is written when it is opened.
+ * A leaf object is zeroed in place.
+ * A frame is opened only when the object contains pointer words.
+ */
+
+struct zfr {
+	struct capn_segment *s;
+	char *w;
+	char *body;
+	uint32_t datasz;
+	uint32_t ptrs;
+	uint32_t count;
+	uint32_t slot;
+	uint32_t kind;
+	uint32_t hslot;
+};
+
+struct zchunk {
+	struct zchunk *prev;
+	struct zchunk *next;
+	uint32_t cap;
+	struct zfr fr[];
+};
+
+struct zst {
+	struct zchunk *head;
+	struct zchunk *cur;
+	struct zfr *top;
+	struct zfr *base;
+	struct zfr *lim;
+	void *block;
+};
+
+struct zent {
+	uintptr_t w;
+};
+
+struct zhash {
+	struct zent *e;
+	uint32_t cap;
+	uint32_t used;
+	int own;
+};
+
+enum {
+	ZK_STRUCT = 1,
+	ZK_PTRS = 2,
+	ZK_COMP = 3,
+	ZK_PAD = 4
+};
+
+enum {
+	Z_FRAMES0 = 16,
+	Z_TABLE0 = 64
+};
+
+enum {
+	ZD_RESUME = 0,
+	ZD_DECODE = 1,
+	ZD_STRUCT = 2,
+	ZD_PTRS = 3,
+	ZD_COMP = 4
+};
+
+static uint64_t zc_load(const char *p)
 {
-	if (p && n)
-		memset(p, 0, n);
+	uint64_t x;
+
+	memcpy(&x, p, 8);
+	return capn_flip64(x);
 }
 
-static int far_pad(struct capn_segment *s, uint64_t val, size_t need,
+static int zseg_ok(struct capn_segment *s)
+{
+	if (!s || s->len / 8u > 0x1fffffffu || s->len > (size_t) INT64_MAX)
+		return 0;
+	return 1;
+}
+
+static int zfit(struct capn_segment *s, const char *p, size_t n)
+{
+	uintptr_t base, end, addr;
+
+	if (!n)
+		return 1;
+	base = (uintptr_t) (void *) s->data;
+	if (s->len > (uintptr_t) -1 - base)
+		return 0;
+	end = base + s->len;
+	addr = (uintptr_t) (void *) p;
+	if (addr < base || addr > end || n > end - addr)
+		return 0;
+	return 1;
+}
+
+static int zmul(size_t a, size_t b, size_t *out)
+{
+	if (b && a > (size_t) -1 / b)
+		return 0;
+	*out = a * b;
+	return 1;
+}
+
+static int znear(struct capn_segment *s, char *w, uint64_t val, char **body)
+{
+	int32_t off;
+	int64_t rel, next;
+
+	*body = NULL;
+	off = (int32_t) U32(val) >> 2;
+	rel = (int64_t) (uintptr_t) w - (int64_t) (uintptr_t) s->data;
+	next = rel + ((int64_t) off + 1) * 8;
+	if (next < 0 || (uint64_t) next > s->len)
+		return 0;
+	*body = s->data + (size_t) next;
+	return 1;
+}
+
+static struct zchunk *zchunk_new(uint32_t cap)
+{
+	size_t bytes;
+	struct zchunk *c;
+
+	if (!cap)
+		return NULL;
+	if (sizeof(struct zfr) >
+	    (SIZE_MAX - sizeof(struct zchunk)) / (size_t) cap)
+		return NULL;
+	bytes = sizeof(struct zchunk) + (size_t) cap * sizeof(struct zfr);
+	c = (struct zchunk *) capn_alloc(bytes);
+	if (!c)
+		return NULL;
+	c->prev = NULL;
+	c->next = NULL;
+	c->cap = cap;
+	return c;
+}
+
+static uint32_t zhome(uintptr_t key, uint32_t cap)
+{
+	uint64_t m = ((uint64_t) key >> 3) * 0x9E3779B185EBCA87ull;
+
+	return (uint32_t) (m >> 32) & (cap - 1u);
+}
+
+static int zplace(struct zhash *h, struct zfr *f)
+{
+	uintptr_t key = (uintptr_t) f->w;
+	uint32_t mask = h->cap - 1u;
+	uint32_t i = zhome(key, h->cap);
+
+	/* Half load leaves an empty slot, so the probe needs no counter.
+	 * Live keys are at most half the table, so a taken run is at most that.
+	 * The probe ends within that half, plus one step.
+	 */
+	for (;;) {
+		if (!h->e[i].w) {
+			h->e[i].w = key;
+			h->used++;
+			f->hslot = i + 1u;
+			return 0;
+		}
+		if (h->e[i].w == key)
+			return 1;
+		i = (i + 1u) & mask;
+	}
+}
+
+/* Only zgrow calls this. Frames are visited from the oldest chunk.
+ * The first chunk's slot 0 is the sentinel, so the live range starts
+ * one past it.
+ */
+static int zreinsert(struct zhash *h, struct zst *k)
+{
+	struct zchunk *c;
+
+	for (c = k->head; c; c = c->next) {
+		struct zfr *begin = (c == k->head) ? c->fr + 1 : c->fr;
+		struct zfr *end = (c == k->cur) ? k->top + 1 : begin + c->cap;
+		struct zfr *f;
+
+		for (f = begin; f < end; f++) {
+			if (!f->hslot)
+				continue;
+			if (zplace(h, f))
+				return -1;
+		}
+		if (c == k->cur)
+			break;
+	}
+	return 0;
+}
+
+static int zgrow(struct zhash *h, struct zst *k)
+{
+	uint32_t need;
+	struct zent *neu, *old;
+	uint32_t oldcap, oldused;
+	int oldown;
+	size_t bytes;
+
+	/* The caller grows when the live count has reached half.
+	 * Doubling restores that half. A wider search cannot run.
+	 */
+	if (h->cap > UINT32_MAX / 2u)
+		return -1;
+	need = h->cap * 2u;
+	if (sizeof *neu > SIZE_MAX / (size_t) need)
+		return -1;
+	bytes = (size_t) need * sizeof *neu;
+	neu = (struct zent *) capn_alloc(bytes);
+	if (!neu)
+		return -1;
+	memset(neu, 0, bytes);
+	old = h->e;
+	oldcap = h->cap;
+	oldused = h->used;
+	oldown = h->own;
+	h->e = neu;
+	h->cap = need;
+	h->used = 0;
+	h->own = 1;
+	if (zreinsert(h, k)) {
+		capn_freemem(neu);
+		h->e = old;
+		h->cap = oldcap;
+		h->used = oldused;
+		h->own = oldown;
+		return -1;
+	}
+	if (oldown)
+		capn_freemem(old);
+	return 0;
+}
+
+static void zfocus(struct zst *k)
+{
+	if (k->cur == k->head)
+		k->base = k->cur->fr + 1;
+	else
+		k->base = k->cur->fr;
+	k->lim = k->base + k->cur->cap;
+}
+
+static int znewchunk(struct zst *k)
+{
+	uint32_t cap;
+	struct zchunk *c;
+
+	if (k->cur->cap > UINT32_MAX / 2u)
+		return -1;
+	cap = k->cur->cap * 2u;
+	c = zchunk_new(cap);
+	if (!c)
+		return -1;
+	c->prev = k->cur;
+	k->cur->next = c;
+	k->cur = c;
+	zfocus(k);
+	return 0;
+}
+
+static int zpush_grow(struct zst *k)
+{
+	if (k->cur->next) {
+		k->cur = k->cur->next;
+		zfocus(k);
+		return 0;
+	}
+	return znewchunk(k);
+}
+
+static int zpad_ok(struct capn_segment *s, uint64_t val, size_t need,
 		struct capn_segment **ps, char **pad)
 {
 	size_t off;
@@ -1990,251 +2280,722 @@ static int far_pad(struct capn_segment *s, uint64_t val, size_t need,
 
 	if (!s || !s->capn)
 		return 0;
-	off = (size_t) (U32(val) >> 3) * 8;
+	off = (size_t) (U32(val) >> 3) * 8u;
 	seg = lookup_segment(s->capn, s, U32(val >> 32));
-	if (!seg || off > seg->len || seg->len - off < need)
+	/* A missing segment is a different failure from a pad that
+	 * does not fit in a segment that is present.
+	 */
+	if (!seg)
 		return 0;
+	if (off > seg->len || seg->len - off < need)
+		return -1;
 	*ps = seg;
 	*pad = seg->data + off;
 	return 1;
 }
 
-static size_t list_bytes(const capn_ptr *p)
+static size_t zprim_bytes(unsigned es, uint32_t count)
 {
-	size_t n;
+	size_t n = 0;
 
-	if (p->len <= 0)
+	if (!count || es == VOID_LIST)
 		return 0;
-	if (p->type == CAPN_BIT_LIST)
-		n = ((size_t) p->len + 7u) / 8u;
-	else if (!mul_size((size_t) p->len, (size_t) p->datasz, &n))
+	if (es == BIT_1_LIST)
+		n = ((size_t) count + 7u) / 8u;
+	else if (es == BYTE_1_LIST)
+		n = count;
+	else if (es == BYTE_2_LIST)
+		n = (size_t) count * 2u;
+	else if (es == BYTE_4_LIST)
+		n = (size_t) count * 4u;
+	else if (es == BYTE_8_LIST)
+		return (size_t) count * 8u;
+	else
 		return 0;
-	if (p->type == CAPN_BIT_LIST || p->datasz != 8) {
-		if (n > (size_t) -1 - 7)
-			return 0;
-		n = (n + 7u) & ~(size_t) 7u;
-	}
-	return n;
+	if (n > (size_t) -1 - 7u)
+		return 0;
+	return (n + 7u) & ~(size_t) 7u;
 }
 
-/* Builder zero. C++ zeroObject walks segment memory with no reader
- * nesting or traversal budget. Bytes outside the object stay put: a
- * composite tag that overruns the list is not a body. */
-static void zero_word(struct capn_segment *s, char *w);
-
-static int zero_at(struct capn_segment *s, char *w, uint64_t val, char **body)
+static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
+		uint32_t *el, uint32_t *datasz, uint32_t *ptrs,
+		size_t *stride, size_t *total, int *store)
 {
-	char *d = w;
-	unsigned es;
+	uint64_t tag;
+	uint32_t count = (uint32_t) (val >> 35);
+	size_t words;
 
-	*body = NULL;
-	if (apply_offset(s, &d, val)) {
-		*body = d;
+	*store = 0;
+	*total = 0;
+	if (!zmul((size_t) count, 8u, &words) || !zfit(s, body, 8))
+		return -1;
+	tag = zc_load(body);
+	if ((tag & 3) != STRUCT_PTR)
+		return -1;
+	*el = (U32(tag) >> 2) & 0x1fffffffu;
+	*datasz = (uint32_t) U16(tag >> 32) * 8u;
+	*ptrs = U16(tag >> 48);
+	*stride = (size_t) *datasz + 8u * (size_t) *ptrs;
+	if (!zmul(*stride, (size_t) *el, total))
+		return -1;
+	if (*total > (size_t) -1 - 8u)
+		return -1;
+	if (*stride / 8u &&
+	    ((size_t) *el > (size_t) -1 / (*stride / 8u) ||
+	     (size_t) *el * (*stride / 8u) > 0x1fffffffu - 1u))
+		return -1;
+	if (*total > words) {
+		if (*total && !zfit(s, body + 8, *total))
+			return -1;
+		*store = 0;
 		return 1;
 	}
-	/* A zero-size object has no bytes. Anything with a payload that
-	 * lands outside the segment is left alone. */
-	if ((val & 3) == STRUCT_PTR && U32(val >> 32) == 0)
-		return 1;
-	if ((val & 3) != LIST_PTR)
-		return 0;
-	es = (unsigned) ((val >> 32) & 7);
-	if (es == VOID_LIST || (es != COMPOSITE_LIST && (val >> 35) == 0))
-		return 1;
+	if (*total && !zfit(s, body + 8, *total))
+		return -1;
+	*store = 1;
 	return 0;
 }
 
-static void zero_struct(struct capn_segment *s, char *body,
-			uint32_t datasz, uint32_t ptrs)
+/* The one slot of a one-pointer struct is left when develop leaves it.
+ * count is 0 on a struct frame. It is set to 1 only when the slot walk
+ * returned success because a far pad is past the end of a present
+ * segment or a composite tag overruns the list.
+ */
+static void zmark_leave(struct zst *k)
 {
-	uint32_t i;
-	size_t n;
-
-	if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
+	if (k->top < k->base)
 		return;
-	n = (size_t) datasz + 8u * (size_t) ptrs;
-	if (n && !bounds_ok(s, body, n))
-		return;
-	for (i = 0; i < ptrs; i++)
-		zero_word(s, body + datasz + 8u * i);
-	zmem(body, n);
+	if (k->top->kind == ZK_STRUCT && k->top->ptrs == 1)
+		k->top->count = 1;
 }
 
-/* 1 when the list body was accepted (and zeroed). 0 when the tag
- * overruns the list or the bytes are outside the segment. */
-static int zero_list(struct capn_segment *s, char *body, uint64_t val)
+static int zstruct_finish(struct zfr *f, uint64_t tag)
 {
-	uint32_t count = (uint32_t) (val >> 35);
-	unsigned es = (unsigned) ((val >> 32) & 7);
-	capn_ptr lp;
-	size_t n = 0;
+	uint32_t datasz, ptrs;
+	size_t n;
 
-	if (es == COMPOSITE_LIST) {
-		uint64_t tag;
-		uint32_t el, datasz, ptrs, e, j;
-		size_t words, stride, total;
+	datasz = (uint32_t) U16(tag >> 32) * 8u;
+	ptrs = U16(tag >> 48);
+	n = (size_t) datasz + 8u * (size_t) ptrs;
+	if (n && (datasz != f->datasz || ptrs != f->ptrs)) {
+		if (!zfit(f->s, f->body, n))
+			return -1;
+	}
+	/* A one-pointer struct keeps its slot. Develop clears the data
+	 * words and the struct word, then treats the slot as the next
+	 * word, and does not memset the slot afterwards. The slots were
+	 * already walked. This test is after that walk.
+	 */
+	if (ptrs == 1)
+		n = datasz;
+	if (n)
+		memset(f->body, 0, n);
+	/* The single slot is cleared here only when develop clears it.
+	 * The slot walk records a far pad past the end of a present
+	 * segment, or a composite tag that overruns the list, in
+	 * f->count. Those are the two cases where develop leaves the
+	 * slot. A multi-pointer struct, a pointer list, and a composite
+	 * list clear their slots with the body memset.
+	 */
+	if (ptrs == 1 && !f->count) {
+		char *slot = f->body + datasz;
 
-		if (!mul_size((size_t) count, 8, &words) || !bounds_ok(s, body, 8))
-			return 0;
-		tag = capn_flip64(*(uint64_t *) body);
-		if ((tag & 3) != STRUCT_PTR)
-			return 0;
-		el = (U32(tag) >> 2) & 0x1fffffffu;
-		datasz = (uint32_t) U16(tag >> 32) * 8u;
-		ptrs = U16(tag >> 48);
-		if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs)
-			return 0;
-		stride = (size_t) datasz + 8u * (size_t) ptrs;
-		if (!mul_size(stride, (size_t) el, &total) || total > words)
-			return 0;
-		if (words && !bounds_ok(s, body + 8, words))
-			return 0;
-		if (ptrs) {
-			for (e = 0; e < el; e++) {
-				char *pw = body + 8 + (size_t) e * stride + datasz;
-				for (j = 0; j < ptrs; j++)
-					zero_word(s, pw + 8u * j);
-			}
-		}
-		zmem(body, total + 8);
-		return 1;
+		if (zfit(f->s, slot, 8))
+			memset(slot, 0, 8);
 	}
-	if (es == PTR_LIST) {
-		uint32_t i;
+	return 0;
+}
 
-		if (!mul_size((size_t) count, 8, &n) || (n && !bounds_ok(s, body, n)))
-			return 0;
-		for (i = 0; i < count; i++)
-			zero_word(s, body + 8u * i);
-		zmem(body, n);
-		return 1;
+static int zslot(struct zst *k, struct zfr **out)
+{
+	struct zfr *slot = k->top + 1;
+
+	if (slot == k->lim) {
+		if (zpush_grow(k))
+			return -1;
+		slot = k->base;
 	}
-	if (es == VOID_LIST)
-		return 1;
-	memset(&lp, 0, sizeof lp);
-	lp.len = (int) count;
-	if (es == BIT_1_LIST) {
-		lp.type = CAPN_BIT_LIST;
-	} else if (es == BYTE_1_LIST) {
-		lp.type = CAPN_LIST;
-		lp.datasz = 1;
-	} else if (es == BYTE_2_LIST) {
-		lp.type = CAPN_LIST;
-		lp.datasz = 2;
-	} else if (es == BYTE_4_LIST) {
-		lp.type = CAPN_LIST;
-		lp.datasz = 4;
-	} else if (es == BYTE_8_LIST) {
-		lp.type = CAPN_LIST;
-		lp.datasz = 8;
-	}
-	n = list_bytes(&lp);
-	if (n && !bounds_ok(s, body, n))
+	*out = slot;
+	return 0;
+}
+
+/* The body starts at next, inside the segment, so one compare covers it. */
+static int zspan(struct capn_segment *s, char *w, uint64_t val, size_t n,
+		char **body)
+{
+	int32_t off;
+	int64_t rel, next;
+
+	if ((uintptr_t) (void *) s->data > (uintptr_t) -1 - s->len)
 		return 0;
-	zmem(body, n);
+	off = (int32_t) U32(val) >> 2;
+	rel = (int64_t) (uintptr_t) w - (int64_t) (uintptr_t) s->data;
+	next = rel + ((int64_t) off + 1) * 8;
+	if (next < 0 || (uint64_t) next > s->len)
+		return 0;
+	if (n > s->len - (size_t) next)
+		return 0;
+	*body = s->data + (size_t) next;
 	return 1;
 }
 
-static void zero_double(struct capn_segment *s, char *pad)
+/* Far, pad, and list decode. The struct slot loop stays in zrun. */
+static int zdecode_other(struct zst *k, struct zhash *h,
+		struct capn_segment **sp, char **wp, uint64_t val)
 {
-	uint64_t far, tag;
-	size_t off;
-	struct capn_segment *seg;
-	char *body;
+	struct capn_segment *s = *sp;
+	char *w = *wp;
+	struct zfr *f;
+	struct capn_segment *qs, *bs, *padseg;
+	char *body, *pad, *qp;
+	uint64_t far, ltag;
+	uint32_t datasz, ptrs, el, count;
+	size_t n, off, stride, total;
+	unsigned es;
+	int store, known, past, pok;
 
-	far = capn_flip64(*(uint64_t *) pad);
-	tag = capn_flip64(*(uint64_t *) (pad + 8));
-	if ((far & 3) != FAR_PTR)
-		return;
-	off = (size_t) (U32(far) >> 3) * 8;
-	seg = lookup_segment(s->capn, s, U32(far >> 32));
-	if (!seg || seg->len == 0 || off > seg->len)
-		return;
-	body = seg->data + off;
-	if ((tag & 3) == STRUCT_PTR) {
-		zero_struct(seg, body, (uint32_t) U16(tag >> 32) * 8u,
-			    U16(tag >> 48));
-	} else if ((tag & 3) == LIST_PTR) {
-		zero_list(seg, body, tag);
+	known = 0;
+	body = NULL;
+	past = 0;
+	if ((val & 3) == FAR_PTR) {
+		if (val & 4) {
+			/* A pad past the end of a present segment names
+			 * no object. Develop returns before that pad.
+			 * The pointer word is cleared by the caller.
+			 * A missing segment still fails.
+			 */
+			pok = zpad_ok(s, val, 16, &padseg, &pad);
+			if (pok < 0) {
+				zmark_leave(k);
+				return ZD_RESUME;
+			}
+			if (!pok)
+				return -1;
+			far = zc_load(pad);
+			ltag = zc_load(pad + 8);
+			/* A landing word that is not a far pointer names no
+			 * object. A zero word is that case. Develop returns
+			 * before the body. The pad frame clears the pad, and
+			 * the root clear follows. The tag is not a body.
+			 */
+			if ((far & 3) != FAR_PTR) {
+				bs = padseg;
+				past = 1;
+			} else {
+				off = (size_t) (U32(far) >> 3) * 8u;
+				bs = lookup_segment(padseg->capn, padseg,
+					U32(far >> 32));
+				/* body is data plus the offset when data is
+				 * present and the offset is inside the
+				 * segment. An offset at the length, or past
+				 * it, leaves body null when data is present.
+				 * A length of 0 with a null pointer stays
+				 * null. A length of 0 with a pointer is at
+				 * the end for offset 0 and for every later
+				 * offset. That path does not read those bytes.
+				 */
+				if (!bs || !zseg_ok(bs) || (bs->len && !bs->data))
+					return -1;
+				if (bs->data && off < bs->len)
+					body = bs->data + off;
+				else {
+					body = NULL;
+					if (bs->data)
+						past = 1;
+				}
+				if ((ltag & 3) != STRUCT_PTR &&
+				    (ltag & 3) != LIST_PTR)
+					return -1;
+			}
+			if (!zseg_ok(bs) || (bs->len && !bs->data))
+				return -1;
+			if (zslot(k, &f))
+				return -1;
+			f->s = s;
+			f->w = w;
+			f->body = pad;
+			f->datasz = 16;
+			f->slot = 0;
+			f->kind = ZK_PAD;
+			f->hslot = 0;
+			k->top = f;
+			if (h->used >= h->cap / 2u) {
+				if (zgrow(h, k))
+					return -1;
+			}
+			if (zplace(h, f))
+				return -1;
+			s = bs;
+			w = pad + 8;
+			val = ltag;
+			known = 1;
+			/* The pad frame is on the stack. An offset at
+			 * the length or past it skips the fit check.
+			 * The pop clears the pad, and the root clear
+			 * follows. The bytes at that offset stay.
+			 */
+			if (past)
+				return ZD_RESUME;
+			if ((val & 3) == STRUCT_PTR)
+				goto dbl_struct;
+			goto list_body;
+		}
+		pok = zpad_ok(s, val, 8, &qs, &qp);
+		if (pok < 0) {
+			zmark_leave(k);
+			return ZD_RESUME;
+		}
+		if (!pok || !zseg_ok(qs) || !qs->data)
+			return -1;
+		if (zslot(k, &f))
+			return -1;
+		f->s = s;
+		f->w = w;
+		f->body = qp;
+		f->datasz = 8;
+		f->slot = 0;
+		f->kind = ZK_PAD;
+		f->hslot = 0;
+		k->top = f;
+		if (h->used >= h->cap / 2u) {
+			if (zgrow(h, k))
+				return -1;
+		}
+		if (zplace(h, f))
+			return -1;
+		*sp = qs;
+		*wp = qp;
+		return ZD_DECODE;
+	}
+	known = 0;
+	body = NULL;
+list_body:
+	es = (unsigned) ((val >> 32) & 7);
+	count = (uint32_t) (val >> 35);
+	if (!known) {
+		if (!znear(s, w, val, &body)) {
+			if (es == VOID_LIST ||
+			    (es != COMPOSITE_LIST && !count))
+				return ZD_RESUME;
+			return -1;
+		}
+	}
+	if (es == VOID_LIST || (es != COMPOSITE_LIST && !count))
+		return ZD_RESUME;
+	if (!body)
+		return -1;
+	if (es == COMPOSITE_LIST) {
+		int cr = zcomp_body(s, body, val, &el, &datasz, &ptrs,
+			&stride, &total, &store);
+
+		if (cr < 0)
+			return -1;
+		if (cr == 1) {
+			zmark_leave(k);
+			return ZD_RESUME;
+		}
+		if (!ptrs) {
+			memset(body, 0, total + 8u);
+			return ZD_RESUME;
+		}
+		if (zslot(k, &f))
+			return -1;
+		f->s = s;
+		f->w = w;
+		f->body = body;
+		f->datasz = datasz;
+		f->ptrs = ptrs;
+		f->count = el;
+		f->slot = 0;
+		f->kind = ZK_COMP;
+		f->hslot = 0;
+		k->top = f;
+		if (!known) {
+			if (h->used >= h->cap / 2u) {
+				if (zgrow(h, k))
+					return -1;
+			}
+			if (zplace(h, f))
+				return -1;
+		}
+		*sp = s;
+		*wp = w;
+		return ZD_COMP;
+	}
+	if (es == PTR_LIST) {
+		if (!zmul((size_t) count, 8u, &n) ||
+		    (n && !zfit(s, body, n)))
+			return -1;
+		if (zslot(k, &f))
+			return -1;
+		f->s = s;
+		f->w = w;
+		f->body = body;
+		f->count = count;
+		f->slot = 0;
+		f->kind = ZK_PTRS;
+		f->hslot = 0;
+		k->top = f;
+		if (!known) {
+			if (h->used >= h->cap / 2u) {
+				if (zgrow(h, k))
+					return -1;
+			}
+			if (zplace(h, f))
+				return -1;
+		}
+		*sp = s;
+		*wp = w;
+		return ZD_PTRS;
+	}
+	n = zprim_bytes(es, count);
+	/* A primitive body that does not fit is not stored. Develop
+	 * leaves those bytes and still clears the pointer. A zero
+	 * count already returned above.
+	 */
+	if (n && zfit(s, body, n))
+		memset(body, 0, n);
+	return ZD_RESUME;
+dbl_struct:
+	if (U32(val >> 32) == 0)
+		return ZD_RESUME;
+	datasz = (uint32_t) U16(val >> 32) * 8u;
+	ptrs = U16(val >> 48);
+	n = (size_t) datasz + 8u * (size_t) ptrs;
+	if (n && !zfit(s, body, n))
+		return -1;
+	if (!ptrs) {
+		if (n)
+			memset(body, 0, n);
+		return ZD_RESUME;
+	}
+	if (zslot(k, &f))
+		return -1;
+	f->s = s;
+	f->w = w;
+	f->body = body;
+	f->datasz = datasz;
+	f->ptrs = ptrs;
+	f->count = 0;
+	f->slot = 0;
+	f->kind = ZK_STRUCT;
+	f->hslot = 0;
+	k->top = f;
+	*sp = s;
+	*wp = w;
+	return ZD_STRUCT;
+}
+
+static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
+		char *w)
+{
+	struct zfr *f;
+	char *body, *slot;
+	uint64_t val, tag, sv;
+	uint32_t datasz, ptrs;
+	size_t n, stride, total, slots, e, j;
+	int fin, rc;
+
+	if (!zfit(s, w, 8))
+		return -1;
+	fin = 0;
+	for (;;) {
+		if (fin) {
+			/* One pop clears the slot and steps to the parent frame. */
+			f = k->top;
+			if (f->hslot) {
+				h->e[f->hslot - 1u].w = 0;
+				h->used--;
+			}
+			if (f == k->base) {
+				if (k->cur->prev) {
+					k->cur = k->cur->prev;
+					zfocus(k);
+					k->top = k->lim - 1;
+				} else {
+					k->top = k->base - 1;
+					return 0;
+				}
+			} else
+				k->top = f - 1;
+			/* The pop ends here. */
+			fin = 0;
+			goto resume;
+		}
+decode:
+		val = zc_load(w);
+		if (!val)
+			goto resume;
+		switch (val & 3) {
+		case FAR_PTR:
+		case LIST_PTR:
+			rc = zdecode_other(k, h, &s, &w, val);
+			/* A negative return and any other value fail the walk.
+			 * Each known decode result has its own branch.
+			 */
+			if (rc == ZD_RESUME)
+				goto resume;
+			if (rc == ZD_DECODE)
+				goto decode;
+			if (rc == ZD_STRUCT) {
+				tag = zc_load(k->top->w);
+				goto struct_slots;
+			}
+			if (rc == ZD_PTRS)
+				goto ptr_slots;
+			if (rc == ZD_COMP)
+				goto comp_slots;
+			return -1;
+		case OTHER_PTR:
+			return -1;
+		case STRUCT_PTR:
+			if (U32(val >> 32) == 0)
+				goto resume;
+			datasz = (uint32_t) U16(val >> 32) * 8u;
+			ptrs = U16(val >> 48);
+			n = (size_t) datasz + 8u * (size_t) ptrs;
+			if (!zspan(s, w, val, n, &body))
+				return -1;
+			if (!ptrs) {
+				if (n)
+					memset(body, 0, n);
+				goto resume;
+			}
+			if (zslot(k, &f))
+				return -1;
+			/* One push writes the frame. */
+			f->s = s;
+			f->w = w;
+			f->body = body;
+			f->datasz = datasz;
+			f->ptrs = ptrs;
+			f->count = 0;
+			f->slot = 0;
+			f->kind = ZK_STRUCT;
+			f->hslot = 0;
+			k->top = f;
+			if (h->used >= h->cap / 2u) {
+				if (zgrow(h, k))
+					return -1;
+			}
+			if (zplace(h, f))
+				return -1;
+			/* The push ends here. The body clear uses this word. */
+			tag = val;
+			goto struct_slots;
+		default:
+			return -1;
+		}
+resume:
+		if (k->top < k->base)
+			return 0;
+		f = k->top;
+		switch (f->kind) {
+		case ZK_PAD:
+			if (f->datasz)
+				memset(f->body, 0, f->datasz);
+			fin = 1;
+			continue;
+		case ZK_STRUCT:
+			tag = zc_load(f->w);
+			if (!tag || U32(tag >> 32) == 0) {
+				fin = 1;
+				continue;
+			}
+			goto struct_slots;
+		case ZK_PTRS:
+			goto ptr_slots;
+		case ZK_COMP:
+			if ((zc_load(f->body) & 3) != STRUCT_PTR)
+				return -1;
+			goto comp_slots;
+		default:
+			return -1;
+		}
+struct_slots:
+		f = k->top;
+		/* The slot cursor stays in a local across null slots.
+		 * It is stored on the frame only before a live slot
+		 * leaves this loop, because the child returns through
+		 * resume and the next entry reloads f->slot.
+		 */
+		{
+			uint32_t idx = f->slot;
+			uint32_t nptr = f->ptrs;
+			uint32_t data = f->datasz;
+			char *base = f->body;
+
+			while (idx < nptr) {
+				slot = base + data + 8u * idx;
+				idx++;
+				sv = zc_load(slot);
+				if (!sv)
+					continue;
+				f->slot = idx;
+				s = f->s;
+				w = slot;
+				goto decode;
+			}
+			f->slot = idx;
+		}
+		if (zstruct_finish(f, tag))
+			return -1;
+		fin = 1;
+		continue;
+ptr_slots:
+		f = k->top;
+		{
+			uint32_t idx = f->slot;
+			uint32_t nslot = f->count;
+			char *base = f->body;
+
+			while (idx < nslot) {
+				slot = base + 8u * idx;
+				idx++;
+				sv = zc_load(slot);
+				if (!sv)
+					continue;
+				f->slot = idx;
+				s = f->s;
+				w = slot;
+				goto decode;
+			}
+			f->slot = idx;
+		}
+		if (!zmul((size_t) f->count, 8u, &n))
+			return -1;
+		if (n)
+			memset(f->body, 0, n);
+		fin = 1;
+		continue;
+comp_slots:
+		f = k->top;
+		stride = (size_t) f->datasz + 8u * (size_t) f->ptrs;
+		if (!f->ptrs || !f->count) {
+			total = 0;
+			if (f->count && stride &&
+			    !zmul(stride, (size_t) f->count, &total))
+				return -1;
+			if (total > (size_t) -1 - 8u)
+				return -1;
+			memset(f->body, 0, total + 8u);
+			fin = 1;
+			continue;
+		}
+		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
+			return -1;
+		slots = (size_t) f->count * (size_t) f->ptrs;
+		while (f->slot < slots) {
+			e = f->slot / (size_t) f->ptrs;
+			j = f->slot % (size_t) f->ptrs;
+			slot = f->body + 8u + e * stride + f->datasz + 8u * j;
+			f->slot++;
+			sv = zc_load(slot);
+			if (!sv)
+				continue;
+			s = f->s;
+			w = slot;
+			goto decode;
+		}
+		if (!zmul(stride, (size_t) f->count, &total) ||
+		    total > (size_t) -1 - 8u)
+			return -1;
+		memset(f->body, 0, total + 8u);
+		fin = 1;
+		continue;
 	}
 }
 
-static void zero_word(struct capn_segment *s, char *w)
+static void zrelease(struct zst *k, struct zhash *h)
 {
-	/* One-pointer structs are followed in this loop. A 100000-deep
-	 * chain would overflow the C stack if each step recursed. */
-	for (;;) {
-		uint64_t val;
-		struct capn_segment *ps;
-		char *pad, *body = NULL;
-		uint32_t datasz, ptrs;
-		size_t n;
+	struct zchunk *c = k->head;
 
-		if (!bounds_ok(s, w, 8))
-			return;
-		val = capn_flip64(*(uint64_t *) w);
-		if (val == 0)
-			return;
-		if ((val & 7) == FAR_PTR) {
-			if (!far_pad(s, val, 8, &ps, &pad))
-				return;
-			/* The pad may itself be a double far. */
-			zero_word(ps, pad);
-			zmem(pad, 8);
-			zmem(w, 8);
-			return;
-		}
-		if ((val & 7) == DOUBLE_PTR) {
-			if (!far_pad(s, val, 16, &ps, &pad))
-				return;
-			zero_double(ps, pad);
-			zmem(pad, 16);
-			zmem(w, 8);
-			return;
-		}
-		if ((val & 3) == OTHER_PTR) {
-			if ((U32(val) >> 2) == 0)
-				zmem(w, 8);
-			return;
-		}
-		if (!zero_at(s, w, val, &body))
-			return;
-		if ((val & 3) == STRUCT_PTR) {
-			if (U32(val >> 32) == 0) {
-				zmem(w, 8);
-				return;
-			}
-			datasz = (uint32_t) U16(val >> 32) * 8u;
-			ptrs = U16(val >> 48);
-			if ((size_t) datasz > (size_t) -1 - 8u * (size_t) ptrs) {
-				zmem(w, 8);
-				return;
-			}
-			n = (size_t) datasz + 8u * (size_t) ptrs;
-			if (ptrs == 1 && body && (!n || bounds_ok(s, body, n))) {
-				if (datasz)
-					zmem(body, datasz);
-				zmem(w, 8);
-				w = body + datasz;
-				continue;
-			}
-			zero_struct(s, body, datasz, ptrs);
-			zmem(w, 8);
-			return;
-		}
-		if ((val & 3) == LIST_PTR) {
-			unsigned es = (unsigned) ((val >> 32) & 7);
+	while (c) {
+		struct zchunk *nxt = c->next;
 
-			if (es == VOID_LIST ||
-			    (es != COMPOSITE_LIST && (val >> 35) == 0)) {
-				zmem(w, 8);
-				return;
-			}
-			if (body && zero_list(s, body, val))
-				zmem(w, 8);
-		}
-		return;
+		if ((void *) c != k->block)
+			capn_freemem(c);
+		c = nxt;
 	}
+	if (h->own)
+		capn_freemem(h->e);
+	if (k->block)
+		capn_freemem(k->block);
+	k->head = NULL;
+	k->cur = NULL;
+	k->top = NULL;
+	k->base = NULL;
+	k->lim = NULL;
+	k->block = NULL;
+	h->e = NULL;
+	h->cap = 0;
+	h->used = 0;
+	h->own = 0;
+}
+
+static int zreserve(struct zst *k, struct zhash *h)
+{
+	size_t nfr = (size_t) Z_FRAMES0 + 1u;
+	size_t frames = sizeof(struct zchunk) + nfr * sizeof(struct zfr);
+	size_t table = (size_t) Z_TABLE0 * sizeof(struct zent);
+	size_t bytes;
+	char *block;
+	struct zchunk *c;
+
+	if (frames > SIZE_MAX - table)
+		return -1;
+	bytes = frames + table;
+	block = (char *) capn_alloc(bytes);
+	if (!block)
+		return -1;
+	memset(block + frames, 0, table);
+	c = (struct zchunk *) (void *) block;
+	c->prev = NULL;
+	c->next = NULL;
+	c->cap = Z_FRAMES0;
+	k->block = block;
+	k->head = c;
+	k->cur = c;
+	zfocus(k);
+	k->top = k->base - 1;
+	h->e = (struct zent *) (void *) (block + frames);
+	h->cap = Z_TABLE0;
+	h->used = 0;
+	h->own = 0;
+	return 0;
+}
+
+static int zclear_word(struct capn_segment *s, char *w)
+{
+	struct zst k;
+	struct zhash h;
+	int rc;
+
+	memset(&k, 0, sizeof k);
+	memset(&h, 0, sizeof h);
+	if (zreserve(&k, &h))
+		return -1;
+	if (!zseg_ok(s) || !s->data) {
+		zrelease(&k, &h);
+		return -1;
+	}
+	rc = zrun(&k, &h, s, w);
+	zrelease(&k, &h);
+	return rc ? -1 : 0;
+}
+static int finish_null(struct capn_segment *s, char *data,
+		struct capn_ptr *to, struct capn_ptr *from)
+{
+	int rc;
+
+	rc = zclear_word(s, data);
+	if (rc >= 0)
+		memset(data, 0, 8);
+	else
+		rc = -1;
+	capn_freemem(to);
+	capn_freemem(from);
+	return rc;
 }
 
 static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
@@ -2258,12 +3019,33 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn_ptr *to, *from;
 	struct capn *src;
 	char *data = NULL;
+	size_t nb = 0;
 	int err, dep = 0, cap, rc = -1, fresh = 0;
 	capn_ptr far_tgt;
 
 	capn_resolve(&p);
 	if (off < 0)
 		return -1;
+	/* A null value into an empty slot stores nothing and creates
+	 * nothing. A list or a struct with no data pointer is not null:
+	 * the tag is written at offset 0 and the body is the next word.
+	 */
+	if (tgt.type != CAPN_LIST && tgt.type != CAPN_STRUCT &&
+	    tgt.type != CAPN_PTR_LIST && tgt.type != CAPN_BIT_LIST &&
+	    (tgt.type == CAPN_NULL ||
+	     (tgt.type != CAPN_INTERFACE && tgt.type != CAPN_FAR_POINTER &&
+	      !tgt.data)) &&
+	    p.seg && p.data) {
+		char *slot = NULL;
+
+		if (p.type == CAPN_PTR_LIST && off < p.len)
+			slot = p.data + 8 * off;
+		else if (p.type == CAPN_STRUCT && (unsigned) off < p.ptrs)
+			slot = p.data + p.datasz + 8 * (size_t) off;
+		if (slot && bounds_ok(p.seg, slot, 8) &&
+		    capn_flip64(*(uint64_t *) slot) == 0)
+			return 0;
+	}
 	/* C++ copies with the source reader's nesting limit. A builder
 	 * has no limit of its own. */
 	src = tgt.seg ? tgt.seg->capn : NULL;
@@ -2272,8 +3054,9 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	    (size_t) cap + 2 > (size_t) -1 / sizeof(*to))
 		return -1;
 	cap += 2;
-	to = (struct capn_ptr *) capn_alloc((size_t) cap * sizeof(*to));
-	from = (struct capn_ptr *) capn_alloc((size_t) cap * sizeof(*from));
+	nb = (size_t) cap * sizeof(*to);
+	to = (struct capn_ptr *) capn_alloc(nb);
+	from = (struct capn_ptr *) capn_alloc(nb);
 	if (!to || !from)
 		goto done;
 
@@ -2294,10 +3077,15 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			rc = 0;
 			goto done;
 		}
-		/* setWithCaveats zeroes each old pointer, then copies. */
+		/* Each old pointer is checked and stored. A later failure
+		 * leaves the words already stored at zero.
+		 */
 		if (p.ptrs && p.seg && el) {
-			for (i = 0; i < (int) p.ptrs; i++)
-				zero_word(p.seg, el + p.datasz + 8u * (unsigned) i);
+			for (i = 0; i < (int) p.ptrs; i++) {
+				if (zclear_word(p.seg,
+						el + p.datasz + 8u * (unsigned) i))
+					goto done;
+			}
 		}
 		to[0] = p;
 		to[0].data = el;
@@ -2346,13 +3134,24 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		 * null and does not copy. */
 		if (p.seg && bounds_ok(p.seg, data, 8) &&
 		    capn_flip64(*(uint64_t *) data) != 0) {
-			fresh = 1;
-			zero_word(p.seg, data);
 			if (tgt.type == CAPN_NULL ||
-			    (tgt.type != CAPN_INTERFACE && !tgt.data)) {
-				memset(data, 0, 8);
-				rc = 0;
+			    (tgt.type != CAPN_INTERFACE && !tgt.data))
+				return finish_null(p.seg, data, to, from);
+			fresh = 1;
+			/* The copy's storage is taken before the old object is
+			 * cleared. A refused create stores nothing. A failure
+			 * while clearing leaves the words already zeroed.
+			 */
+			*to = new_clone(p.seg, tgt);
+			if (tgt.type != CAPN_NULL && tgt.type != CAPN_INTERFACE &&
+			    !to->data)
 				goto done;
+			{
+				struct capn_ptr hold = *to;
+
+				if (zclear_word(p.seg, data))
+					goto done;
+				*to = hold;
 			}
 			from[0] = tgt;
 			from[0].nesting_valid = 1;
@@ -2360,7 +3159,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 			    tgt.data == tgt.seg->data)
 				from[0].nesting++;
-			if (copy_ptr(p.seg, data, to, from, &dep, fresh))
+			if (copy_ptr(p.seg, data, to, from, &dep, fresh, 1))
 				goto done;
 			break;
 		}
@@ -2391,7 +3190,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 					if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 &&
 					    tgt.data == tgt.seg->data)
 						from[0].nesting++;
-					if (copy_ptr(p.seg, data, to, from, &dep, fresh))
+					if (copy_ptr(p.seg, data, to, from, &dep, fresh, 0))
 						goto done;
 					break;
 				}
@@ -2419,7 +3218,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 		    tgt.data == tgt.seg->data)
 			from[0].nesting++;
-		if (copy_ptr(p.seg, data, to, from, &dep, fresh))
+		if (copy_ptr(p.seg, data, to, from, &dep, fresh, 0))
 			goto done;
 		break;
 
@@ -2476,7 +3275,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			}
 			if (!fn->type)
 				memset(tc->data, 0, 8);
-			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, fresh))
+			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, fresh, 0))
 				goto done;
 			tc->data += 8;
 			tc->len--;
@@ -2758,7 +3557,10 @@ capn_ptr capn_root(struct capn *c) {
 }
 
 int capn_set_root(struct capn *c, capn_ptr p) {
-	return capn_setp(capn_root(c), 0, p);
+	capn_ptr r = capn_root(c);
+
+	/* capn_root leaves a word in the segment, or a null data pointer. */
+	return capn_setp(r, 0, p);
 }
 
 static int word_zero(const char *d)

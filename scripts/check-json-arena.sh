@@ -278,12 +278,19 @@ write_schema 0 "$work/control.capnp"
 compile_req "$work/chain.capnp" "$work/chain.req"
 compile_req "$work/control.capnp" "$work/control.req"
 
-san_args=
+# b_sanitize links the sanitizer runtime into the shared library.
+# A clang shared link with --no-undefined does not pull that runtime.
+# A plain -fsanitize flag does not provide it.
+san_mode=
 if nm "$plugin" 2>/dev/null | grep -q '__asan_'; then
-	san_args="$san_args -fsanitize=address"
+	san_mode=address
 fi
 if nm "$plugin" 2>/dev/null | grep -q '__ubsan_'; then
-	san_args="$san_args -fsanitize=undefined"
+	if [ -n "$san_mode" ]; then
+		san_mode="$san_mode,undefined"
+	else
+		san_mode=undefined
+	fi
 fi
 
 if ldd "$plugin" 2>/dev/null | grep -q 'libasan'; then
@@ -527,7 +534,8 @@ if [ -n "$cross_file" ]; then
 fi
 if ! CC="$cc" meson setup "$base_dir/build" "$base_dir/src" \
 	--buildtype=release -Denable_tests=disabled $setup_cross \
-	-Dc_args="$bits $san_args" -Dc_link_args="$bits $san_args" \
+	-Dc_args="$bits" -Dc_link_args="$bits" \
+	${san_mode:+-Db_sanitize=$san_mode -Db_lundef=false} \
 	> "$base_dir/meson.log" 2>&1; then
 	echo "json-arena-pages: base generator did not configure" >&2
 	tail -n 40 "$base_dir/meson.log" >&2
@@ -569,6 +577,24 @@ ctrl_ceiling=$((node_growth * parsed_nodes + slack))
 
 run_gen "$base_plugin" "$work/chain.req" base-chain
 run_gen "$base_plugin" "$work/control.req" base-control
+
+# A base report with no hooked calls is not a baseline.
+# One rerun covers a preload that missed the first process.
+base_calls_ok() {
+	bc_chain=$(field_of "$work/rep-base-chain" calls)
+	bc_ctrl=$(field_of "$work/rep-base-control" calls)
+	[ -n "$bc_chain" ] && [ -n "$bc_ctrl" ] \
+		&& [ "$bc_chain" -ge "$min_calls" ] \
+		&& [ "$bc_ctrl" -ge "$min_calls" ]
+}
+if ! base_calls_ok; then
+	run_gen "$base_plugin" "$work/chain.req" base-chain
+	run_gen "$base_plugin" "$work/control.req" base-control
+fi
+if ! base_calls_ok; then
+	echo "json-arena-pages: base accounting saw ${bc_chain:-0} chain calls and ${bc_ctrl:-0} control calls" >&2
+	exit 1
+fi
 
 tip_chain_peak=$(field_of "$work/rep-tip-chain" peak)
 tip_chain_net=$(field_of "$work/rep-tip-chain" net)
@@ -612,7 +638,7 @@ if [ "$ctrl_peak" -gt "$ctrl_ceiling" ] || [ "$ctrl_net" -gt "$ctrl_ceiling" ]; 
 	bad=1
 	add_why "control peak $ctrl_peak net $ctrl_net ceiling $ctrl_ceiling"
 fi
-line="pages $pages live $live fills $fills calls $tip_calls excess_peak $excess_peak excess_net $excess_net ctrl_peak $ctrl_peak ctrl_net $ctrl_net ctrl_ceiling $ctrl_ceiling growth $node_growth raw_net $raw_net base_raw_net $base_raw_net two $two_at formula $formula_at third $third_at"
+line="pages $pages live $live fills $fills calls $tip_calls excess_peak $excess_peak excess_net $excess_net ctrl_peak $ctrl_peak ctrl_net $ctrl_net ctrl_ceiling $ctrl_ceiling growth $node_growth raw_net $raw_net base_raw_net $base_raw_net base_calls $bc_chain base_ctrl_calls $bc_ctrl two $two_at formula $formula_at third $third_at"
 if [ "$bad" -ne 0 ]; then
 	echo "json-arena-pages: $line" >&2
 	echo "json-arena-pages: $why" >&2

@@ -240,9 +240,10 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     exe,
     env: {
       'CAPNP_SOURCE_ROOT': meson.project_source_root(),
-      # A huge list is refused with NULL. ASan aborts that allocation
-      # unless it is allowed to return NULL.
+      # A huge list is refused with NULL. ASan and TSan abort that
+      # allocation unless they are allowed to return NULL.
       'ASAN_OPTIONS': 'halt_on_error=1:abort_on_error=1:print_summary=1:allocator_may_return_null=1',
+      'TSAN_OPTIONS': 'halt_on_error=1:abort_on_error=1:allocator_may_return_null=1',
     },
   )
 
@@ -297,6 +298,14 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       ],
       timeout: 120,
     )
+    test(
+      'cpp14-partial',
+      export_sh,
+      args: [
+        export_tests / 'cpp14-partial-check.sh',
+        meson.project_source_root(),
+      ],
+    )
   endif
 
   null_ptr_write_test = executable(
@@ -315,11 +324,54 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'tests' / 'zero-overwrite-test.c',
     include_directories: include_directories(['lib', 'compiler']),
     dependencies: test_dependencies,
-    c_args: common_c_args,
+    c_args: common_c_args + [
+      '-DOV_EXPECT_PATH="' + meson.current_source_dir() + '/tests/overlap-expect.bin"',
+    ],
     install: false,
     implicit_include_directories: false,
   )
-  test('zero-overwrite-test', zero_overwrite_test)
+  # Plain zero-overwrite-test runs past Meson's 30 second default.
+  # The gcc and clang thread-sanitizer runs of that test do the same.
+  # The limit is 900 seconds so those runs finish. No row is dropped.
+  test('zero-overwrite-test', zero_overwrite_test, timeout: 900)
+  # The long walks are a second native test.
+  # The cross build keeps the short cases in zero-overwrite-test.
+  if not meson.is_cross_build()
+    test(
+      'zero-overwrite-deep-test',
+      zero_overwrite_test,
+      env: {'ZERO_HEAVY': '1'},
+    )
+    # The long multi-segment diamonds and the far offsets are separate tests.
+    test(
+      'zero-overwrite-dia100k-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '100000'},
+    )
+    test(
+      'zero-overwrite-dia1m-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '1000000'},
+    )
+    test(
+      'zero-overwrite-dia1m64-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '1000000-64k'},
+    )
+    test(
+      'zero-overwrite-off-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': 'off'},
+    )
+    # Counts 1 through 4, every fan-out, depths 4000 and 12000.
+    # Native only.
+    # The cross job keeps zero-overwrite-test.
+    test(
+      'zero-overwrite-list-test',
+      zero_overwrite_test,
+      env: {'ZERO_LISTS': '1'},
+    )
+  endif
 
   setp_extent_test = executable(
     'setp-extent-test',

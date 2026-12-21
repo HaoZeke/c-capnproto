@@ -91,11 +91,6 @@ GTEST_LDADD = gtest/googletest/lib/libgtest.la
 gtest/googletest/lib/libgtest.la:
 	make -C gtest/googletest lib/libgtest.la
 GTEST_CPPFLAGS = -I${srcdir}/gtest/googletest/include
-else
-GTEST_LDADD = -lgtest
-GTEST_CPPFLAGS =
-endif
-
 # gtest distributes fused sources and rebuilds them in the source tree.
 # Create any missing files, then write a marker that is not older than
 # those inputs so the rebuild does not run. A read-only distcheck tree
@@ -112,6 +107,10 @@ gtest-fused-prepare:
 	fi
 	@$(MKDIR_P) gtest/googletest
 	@touch -r $(srcdir)/gtest/googletest/fused-src/gtest/gtest-all.cc gtest/googletest/fused-gtest
+else
+GTEST_LDADD = -lgtest
+GTEST_CPPFLAGS =
+endif
 
 # Tests
 check_PROGRAMS += \
@@ -151,6 +150,8 @@ endif
 # Meson builds its tests from a tarball, so the lists below stay
 # outside WITH_GTEST.
 EXTRA_DIST += \
+	tests/overlap-expect.bin \
+	tests/overlap-layouts.h \
 	tests/null-ptr-write-test.c \
 	tests/packed-header-write-test.c \
 	.github/workflows/ci.yml \
@@ -197,6 +198,13 @@ EXTRA_DIST += \
 	compiler/c.capnp \
 	compiler/capnp/stream.capnp \
 	compiler/c++.capnp \
+	scripts/overlap-oracle.cc \
+	scripts/zero-clear-bench.c \
+	scripts/zero-clear-bench.sh \
+	scripts/pair-rows.sh \
+	tests/cpp14-partial.cc \
+	tests/cpp14-partial.out \
+	tests/cpp14-partial-check.sh \
 	scripts/check-stream-schema.sh \
 	scripts/check-rpc-listen-wait.sh \
 	scripts/check-const-name.sh \
