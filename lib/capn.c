@@ -2098,11 +2098,12 @@ static int zfit(struct capn_segment *s, const char *p, size_t n)
 /* A short clear is a few word copies. memset is for a longer span. */
 static void zzero(char *p, size_t n)
 {
-	uint64_t z = 0;
-
 	if (n <= 24u) {
+		/* Segment bodies are word-aligned. A direct store does
+		 * not call the fortified memcpy for an eight-byte clear.
+		 */
 		while (n >= 8u) {
-			memcpy(p, &z, 8);
+			*(uint64_t *) (void *) p = 0;
 			p += 8;
 			n -= 8u;
 		}
