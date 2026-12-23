@@ -2210,13 +2210,27 @@ static int zreinsert(struct zhash *h, struct zst *k)
 		struct zfr *f;
 
 		for (f = begin; f < end; f++) {
+			uintptr_t key;
+			uint32_t mask, i;
+
 			/* A frame that is not placed yet has no table slot.
-			 * zplace inserts the frame and reports a cycle.
+			 * The probe below is the same one zplace uses.
 			 */
 			if (!f->hslot)
 				continue;
-			if (zplace(h, f))
-				return -1;
+			key = (uintptr_t) f->w;
+			mask = h->cap - 1u;
+			i = zhome(key, h->cap);
+			if (h->e[i].w) {
+				do {
+					if (h->e[i].w == key)
+						return -1;
+					i = (i + 1u) & mask;
+				} while (h->e[i].w);
+			}
+			h->e[i].w = key;
+			h->used++;
+			f->hslot = i + 1u;
 		}
 		if (c == k->cur)
 			break;
