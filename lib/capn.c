@@ -2884,13 +2884,12 @@ resume:
 			n = f->datasz;
 			goto clear_body;
 		case ZK_STRUCT:
-			/* The cursor is past the last pointer slot. */
+			/* The cursor is past the last pointer slot.
+			 * A child that emptied this tag does not drop
+			 * the pointer slots still left.
+			 */
 			if (f->slot >= f->ptrs)
 				goto clear_done;
-			tag = zc_load(f->w);
-			if (!tag || U32(tag >> 32) == 0) {
-				goto pop_frame;
-			}
 			goto struct_slots_body;
 		case ZK_PTRS:
 			goto ptr_slots;

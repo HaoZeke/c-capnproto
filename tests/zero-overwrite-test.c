@@ -5570,6 +5570,19 @@ static void prefix_rows(void)
 		exp[0] = 0;
 		exp[1] = in[1];
 		words_row("sfar-oob", in, exp, 2, 0);
+		/* The first slot empties the parent tag. The later
+		 * slot is still walked, and its body is cleared.
+		 * The emptied tag leaves the pointer words.
+		 */
+		in[0] = sp(0, 0, 2);
+		in[1] = spu(-2, 1, 0);
+		in[2] = sp(0, 1, 0);
+		in[3] = 0xabcdefabcdefabcdull;
+		exp[0] = 0;
+		exp[1] = in[1];
+		exp[2] = in[2];
+		exp[3] = 0;
+		words_row("tag-emptied", in, exp, 4, 0);
 		/* A one-pointer struct whose only slot is a composite
 		 * list whose tag overruns the list. Develop clears the
 		 * struct word and leaves the slot and the tag. 1.4.0
