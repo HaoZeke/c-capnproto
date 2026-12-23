@@ -2106,7 +2106,7 @@ static int zfit(struct capn_segment *s, const char *p, size_t n)
  */
 static void zwords(uint64_t *w, uint32_t nw)
 {
-	if (nw >= 8u) {
+	while (nw >= 8u) {
 		w[0] = 0;
 		w[1] = 0;
 		w[2] = 0;
@@ -2117,11 +2117,6 @@ static void zwords(uint64_t *w, uint32_t nw)
 		w[7] = 0;
 		w += 8;
 		nw -= 8u;
-		/* The recursive call clears every later group and the tail. */
-		if (nw >= 8u) {
-			zwords(w, nw);
-			return;
-		}
 	}
 	/* The remainder is what is left after groups of eight. */
 	switch (nw) {

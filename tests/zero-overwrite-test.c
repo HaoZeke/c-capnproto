@@ -5583,6 +5583,16 @@ static void prefix_rows(void)
 		exp[2] = in[2];
 		exp[3] = 0;
 		words_row("tag-emptied", in, exp, 4, 0);
+		/* The later slot is a cycle back to that slot.
+		 * The overwrite fails.
+		 */
+		in[2] = spu(-1, 0, 1);
+		in[3] = 0xabcdefabcdefabcdull;
+		exp[0] = 0;
+		exp[1] = in[1];
+		exp[2] = in[2];
+		exp[3] = in[3];
+		words_row("tag-emptied-cycle", in, exp, 4, -1);
 		/* A one-pointer struct whose only slot is a composite
 		 * list whose tag overruns the list. Develop clears the
 		 * struct word and leaves the slot and the tag. 1.4.0
