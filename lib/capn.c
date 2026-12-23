@@ -2515,7 +2515,7 @@ static int zchain(struct zst *k, struct zhash *h, struct capn_segment **sp,
 	struct zfr *f;
 	char *body, *slot;
 	uint64_t sv;
-	uint32_t datasz, ptrs, idx;
+	uint32_t datasz, ptrs;
 	size_t n;
 	int32_t off;
 	int64_t rel, next;
