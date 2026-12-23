@@ -2238,6 +2238,10 @@ static int zreinsert(struct zhash *h, struct zst *k)
 	return 0;
 }
 
+static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
+		struct capn_segment *s, char *w, char *body, unsigned desc,
+		uint32_t nw);
+
 static int zgrow(struct zhash *h, struct zst *k)
 {
 	uint32_t need;
@@ -2259,7 +2263,8 @@ static int zgrow(struct zhash *h, struct zst *k)
 	if (!neu)
 		return -1;
 	/* The new table is a whole number of eight-word groups. */
-	zwords((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
+	zopen_frame(h, k, NULL, NULL, (char *) (void *) neu,
+		0x200u, (uint32_t) (bytes >> 3));
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
@@ -2445,13 +2450,19 @@ static int zslot(struct zst *k, struct zfr **out)
 
 /* Open one far or list frame. The low byte is the kind. A set high
  * byte places the frame. The struct chain does not call this.
+ * Bit 9 clears nw body words and opens no frame.
  */
 static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
-		struct capn_segment *s, char *w, char *body, unsigned desc)
+		struct capn_segment *s, char *w, char *body, unsigned desc,
+		uint32_t nw)
 {
 	struct zfr *f;
 	unsigned kind = desc & 0xffu;
 
+	if (desc & 0x200u) {
+		zwords((uint64_t *) (void *) body, nw);
+		return NULL;
+	}
 	if (zslot(k, &f))
 		return NULL;
 	f->s = s;
@@ -2675,7 +2686,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			}
 			if (!zseg_ok(bs) || (bs->len && !bs->data))
 				return -1;
-			f = zopen_frame(h, k, s, w, pad, ZK_PAD | 0x100u);
+			f = zopen_frame(h, k, s, w, pad, ZK_PAD | 0x100u, 0);
 			if (!f)
 				return -1;
 			f->datasz = 16;
@@ -2701,7 +2712,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 		}
 		if (!pok || !zseg_ok(qs) || !qs->data)
 			return -1;
-		f = zopen_frame(h, k, s, w, qp, ZK_PAD | 0x100u);
+		f = zopen_frame(h, k, s, w, qp, ZK_PAD | 0x100u, 0);
 		if (!f)
 			return -1;
 		f->datasz = 8;
@@ -2760,10 +2771,10 @@ list_body:
 			return ZD_RESUME;
 		}
 		if (!ptrs) {
-			zwords((uint64_t *) (void *) body, (uint32_t) ((total + 8u) >> 3));
+			zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) ((total + 8u) >> 3));
 			return ZD_RESUME;
 		}
-		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u));
+		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u), 0);
 		if (!f)
 			return -1;
 		f->datasz = datasz;
@@ -2790,7 +2801,7 @@ list_body:
 			}
 			return -1;
 		}
-		f = zopen_frame(h, k, s, w, body, ZK_PTRS | (known ? 0u : 0x100u));
+		f = zopen_frame(h, k, s, w, body, ZK_PTRS | (known ? 0u : 0x100u), 0);
 		if (!f)
 			return -1;
 		f->count = count;
@@ -2804,7 +2815,7 @@ list_body:
 	 * count already returned above.
 	 */
 	if (n && zfit(s, body, n))
-		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
+		zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) (n >> 3));
 	return ZD_RESUME;
 dbl_struct:
 	if (U32(val >> 32) == 0)
@@ -2816,10 +2827,10 @@ dbl_struct:
 		return -1;
 	if (!ptrs) {
 		if (n)
-			zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
+			zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) (n >> 3));
 		return ZD_RESUME;
 	}
-	f = zopen_frame(h, k, s, w, body, ZK_STRUCT);
+	f = zopen_frame(h, k, s, w, body, ZK_STRUCT, 0);
 	if (!f)
 		return -1;
 	f->datasz = datasz;
@@ -2888,7 +2899,8 @@ resume:
 		switch (f->kind) {
 		case ZK_PAD:
 			if (f->datasz)
-				zwords((uint64_t *) (void *) f->body, (uint32_t) (f->datasz >> 3));
+				zopen_frame(h, k, f->s, f->w, f->body,
+					0x200u, (uint32_t) (f->datasz >> 3));
 			goto pop_frame;
 		case ZK_STRUCT:
 			/* The cursor is past the last pointer slot.
@@ -2960,7 +2972,8 @@ ptr_slots:
 		if (!mul_size((size_t) f->count, 8u, &n))
 			return -1;
 		if (n)
-			zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
+			zopen_frame(h, k, f->s, f->w, f->body,
+				0x200u, (uint32_t) (n >> 3));
 		goto pop_frame;
 comp_slots:
 		f = k->top;
@@ -2972,7 +2985,8 @@ comp_slots:
 				return -1;
 			if (total > (size_t) -1 - 8u)
 				return -1;
-			zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
+			zopen_frame(h, k, f->s, f->w, f->body,
+				0x200u, (uint32_t) ((total + 8u) >> 3));
 			goto pop_frame;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
@@ -2994,7 +3008,8 @@ comp_slots:
 		if (!mul_size(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
 			return -1;
-		zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
+		zopen_frame(h, k, f->s, f->w, f->body,
+			0x200u, (uint32_t) ((total + 8u) >> 3));
 		goto pop_frame;
 	}
 pop_frame:
