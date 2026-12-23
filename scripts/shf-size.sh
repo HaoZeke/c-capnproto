@@ -9,7 +9,7 @@
 #   -Dc_args="-O2 -DNDEBUG" -Ddefault_library=shared
 #   -Denable_tests=false
 #
-# The report names the tip commit. Caps are gcc 290326 and clang 281945.
+# The report names the tip commit. Caps are gcc 296358 and clang 288765.
 # The margin is the cap minus the tip sum.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)

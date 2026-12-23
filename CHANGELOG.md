@@ -92,8 +92,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   after that walk succeeds.
 - A cycle in the replaced object is left unchanged, and the overwrite
   fails.
-- A struct pointer that runs past the end of its segment is left
-  unchanged, and the overwrite fails.
+- A struct pointer that runs past the end of its segment keeps that
+  pointer's target unchanged. A non-null replacement is still stored.
+  A null replacement fails and leaves the word.
 - A capability reached by that walk is left unchanged, and the
   overwrite fails.
 - A composite of 65536 elements of 32768 pointers is left unchanged,
@@ -104,8 +105,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   overwrite fails.
 - A composite element that runs past the segment is left unchanged,
   and the overwrite fails.
-- A pointer list or a composite whose body runs past the segment is
-  left unchanged, and the overwrite fails.
+- A pointer list or a composite whose body runs past the segment keeps
+  that body unchanged. A non-null replacement of the root is still stored.
 - A primitive list whose rounded body does not fit clears the pointer
   and keeps the bytes already in the segment. The overwrite returns 0.
 - A double-far whose landing word is not a far pointer, including a

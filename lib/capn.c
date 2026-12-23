@@ -1999,7 +1999,7 @@ copy_done:
  * The table starts at 64 slots and doubles when the next key would pass half.
  * Growth at that half gives 32 live keys a new table of 128 slots.
  * That is four slots for each of those keys.
- * memset zeroes every slot of the new table.
+ * The new table is zeroed in groups of eight words.
  * A frame is written when it is opened.
  * A leaf object is zeroed in place.
  * A frame is opened only when the object contains pointer words.
@@ -2784,7 +2784,7 @@ list_body:
 			return ZD_RESUME;
 		}
 		if (!ptrs) {
-			memset(body, 0, total + 8u);
+			zwords((uint64_t *) (void *) body, (uint32_t) ((total + 8u) >> 3));
 			return ZD_RESUME;
 		}
 		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u));
@@ -2828,7 +2828,7 @@ list_body:
 	 * count already returned above.
 	 */
 	if (n && zfit(s, body, n))
-		memset(body, 0, n);
+		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
 	return ZD_RESUME;
 dbl_struct:
 	if (U32(val >> 32) == 0)
@@ -2840,7 +2840,7 @@ dbl_struct:
 		return -1;
 	if (!ptrs) {
 		if (n)
-			memset(body, 0, n);
+			zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
 		return ZD_RESUME;
 	}
 	f = zopen_frame(h, k, s, w, body, ZK_STRUCT);
@@ -2914,7 +2914,7 @@ resume:
 		switch (f->kind) {
 		case ZK_PAD:
 			if (f->datasz)
-				memset(f->body, 0, f->datasz);
+				zwords((uint64_t *) (void *) f->body, (uint32_t) (f->datasz >> 3));
 			goto pop_frame;
 		case ZK_STRUCT:
 			/* The cursor is past the last pointer slot. */
@@ -2987,7 +2987,7 @@ ptr_slots:
 		if (!mul_size((size_t) f->count, 8u, &n))
 			return -1;
 		if (n)
-			memset(f->body, 0, n);
+			zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
 		goto pop_frame;
 comp_slots:
 		f = k->top;
@@ -2999,7 +2999,7 @@ comp_slots:
 				return -1;
 			if (total > (size_t) -1 - 8u)
 				return -1;
-			memset(f->body, 0, total + 8u);
+			zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
 			goto pop_frame;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
@@ -3021,7 +3021,7 @@ comp_slots:
 		if (!mul_size(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
 			return -1;
-		memset(f->body, 0, total + 8u);
+		zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
 		goto pop_frame;
 	}
 pop_frame:

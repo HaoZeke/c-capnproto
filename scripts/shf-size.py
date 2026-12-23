@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 FLAG = "WAXMSILOGTCDElp"
-CAPS = {"gcc": 290326, "clang": 281945}
+CAPS = {"gcc": 296358, "clang": 288765}
 
 
 def readelf_alloc(path):
