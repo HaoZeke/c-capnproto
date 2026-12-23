@@ -2215,27 +2215,13 @@ static int zreinsert(struct zhash *h, struct zst *k)
 		struct zfr *f;
 
 		for (f = begin; f < end; f++) {
-			uintptr_t key;
-			uint32_t mask, i;
-
 			/* A frame that is not placed yet has no table slot.
-			 * The probe below is the same one zplace uses.
+			 * zplace inserts the frame and reports a cycle.
 			 */
 			if (!f->hslot)
 				continue;
-			key = (uintptr_t) f->w;
-			mask = h->cap - 1u;
-			i = zhome(key, h->cap);
-			if (h->e[i].w) {
-				do {
-					if (h->e[i].w == key)
-						return -1;
-					i = (i + 1u) & mask;
-				} while (h->e[i].w);
-			}
-			h->e[i].w = key;
-			h->used++;
-			f->hslot = i + 1u;
+			if (zplace(h, f))
+				return -1;
 		}
 		if (c == k->cur)
 			break;
@@ -2264,23 +2250,7 @@ static int zgrow(struct zhash *h, struct zst *k)
 	if (!neu)
 		return -1;
 	/* The new table is a whole number of eight-word groups. */
-	{
-		uint64_t *tw = (uint64_t *) (void *) neu;
-		uint32_t tn = (uint32_t) (bytes >> 3);
-
-		while (tn) {
-			tw[0] = 0;
-			tw[1] = 0;
-			tw[2] = 0;
-			tw[3] = 0;
-			tw[4] = 0;
-			tw[5] = 0;
-			tw[6] = 0;
-			tw[7] = 0;
-			tw += 8;
-			tn -= 8u;
-		}
-	}
+	zwords((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
@@ -2386,13 +2356,12 @@ static size_t zprim_bytes(unsigned es, uint32_t count)
 
 static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
 		uint32_t *el, uint32_t *datasz, uint32_t *ptrs,
-		size_t *stride, size_t *total, int *store)
+		size_t *stride, size_t *total)
 {
 	uint64_t tag;
 	uint32_t count = (uint32_t) (val >> 35);
 	size_t words;
 
-	*store = 0;
 	*total = 0;
 	if (!mul_size((size_t) count, 8u, &words) || !zfit(s, body, 8))
 		return -1;
@@ -2414,12 +2383,10 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
 	if (*total > words) {
 		if (*total && !zfit(s, body + 8, *total))
 			return -1;
-		*store = 0;
 		return 1;
 	}
 	if (*total && !zfit(s, body + 8, *total))
 		return -1;
-	*store = 1;
 	return 0;
 }
 
@@ -2642,7 +2609,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 	uint32_t datasz, ptrs, el, count;
 	size_t n, off, stride, total;
 	unsigned es;
-	int store, known, past, pok;
+	int known, past, pok;
 
 	known = 0;
 	body = NULL;
@@ -2775,7 +2742,7 @@ list_body:
 			return ZD_RESUME;
 		}
 		cr = zcomp_body(s, body, val, &el, &datasz, &ptrs,
-			&stride, &total, &store);
+			&stride, &total);
 
 		if (cr < 0)
 			return -1;
@@ -2784,8 +2751,8 @@ list_body:
 			return ZD_RESUME;
 		}
 		if (!ptrs) {
-			zwords((uint64_t *) (void *) body, (uint32_t) ((total + 8u) >> 3));
-			return ZD_RESUME;
+			n = total + 8u;
+			goto clear_body;
 		}
 		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u));
 		if (!f)
@@ -2827,9 +2794,9 @@ list_body:
 	 * leaves those bytes and still clears the pointer. A zero
 	 * count already returned above.
 	 */
-	if (n && zfit(s, body, n))
-		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
-	return ZD_RESUME;
+	if (n && !zfit(s, body, n))
+		n = 0;
+	goto clear_body;
 dbl_struct:
 	if (U32(val >> 32) == 0)
 		return ZD_RESUME;
@@ -2838,11 +2805,8 @@ dbl_struct:
 	n = (size_t) datasz + 8u * (size_t) ptrs;
 	if (n && !zfit(s, body, n))
 		return -1;
-	if (!ptrs) {
-		if (n)
-			zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
-		return ZD_RESUME;
-	}
+	if (!ptrs)
+		goto clear_body;
 	f = zopen_frame(h, k, s, w, body, ZK_STRUCT);
 	if (!f)
 		return -1;
@@ -2852,6 +2816,10 @@ dbl_struct:
 	*sp = s;
 	*wp = w;
 	return ZD_STRUCT;
+clear_body:
+	if (n)
+		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
+	return ZD_RESUME;
 }
 
 static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
@@ -2913,9 +2881,8 @@ resume:
 		f = k->top;
 		switch (f->kind) {
 		case ZK_PAD:
-			if (f->datasz)
-				zwords((uint64_t *) (void *) f->body, (uint32_t) (f->datasz >> 3));
-			goto pop_frame;
+			n = f->datasz;
+			goto clear_body;
 		case ZK_STRUCT:
 			/* The cursor is past the last pointer slot. */
 			if (f->slot >= f->ptrs)
@@ -2986,9 +2953,7 @@ ptr_slots:
 		}
 		if (!mul_size((size_t) f->count, 8u, &n))
 			return -1;
-		if (n)
-			zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
-		goto pop_frame;
+		goto clear_body;
 comp_slots:
 		f = k->top;
 		stride = (size_t) f->datasz + 8u * (size_t) f->ptrs;
@@ -2999,8 +2964,8 @@ comp_slots:
 				return -1;
 			if (total > (size_t) -1 - 8u)
 				return -1;
-			zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
-			goto pop_frame;
+			n = total + 8u;
+			goto clear_body;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
 			return -1;
@@ -3021,9 +2986,14 @@ comp_slots:
 		if (!mul_size(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
 			return -1;
-		zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
-		goto pop_frame;
+		n = total + 8u;
+		goto clear_body;
 	}
+clear_body:
+	/* Pad, pointer-list and composite bodies share this clear. */
+	if (n)
+		zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
+	goto pop_frame;
 pop_frame:
 	/* One pop clears the slot and steps to the parent frame. */
 	f = k->top;
