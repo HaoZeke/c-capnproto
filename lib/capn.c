@@ -2760,8 +2760,8 @@ list_body:
 			return ZD_RESUME;
 		}
 		if (!ptrs) {
-			n = total + 8u;
-			goto clear_body;
+			zwords((uint64_t *) (void *) body, (uint32_t) ((total + 8u) >> 3));
+			return ZD_RESUME;
 		}
 		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u));
 		if (!f)
@@ -2803,9 +2803,9 @@ list_body:
 	 * leaves those bytes and still clears the pointer. A zero
 	 * count already returned above.
 	 */
-	if (n && !zfit(s, body, n))
-		n = 0;
-	goto clear_body;
+	if (n && zfit(s, body, n))
+		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
+	return ZD_RESUME;
 dbl_struct:
 	if (U32(val >> 32) == 0)
 		return ZD_RESUME;
@@ -2814,8 +2814,11 @@ dbl_struct:
 	n = (size_t) datasz + 8u * (size_t) ptrs;
 	if (n && !zfit(s, body, n))
 		return -1;
-	if (!ptrs)
-		goto clear_body;
+	if (!ptrs) {
+		if (n)
+			zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
+		return ZD_RESUME;
+	}
 	f = zopen_frame(h, k, s, w, body, ZK_STRUCT);
 	if (!f)
 		return -1;
@@ -2825,10 +2828,6 @@ dbl_struct:
 	*sp = s;
 	*wp = w;
 	return ZD_STRUCT;
-clear_body:
-	if (n)
-		zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
-	return ZD_RESUME;
 }
 
 static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
@@ -2888,8 +2887,9 @@ resume:
 		f = k->top;
 		switch (f->kind) {
 		case ZK_PAD:
-			n = f->datasz;
-			goto clear_body;
+			if (f->datasz)
+				zwords((uint64_t *) (void *) f->body, (uint32_t) (f->datasz >> 3));
+			goto pop_frame;
 		case ZK_STRUCT:
 			/* The cursor is past the last pointer slot.
 			 * A child that emptied this tag does not drop
@@ -2959,7 +2959,9 @@ ptr_slots:
 		}
 		if (!mul_size((size_t) f->count, 8u, &n))
 			return -1;
-		goto clear_body;
+		if (n)
+			zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
+		goto pop_frame;
 comp_slots:
 		f = k->top;
 		stride = (size_t) f->datasz + 8u * (size_t) f->ptrs;
@@ -2970,8 +2972,8 @@ comp_slots:
 				return -1;
 			if (total > (size_t) -1 - 8u)
 				return -1;
-			n = total + 8u;
-			goto clear_body;
+			zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
+			goto pop_frame;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
 			return -1;
@@ -2992,14 +2994,9 @@ comp_slots:
 		if (!mul_size(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
 			return -1;
-		n = total + 8u;
-		goto clear_body;
+		zwords((uint64_t *) (void *) f->body, (uint32_t) ((total + 8u) >> 3));
+		goto pop_frame;
 	}
-clear_body:
-	/* Pad, pointer-list and composite bodies share this clear. */
-	if (n)
-		zwords((uint64_t *) (void *) f->body, (uint32_t) (n >> 3));
-	goto pop_frame;
 pop_frame:
 	/* One pop clears the slot and steps to the parent frame. */
 	f = k->top;
