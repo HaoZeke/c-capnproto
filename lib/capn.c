@@ -2836,7 +2836,7 @@ static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 {
 	struct zfr *f;
 	char *slot;
-	uint64_t val, tag, sv;
+	uint64_t val, sv;
 	size_t n, stride, total, slots, e, j;
 	int rc;
 
@@ -2859,10 +2859,8 @@ decode_val:
 				goto resume;
 			if (rc == ZD_DECODE)
 				goto decode;
-			if (rc == ZD_STRUCT) {
-				tag = zc_load(k->top->w);
+			if (rc == ZD_STRUCT)
 				goto struct_slots;
-			}
 			if (rc == ZD_PTRS)
 				goto ptr_slots;
 			if (rc == ZD_COMP)
