@@ -188,13 +188,13 @@ An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.
 =zclear_word= in =lib/capn.c= walks that object and clears those bytes.
 Bytes past that object keep the values they already hold.
-A near claim past the segment returns -1 and the bytes stay.
-The other words in that segment keep the bytes they held.
+A primitive list whose rounded body does not fit clears the pointer.
+The bytes already in that segment stay, and the overwrite returns 0.
+A non-null replacement of an old body that starts outside the segment is stored.
 A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
-That overrun result is the C result.
-C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.
-That is 784 bytes past a 32-byte segment.
+C++ 1.4.0 faults with signal 11 on that overrun.
+A 100-word far claim in an 816-byte segment clears offsets 16 through 815.
 Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
