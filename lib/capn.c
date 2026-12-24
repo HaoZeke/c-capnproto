@@ -1999,7 +1999,7 @@ copy_done:
  * The table starts at 64 slots and doubles when the next key would pass half.
  * Growth at that half gives 32 live keys a new table of 128 slots.
  * That is four slots for each of those keys.
- * The new table is zeroed in groups of eight words.
+ * The grown table is cleared two words from each end.
  * A frame is written when it is opened.
  * A leaf object is zeroed in place.
  * A frame is opened only when the object contains pointer words.
@@ -2102,12 +2102,13 @@ static int zfit(struct capn_segment *s, const char *p, size_t n)
 	return 1;
 }
 
-/* Groups of eight words, then the words left below eight. A longer
- * count repeats the group. Callers share this one clear.
+/* The first eight words are stored in order. Later groups store two
+ * words at each end of the remaining groups. Callers share this one
+ * clear.
  */
 static void zwords(uint64_t *w, uint32_t nw)
 {
-	while (nw >= 8u) {
+	if (nw >= 8u) {
 		w[0] = 0;
 		w[1] = 0;
 		w[2] = 0;
@@ -2118,18 +2119,65 @@ static void zwords(uint64_t *w, uint32_t nw)
 		w[7] = 0;
 		w += 8;
 		nw -= 8u;
+		/* Later groups store two words from each end.
+		 * The leftover words of this body stay below.
+		 */
+		if (nw >= 8u) {
+			uint64_t *b = w;
+			uint64_t *end = w + (nw & ~7u);
+
+			do {
+				b[0] = 0;
+				b[1] = 0;
+				end[-1] = 0;
+				end[-2] = 0;
+				b += 2;
+				end -= 2;
+			} while (b != end);
+			w += nw & ~7u;
+			nw &= 7u;
+		}
 	}
-	/* The remainder is what is left after groups of eight. */
-	switch (nw) {
-	case 7: w[6] = 0; /* FALLTHROUGH */
-	case 6: w[5] = 0; /* FALLTHROUGH */
-	case 5: w[4] = 0; /* FALLTHROUGH */
-	case 4: w[3] = 0; /* FALLTHROUGH */
-	case 3: w[2] = 0; /* FALLTHROUGH */
-	case 2: w[1] = 0; /* FALLTHROUGH */
-	case 1: w[0] = 0; /* FALLTHROUGH */
-	default: break;
+	/* The remainder is what is left after groups of eight.
+	 * One word is the usual leftover. Four, then two, then one
+	 * cover every other remainder.
+	 */
+	if (nw == 1u) {
+		w[0] = 0;
+	} else if (nw) {
+		if (nw & 4u) {
+			w[0] = 0;
+			w[1] = 0;
+			w[2] = 0;
+			w[3] = 0;
+			w += 4;
+		}
+		if (nw & 2u) {
+			w[0] = 0;
+			w[1] = 0;
+			w += 2;
+		}
+		if (nw & 1u)
+			w[0] = 0;
 	}
+}
+
+/* The grown path table. Each step stores two words at the front and
+ * two at the back. The count is a multiple of eight, so the two ends
+ * meet.
+ */
+static void zmore(uint64_t *w, uint32_t nw)
+{
+	uint64_t *end = w + nw;
+
+	do {
+		w[0] = 0;
+		w[1] = 0;
+		end[-1] = 0;
+		end[-2] = 0;
+		w += 2;
+		end -= 2;
+	} while (w != end);
 }
 
 static int znear(struct capn_segment *s, char *w, uint64_t val, char **body)
@@ -2260,7 +2308,7 @@ static int zgrow(struct zhash *h, struct zst *k)
 	if (!neu)
 		return -1;
 	/* The new table is a whole number of eight-word groups. */
-	zwords((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
+	zmore((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
