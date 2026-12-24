@@ -106,6 +106,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   and the overwrite fails.
 - A pointer list or a composite whose body runs past the segment keeps
   that body unchanged. A non-null replacement of the root is still stored.
+- A list element whose body starts past the segment still takes a
+  non-null replacement.
 - A primitive list whose rounded body does not fit clears the pointer
   and keeps the bytes already in the segment. The overwrite returns 0.
 - A double-far whose landing word is not a far pointer, including a

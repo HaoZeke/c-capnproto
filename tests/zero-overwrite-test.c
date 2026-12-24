@@ -9295,6 +9295,15 @@ static void panel_rows(void)
 		raw_row("cap-child", in, 3, 3, 0, z);
 	}
 
+	/* A composite whose declared word count runs past the segment
+	 * keeps that body.
+	 */
+	in[0] = lp(0, 7, 5);
+	in[1] = sp(1, 1, 0);
+	in[2] = 0x2222222222222222ull;
+	in[3] = 0x3333333333333333ull;
+	raw_row("comp-decl-past", in, 4, 4, -1, in);
+
 	in[0] = sp(0, 0, 1);
 	in[1] = 0x00010000fffffffcull;
 	raw_row("self-ptr", in, 2, 2, -1, in);
@@ -10498,6 +10507,45 @@ static void comp_spare_row(int create)
 	capn_free(&sc);
 	if (create)
 		capn_free(&c);
+}
+
+/* A list element whose body starts past the segment still takes a replacement. */
+static void list_out_row(void)
+{
+	struct capn c, sc;
+	struct capn_segment seg;
+	char buf[32];
+	capn_ptr list, src;
+	int rc;
+
+	memset(&c, 0, sizeof c);
+	memset(buf, 0, sizeof buf);
+	put_word(buf + 8, sp(4, 1, 0));
+	memset(&seg, 0, sizeof seg);
+	seg.data = buf;
+	seg.len = 24;
+	seg.cap = 24;
+	capn_append_segment(&c, &seg);
+	c.segnum = 1;
+	capn_init_malloc(&sc);
+	src = capn_new_struct(capn_root(&sc).seg, 0, 0);
+	memset(&list, 0, sizeof list);
+	list.type = CAPN_LIST;
+	list.is_composite_list = 1;
+	list.datasz = 0;
+	list.ptrs = 1;
+	list.len = 1;
+	list.data = buf + 8;
+	list.seg = &seg;
+	if (row_enter("list-el-out")) {
+		capn_free(&sc);
+		return;
+	}
+	rc = capn_setp(list, 0, src);
+	row_leave();
+	if (rc || get_word(buf + 8) == sp(4, 1, 0))
+		bad("list-el-out");
+	capn_free(&sc);
 }
 
 /* A full segment plus a second segment. 8 spare bytes must not zero first. */
@@ -12882,6 +12930,7 @@ static void q_rows(void)
 	share_cover_row();
 	comp_spare_row(0);
 	comp_spare_row(1);
+	list_out_row();
 	far_spare_row(8, -1);
 	far_spare_row(16, 0);
 	api_ladder(512);

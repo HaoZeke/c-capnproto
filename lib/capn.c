@@ -2805,6 +2805,16 @@ list_body:
 			zmark_leave(k);
 			return ZD_RESUME;
 		}
+		/* The list pointer's declared word count has to fit.
+		 * A root near list reports outside. A nested list fails.
+		 */
+		if (count && !zfit(s, body + 8, (size_t) count * 8u)) {
+			if (!known && k->top < k->base) {
+				k->outside = 1;
+				return ZD_RESUME;
+			}
+			return -1;
+		}
 		if (!ptrs) {
 			n = total + 8u;
 			goto clear_body;
@@ -3319,8 +3329,14 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		 */
 		if (p.ptrs && p.seg && el) {
 			for (i = 0; i < (int) p.ptrs; i++) {
-				if (zclear_word(p.seg,
-						el + p.datasz + 8u * (unsigned) i))
+				int crc = zclear_word(p.seg,
+						el + p.datasz + 8u * (unsigned) i);
+
+				/* 2 means the old body's start is outside
+				 * the segment. The new pointer is still
+				 * stored.
+				 */
+				if (crc && crc != 2)
 					goto done;
 			}
 		}
