@@ -95,8 +95,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - A struct pointer that runs past the end of its segment keeps that
   pointer's target unchanged. A non-null replacement is still stored.
   A null replacement fails and leaves the word.
-- A capability reached by that walk is left unchanged, and the
-  overwrite fails.
+- A capability reached by that walk is cleared.
 - A composite of 65536 elements of 32768 pointers is left unchanged,
   and the overwrite fails.
 - A segment longer than 536870911 words is left unchanged, and the

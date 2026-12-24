@@ -2139,12 +2139,9 @@ static void zwords(uint64_t *w, uint32_t nw)
 		}
 	}
 	/* The remainder is what is left after groups of eight.
-	 * One word is the usual leftover. Four, then two, then one
-	 * cover every other remainder.
+	 * Four, then two, then one cover every remainder.
 	 */
-	if (nw == 1u) {
-		w[0] = 0;
-	} else if (nw) {
+	if (nw) {
 		if (nw & 4u) {
 			w[0] = 0;
 			w[1] = 0;
@@ -2595,8 +2592,12 @@ descend:
 		*vp = (uint64_t) (n >> 3);
 		return 3;
 	}
-	if (zslot(k, &f))
-		return -1;
+	f = k->top + 1;
+	if (f == k->lim) {
+		if (zpush_grow(k))
+			return -1;
+		f = k->base;
+	}
 	f->s = s;
 	f->w = w;
 	f->body = body;
@@ -2756,8 +2757,6 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 		*wp = qp;
 		return ZD_DECODE;
 	}
-	known = 0;
-	body = NULL;
 list_body:
 	es = (unsigned) ((val >> 32) & 7);
 	count = (uint32_t) (val >> 35);
@@ -2925,7 +2924,13 @@ decode_val:
 				goto comp_slots;
 			return -1;
 		case OTHER_PTR:
-			return -1;
+			/* A capability has no body. Its word is cleared
+			 * with the body that holds it, or by the store
+			 * that replaces it. An unknown other pointer fails.
+			 */
+			if (U32(val) >> 2)
+				return -1;
+			goto resume;
 		case STRUCT_PTR:
 			rc = zchain(k, h, &s, &w, &val);
 			if (rc < 0)
@@ -3379,7 +3384,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			    !to->data)
 				goto done;
 			{
-				struct capn_ptr hold = *to;
 				int crc = zclear_word(p.seg, data);
 
 				/* 2 means the old body's start is outside
@@ -3388,7 +3392,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 				 */
 				if (crc && crc != 2)
 					goto done;
-				*to = hold;
 			}
 			from[0] = tgt;
 			from[0].nesting_valid = 1;

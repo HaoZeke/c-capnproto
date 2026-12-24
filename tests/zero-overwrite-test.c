@@ -359,13 +359,13 @@ static void cap_row(void) {
 	iface = capn_new_interface(r.seg, 0, 0); iface.cap_idx = 4;
 	capn_setp(inner, 0, iface); capn_setp(box, 0, inner);
 	rc = capn_setp(box, 0, nul());
-	/* C++ 1.4.0 throws [4 < 0] and leaves the capability word. */
-	if (rc != -1 || capn_flip64(*(uint64_t *) inner.data) != (3ull | (4ull << 32)))
+	/* A capability in range of the table is cleared. */
+	if (rc != 0 || capn_flip64(*(uint64_t *) inner.data) != 0)
 		bad("cap");
 	capn_free(&c);
 }
 
-/* 1.4.0 throws [4 < 0] and leaves the three-word message. */
+/* A capability in range of the table is cleared. */
 static void cap_image(void)
 {
 	struct capn c;
@@ -391,8 +391,9 @@ static void cap_image(void)
 	}
 	memcpy(snap, r.seg->data, n);
 	rc = capn_setp(box, 0, nul());
-	if (rc != -1 || r.seg->len != n || memcmp(r.seg->data, snap, n) ||
-	    capn_flip64(*(uint64_t *) inner.data) != (3ull | (4ull << 32)))
+	memset(snap + (box.data - r.seg->data), 0, 8);
+	memset(snap + (inner.data - r.seg->data), 0, 8);
+	if (rc != 0 || r.seg->len != n || memcmp(r.seg->data, snap, n))
 		bad("cap-image");
 	free(snap);
 	capn_free(&c);
@@ -5400,9 +5401,12 @@ static void s34_rows(void)
 	words_row("fansmall", in, exp, 7, 0);
 
 	in[0] = 3;
-	words_row("cap0", in, in, 1, -1);
-	in[0] = 0x100000003ull;
-	words_row("capidx", in, in, 1, -1);
+	{
+		uint64_t z[1] = {0};
+		words_row("cap0", in, z, 1, 0);
+		in[0] = 0x100000003ull;
+		words_row("capidx", in, z, 1, 0);
+	}
 	in[0] = fp(0, 8, 1);
 	in[1] = 0x1a;
 	in[2] = 0x100000003ull;
@@ -5421,16 +5425,19 @@ static void s34_rows(void)
 
 		for (i = 0; i < 4; i++)
 			e[i] = in[i];
-		/* C++ 1.4.0 zeros the leaf data, then throws on the capability. */
-		e[3] = 0;
-		words_row("cap-struct", in, e, 4, -1);
+		/* A capability in range of the table is cleared. */
+		for (i = 0; i < 4; i++)
+			e[i] = 0;
+		words_row("cap-struct", in, e, 4, 0);
 		in[0] = lp(0, 6, 2);
-		e[0] = in[0];
-		words_row("cap-list", in, e, 4, -1);
+		words_row("cap-list", in, e, 4, 0);
 	}
 	in[0] = fp(0, 8, 0);
 	in[1] = 3;
-	words_row("cap-far", in, in, 2, -1);
+	{
+		uint64_t z[2] = {0, 0};
+		words_row("cap-far", in, z, 2, 0);
+	}
 	in[0] = 0x43;
 	words_row("other0", in, in, 1, -1);
 	in[0] = fp(0, 8, 1);
@@ -5464,10 +5471,13 @@ static void s34_rows(void)
 	words_row("comp-cap-tag", in, in, 2, -1);
 	in[0] = sp(0, 0, 1);
 	in[1] = 3;
-	words_row("cap-slot", in, in, 2, -1);
-	in[0] = lp(0, 6, 1);
-	in[1] = 3;
-	words_row("cap-list1", in, in, 2, -1);
+	{
+		uint64_t z[2] = {0, 0};
+		words_row("cap-slot", in, z, 2, 0);
+		in[0] = lp(0, 6, 1);
+		in[1] = 3;
+		words_row("cap-list1", in, z, 2, 0);
+	}
 	in[0] = lp(0, 6, 1);
 	in[1] = 0x43;
 	words_row("other-list1", in, in, 2, -1);
@@ -5666,8 +5676,8 @@ static void prefix_rows(void)
 	partial_mid_row();
 }
 
-/* C++ 1.4.0 zeros the first leaf, then throws on the capability.
- * The gap and the second leaf stay. tests/cpp14-partial.cc is the probe.
+/* A capability in range of the table is cleared with the body.
+ * tests/cpp14-partial.cc is the probe.
  */
 static void partial_mid_row(void)
 {
@@ -5685,9 +5695,8 @@ static void partial_mid_row(void)
 	in[5] = gap;
 	in[6] = two2;
 	for (i = 0; i < 7; i++)
-		exp[i] = in[i];
-	exp[4] = 0;
-	words_row("partial-mid3", in, exp, 7, -1);
+		exp[i] = 0;
+	words_row("partial-mid3", in, exp, 7, 0);
 }
 
 static size_t seg_nonzero(struct capn *c, size_t *len)
@@ -9259,7 +9268,10 @@ static void vote_rows(void)
 			chain[i] = sp(0, 0, 1);
 		chain[8] = fp(0, 72, 0);
 		chain[9] = 3;
-		raw_row("eight-cap", chain, 10, 10, -1, chain);
+		{
+			uint64_t z[10] = {0};
+			raw_row("eight-cap", chain, 10, 10, 0, z);
+		}
 	}
 	for (i = 2; i <= 20; i++) {
 		char name[24];
@@ -9278,7 +9290,10 @@ static void panel_rows(void)
 	in[0] = sp(0, 1, 1);
 	in[1] = 0x1111111111111111ull;
 	in[2] = 3ull | (4ull << 32);
-	raw_row("cap-child", in, 3, 3, -1, in);
+	{
+		uint64_t z[3] = {0};
+		raw_row("cap-child", in, 3, 3, 0, z);
+	}
 
 	in[0] = sp(0, 0, 1);
 	in[1] = 0x00010000fffffffcull;
