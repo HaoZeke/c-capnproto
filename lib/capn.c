@@ -2625,10 +2625,11 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * whose start is contained is cleared even when its
 			 * body runs past the segment.
 			 * The root of capn_setp is cleared by the caller on success.
-			 * On success, this walk clears this word when it is a slot
-			 * of a wider body, a pointer in a list or a composite
-			 * element, or the slot of a one-pointer struct whose pad
-			 * fits. A failure leaves this word unchanged.
+			 * This walk clears this word when the body containing it
+			 * finishes successfully and the word is a slot of a wider
+			 * body, a pointer in a list or a composite element, or the
+			 * slot of a one-pointer struct whose pad fits. If that body
+			 * returns -1, the word stays.
 			 * A missing segment still fails.
 			 */
 			pok = zpad_ok(s, val, 16, &padseg, &pad);
