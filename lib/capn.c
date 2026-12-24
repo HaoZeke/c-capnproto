@@ -1999,7 +1999,7 @@ copy_done:
  * The table starts at 64 slots and doubles when the next key would pass half.
  * Growth at that half gives 32 live keys a new table of 128 slots.
  * That is four slots for each of those keys.
- * The table slots are uintptr_t, so the table is cleared one slot at a time.
+ * Each path table is cleared by two uintptr_t stores from each end.
  * A frame is written when it is opened.
  * A leaf object is zeroed in place.
  * A frame is opened only when the object contains pointer words.
