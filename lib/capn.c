@@ -2396,7 +2396,10 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
 	return 0;
 }
 
-/* The one slot of a one-pointer struct is left when develop leaves it.
+/* The one slot of a one-pointer struct is left here.
+ * Develop leaves that slot when zero_word follows the one-pointer struct.
+ * When a double far reaches a one-pointer struct, develop clears
+ * the slot after the pad walk returns.
  * count is 0 on a struct frame. It is set to 1 only when the slot walk
  * returned success because a far pad is past the end of a present
  * segment or a composite tag overruns the list.
@@ -2598,8 +2601,10 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 	if ((val & 3) == FAR_PTR) {
 		if (val & 4) {
 			/* A pad past the end of a present segment names
-			 * no object. Develop returns before that pad
-			 * and leaves a one-pointer struct's slot.
+			 * no object. Develop leaves the slot when zero_word
+			 * follows a one-pointer struct and clears the slot of a
+			 * one-pointer struct that a double far reaches.
+			 * This walk leaves that slot in both cases.
 			 * Every other clear of this word is the caller's.
 			 * A missing segment still fails.
 			 */
