@@ -5677,6 +5677,7 @@ static void prefix_rows(void)
 }
 
 /* A capability in range of the table is cleared with the body.
+ * The gap between the two leaves stays.
  * tests/cpp14-partial.cc is the probe.
  */
 static void partial_mid_row(void)
@@ -5696,6 +5697,8 @@ static void partial_mid_row(void)
 	in[6] = two2;
 	for (i = 0; i < 7; i++)
 		exp[i] = 0;
+	/* The word between the two leaves belongs to neither body. */
+	exp[5] = gap;
 	words_row("partial-mid3", in, exp, 7, 0);
 }
 
@@ -12194,7 +12197,10 @@ static int nest_words(char *b, int off, int depth)
 	slot = off + 1 + child;
 	if (b) {
 		put_word(b + (size_t) off * 8u, sp(1, child, 1));
-		put_word(b + (size_t) slot * 8u, lpu(-child - 1, 7, words));
+		/* The declared count ends on this pointer word.
+		 * words includes the word after it.
+		 */
+		put_word(b + (size_t) slot * 8u, lpu(-child - 1, 7, child + 1));
 	}
 	return words;
 }

@@ -548,7 +548,7 @@ int main(void)
 
 	std::memset(w, 0, sizeof w);
 	/* Three pointer slots. The first leaf's data is zeroed. The
-	 * capability throws. The gap and the second leaf stay.
+	 * capability throws when the table is empty. The gap stays.
 	 */
 	w[0] = sp(0, 0, 3);
 	w[1] = sp(2, 1, 0);
