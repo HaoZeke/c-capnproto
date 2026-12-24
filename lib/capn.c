@@ -1501,7 +1501,9 @@ static int write_ptr(struct capn_segment *s, char *d, capn_ptr p) {
 	if (p.type == CAPN_INTERFACE)
 		return write_ptr_tag(d, p, 0);
 
-	/* CAPN_NULL or data == NULL encode as a null pointer (all-zero).
+	/* CAPN_NULL encodes as a null pointer (all-zero). A struct or
+	 * list with data == NULL still writes its tag at offset 0.
+	 * Any other data == NULL value encodes as null.
 	 * Zero-init C structs (`= {0}` / memset) omit optional pointer
 	 * fields. Return before any arithmetic on p.data: a zero offset
 	 * from a null pointer is undefined.
@@ -2012,9 +2014,10 @@ struct zst {
 	struct zfr *lim;
 	void *block;
 	/* Set when the pointer being cleared is the first word and its
-	 * body starts outside the segment. A non-null replacement may
-	 * still store the new pointer. A null clear returns -1 and does
-	 * not clear that word.
+	 * struct or list payload is not contained in the segment.
+	 * A non-null replacement may still store the new pointer. A null
+	 * clear returns -1 and does not clear that word. A nested
+	 * pointer still fails the walk.
 	 */
 	int outside;
 };
@@ -2460,9 +2463,9 @@ static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
 }
 
 /* 0 resumes with no decoded word. 1 is a non-struct slot, and the
- * word is in val. 2 means the root body is outside the segment.
- * 3 is a data body, and the word count is in val. -1 fails the
- * walk. Bytes already stored stay zero.
+ * word is in val. 2 means the root struct does not fit in the
+ * segment. 3 is a data body, and the word count is in val. -1
+ * fails the walk. Bytes already stored stay zero.
  */
 static int zchain(struct zst *k, struct zhash *h, struct capn_segment **sp,
 		char **wp, uint64_t *vp)
@@ -2774,6 +2777,10 @@ clear_body:
 	return ZD_CLEAR;
 }
 
+/* C++ 1.4.0 zeroObject walks segment memory with no reader nesting
+ * limit and no traversal budget. Bytes outside the object stay put.
+ * A composite tag that overruns the list is not a body.
+ */
 static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 		char *w)
 {
@@ -3096,8 +3103,8 @@ static int finish_null(struct capn_segment *s, char *data,
 	int rc;
 
 	rc = zclear_word(s, data);
-	/* 2 means the body's start is outside the segment. The null
-	 * clear does not erase the pointer word in that case.
+	/* 2 means the struct or list payload is not contained in the
+	 * segment. The null clear does not erase the pointer word.
 	 */
 	if (rc == 0)
 		memset(data, 0, 8);
@@ -3193,9 +3200,9 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 				int crc = zclear_word(p.seg,
 						el + p.datasz + 8u * (unsigned) i);
 
-				/* 2 means the old body's start is outside
-				 * the segment. The new pointer is still
-				 * stored.
+				/* 2 means the old struct or list payload is
+				 * not contained in the segment. The new
+				 * pointer is still stored.
 				 */
 				if (crc && crc != 2)
 					goto done;
@@ -3259,9 +3266,9 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			{
 				int crc = zclear_word(p.seg, data);
 
-				/* 2 means the old body's start is outside
-				 * the segment. The new pointer is still
-				 * stored.
+				/* 2 means the old struct or list payload is
+				 * not contained in the segment. The new
+				 * pointer is still stored.
 				 */
 				if (crc && crc != 2)
 					goto done;
