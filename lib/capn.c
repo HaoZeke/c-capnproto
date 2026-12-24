@@ -2067,7 +2067,8 @@ enum {
 	ZD_DECODE = 1,
 	ZD_STRUCT = 2,
 	ZD_PTRS = 3,
-	ZD_COMP = 4
+	ZD_COMP = 4,
+	ZD_CLEAR = 5
 };
 
 static uint64_t zc_load(const char *p)
@@ -2238,10 +2239,6 @@ static int zreinsert(struct zhash *h, struct zst *k)
 	return 0;
 }
 
-static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
-		struct capn_segment *s, char *w, char *body, unsigned desc,
-		uint32_t nw);
-
 static int zgrow(struct zhash *h, struct zst *k)
 {
 	uint32_t need;
@@ -2263,8 +2260,7 @@ static int zgrow(struct zhash *h, struct zst *k)
 	if (!neu)
 		return -1;
 	/* The new table is a whole number of eight-word groups. */
-	zopen_frame(h, k, NULL, NULL, (char *) (void *) neu,
-		0x200u, (uint32_t) (bytes >> 3));
+	zwords((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
@@ -2394,13 +2390,10 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
 	    ((size_t) *el > (size_t) -1 / (*stride / 8u) ||
 	     (size_t) *el * (*stride / 8u) > 0x1fffffffu - 1u))
 		return -1;
-	if (*total > words) {
-		if (*total && !zfit(s, body + 8, *total))
-			return -1;
-		return 1;
-	}
 	if (*total && !zfit(s, body + 8, *total))
 		return -1;
+	if (*total > words)
+		return 1;
 	return 0;
 }
 
@@ -2450,19 +2443,13 @@ static int zslot(struct zst *k, struct zfr **out)
 
 /* Open one far or list frame. The low byte is the kind. A set high
  * byte places the frame. The struct chain does not call this.
- * Bit 9 clears nw body words and opens no frame.
  */
 static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
-		struct capn_segment *s, char *w, char *body, unsigned desc,
-		uint32_t nw)
+		struct capn_segment *s, char *w, char *body, unsigned desc)
 {
 	struct zfr *f;
 	unsigned kind = desc & 0xffu;
 
-	if (desc & 0x200u) {
-		zwords((uint64_t *) (void *) body, nw);
-		return NULL;
-	}
 	if (zslot(k, &f))
 		return NULL;
 	f->s = s;
@@ -2488,8 +2475,9 @@ static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
  * pointer count. A struct slot stays here. Any other live pointer
  * returns 1 so the caller decodes that word. 0 leaves finished
  * struct frames for the caller to pop. 2 means the root body is
- * outside the segment. -1 fails the walk before a struct body is
- * stored.
+ * outside the segment. 3 hands a data body back to the caller, and
+ * the word count is in val. -1 fails the walk before a struct body
+ * is stored.
  */
 static int zchain(struct zst *k, struct zhash *h, struct capn_segment **sp,
 		char **wp, uint64_t *vp)
@@ -2552,16 +2540,15 @@ descend:
 	 * covers every length, including one word.
 	 */
 	if (!ptrs) {
-		if (n)
-			zwords((uint64_t *) (void *) body, (uint32_t) (n >> 3));
-		return 0;
+		/* The caller clears this data body, then resumes. */
+		if (!n)
+			return 0;
+		*wp = body;
+		*vp = (uint64_t) (n >> 3);
+		return 3;
 	}
-	f = k->top + 1;
-	if (f == k->lim) {
-		if (zpush_grow(k))
-			return -1;
-		f = k->base;
-	}
+	if (zslot(k, &f))
+		return -1;
 	f->s = s;
 	f->w = w;
 	f->body = body;
@@ -2618,7 +2605,8 @@ descend:
 
 /* Far, pad, and list decode. The struct slot loop stays in zrun. */
 static int zdecode_other(struct zst *k, struct zhash *h,
-		struct capn_segment **sp, char **wp, uint64_t val)
+		struct capn_segment **sp, char **wp, uint64_t val,
+		uint32_t *np)
 {
 	struct capn_segment *s = *sp;
 	char *w = *wp;
@@ -2686,7 +2674,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			}
 			if (!zseg_ok(bs) || (bs->len && !bs->data))
 				return -1;
-			f = zopen_frame(h, k, s, w, pad, ZK_PAD | 0x100u, 0);
+			f = zopen_frame(h, k, s, w, pad, ZK_PAD | 0x100u);
 			if (!f)
 				return -1;
 			f->datasz = 16;
@@ -2712,7 +2700,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 		}
 		if (!pok || !zseg_ok(qs) || !qs->data)
 			return -1;
-		f = zopen_frame(h, k, s, w, qp, ZK_PAD | 0x100u, 0);
+		f = zopen_frame(h, k, s, w, qp, ZK_PAD | 0x100u);
 		if (!f)
 			return -1;
 		f->datasz = 8;
@@ -2771,10 +2759,10 @@ list_body:
 			return ZD_RESUME;
 		}
 		if (!ptrs) {
-			zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) ((total + 8u) >> 3));
-			return ZD_RESUME;
+			n = total + 8u;
+			goto clear_body;
 		}
-		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u), 0);
+		f = zopen_frame(h, k, s, w, body, ZK_COMP | (known ? 0u : 0x100u));
 		if (!f)
 			return -1;
 		f->datasz = datasz;
@@ -2801,7 +2789,7 @@ list_body:
 			}
 			return -1;
 		}
-		f = zopen_frame(h, k, s, w, body, ZK_PTRS | (known ? 0u : 0x100u), 0);
+		f = zopen_frame(h, k, s, w, body, ZK_PTRS | (known ? 0u : 0x100u));
 		if (!f)
 			return -1;
 		f->count = count;
@@ -2814,9 +2802,9 @@ list_body:
 	 * leaves those bytes and still clears the pointer. A zero
 	 * count already returned above.
 	 */
-	if (n && zfit(s, body, n))
-		zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) (n >> 3));
-	return ZD_RESUME;
+	if (n && !zfit(s, body, n))
+		n = 0;
+	goto clear_body;
 dbl_struct:
 	if (U32(val >> 32) == 0)
 		return ZD_RESUME;
@@ -2825,12 +2813,9 @@ dbl_struct:
 	n = (size_t) datasz + 8u * (size_t) ptrs;
 	if (n && !zfit(s, body, n))
 		return -1;
-	if (!ptrs) {
-		if (n)
-			zopen_frame(h, k, s, w, body, 0x200u, (uint32_t) (n >> 3));
-		return ZD_RESUME;
-	}
-	f = zopen_frame(h, k, s, w, body, ZK_STRUCT, 0);
+	if (!ptrs)
+		goto clear_body;
+	f = zopen_frame(h, k, s, w, body, ZK_STRUCT);
 	if (!f)
 		return -1;
 	f->datasz = datasz;
@@ -2839,16 +2824,26 @@ dbl_struct:
 	*sp = s;
 	*wp = w;
 	return ZD_STRUCT;
+clear_body:
+	/* The caller clears this span, then resumes. A zero length
+	 * has nothing to store.
+	 */
+	if (!n)
+		return ZD_RESUME;
+	*wp = body;
+	*np = (uint32_t) (n >> 3);
+	return ZD_CLEAR;
 }
 
 static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 		char *w)
 {
 	struct zfr *f;
-	char *slot;
+	char *slot, *span;
 	uint64_t val, sv;
 	size_t n, stride, total, slots, e, j;
-	int rc;
+	uint32_t nwords;
+	int rc, pop_after;
 
 	if (!zfit(s, w, 8))
 		return -1;
@@ -2861,10 +2856,15 @@ decode_val:
 		switch (val & 3) {
 		case FAR_PTR:
 		case LIST_PTR:
-			rc = zdecode_other(k, h, &s, &w, val);
+			rc = zdecode_other(k, h, &s, &w, val, &nwords);
 			/* A negative return and any other value fail the walk.
 			 * Each known decode result has its own branch.
 			 */
+			if (rc == ZD_CLEAR) {
+				span = w;
+				pop_after = 0;
+				goto clear_words;
+			}
 			if (rc == ZD_RESUME)
 				goto resume;
 			if (rc == ZD_DECODE)
@@ -2885,6 +2885,13 @@ decode_val:
 			/* 1 is a non-struct slot. The word is in val. */
 			if (rc == 1)
 				goto decode_val;
+			/* 3 is a data body. The word count is in val. */
+			if (rc == 3) {
+				span = w;
+				nwords = (uint32_t) val;
+				pop_after = 0;
+				goto clear_words;
+			}
 			goto resume;
 		default:
 			return -1;
@@ -2898,10 +2905,8 @@ resume:
 		f = k->top;
 		switch (f->kind) {
 		case ZK_PAD:
-			if (f->datasz)
-				zopen_frame(h, k, f->s, f->w, f->body,
-					0x200u, (uint32_t) (f->datasz >> 3));
-			goto pop_frame;
+			n = f->datasz;
+			goto clear_body;
 		case ZK_STRUCT:
 			/* The cursor is past the last pointer slot.
 			 * A child that emptied this tag does not drop
@@ -2971,10 +2976,7 @@ ptr_slots:
 		}
 		if (!mul_size((size_t) f->count, 8u, &n))
 			return -1;
-		if (n)
-			zopen_frame(h, k, f->s, f->w, f->body,
-				0x200u, (uint32_t) (n >> 3));
-		goto pop_frame;
+		goto clear_body;
 comp_slots:
 		f = k->top;
 		stride = (size_t) f->datasz + 8u * (size_t) f->ptrs;
@@ -2985,9 +2987,8 @@ comp_slots:
 				return -1;
 			if (total > (size_t) -1 - 8u)
 				return -1;
-			zopen_frame(h, k, f->s, f->w, f->body,
-				0x200u, (uint32_t) ((total + 8u) >> 3));
-			goto pop_frame;
+			n = total + 8u;
+			goto clear_body;
 		}
 		if ((size_t) f->count > (size_t) -1 / (size_t) f->ptrs)
 			return -1;
@@ -3008,10 +3009,17 @@ comp_slots:
 		if (!mul_size(stride, (size_t) f->count, &total) ||
 		    total > (size_t) -1 - 8u)
 			return -1;
-		zopen_frame(h, k, f->s, f->w, f->body,
-			0x200u, (uint32_t) ((total + 8u) >> 3));
-		goto pop_frame;
+		n = total + 8u;
+		goto clear_body;
 	}
+clear_body:
+	/* Pad, pointer-list and composite bodies share this clear.
+	 * The frame is popped after the words are stored.
+	 */
+	span = f->body;
+	nwords = (uint32_t) (n >> 3);
+	pop_after = 1;
+	goto clear_words;
 pop_frame:
 	/* One pop clears the slot and steps to the parent frame. */
 	f = k->top;
@@ -3061,10 +3069,20 @@ clear_done:
 				return -1;
 		} else
 			nw = 0;
-		if (nw)
-			zwords((uint64_t *) (void *) f->body, nw);
+		span = f->body;
+		nwords = nw;
+		pop_after = 1;
 	}
-	goto pop_frame;
+	goto clear_words;
+clear_words:
+	/* Every replaced body uses this one word clear. A data body
+	 * resumes. A finished frame is popped.
+	 */
+	if (nwords)
+		zwords((uint64_t *) (void *) span, nwords);
+	if (pop_after)
+		goto pop_frame;
+	goto resume;
 }
 
 static void zrelease(struct zst *k, struct zhash *h)
