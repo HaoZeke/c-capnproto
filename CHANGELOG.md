@@ -90,8 +90,10 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - A nested struct, list, or far pointer in the replaced object is
   cleared before the parent body. The slot itself is cleared only
   after that walk succeeds.
-- A cycle in the replaced object is left unchanged, and the overwrite
-  fails.
+- A cycle found before any store leaves the replaced object unchanged,
+  and the overwrite fails.
+- A cycle found after an earlier store fails the overwrite, and the
+  bytes already stored stay zero.
 - A struct pointer that runs past the end of its segment keeps that
   pointer's target unchanged. A non-null replacement is still stored.
   A null replacement fails and leaves the word.
