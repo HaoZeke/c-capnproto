@@ -2757,7 +2757,9 @@ list_body:
 	 * develop leaves the pointer.
 	 * The root of capn_setp, and a slot of a wider body, are
 	 * cleared on develop.
-	 * This walk clears the pointer in each of those cases.
+	 * This walk clears the pointer in the one-pointer follow and
+	 * in a slot of a wider body.
+	 * The root of capn_setp is cleared by the caller on both.
 	 */
 	if (n && !zfit(s, body, n))
 		n = 0;
