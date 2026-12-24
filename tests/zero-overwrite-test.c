@@ -9897,10 +9897,7 @@ static void dfar_past_row(const char *name, uint64_t far, uint64_t tag,
 		bad(name);
 }
 
-/* len/8 fits in 29 bits, and len itself is past INT64_MAX.
- * On a 64-bit size_t the word count is also past 2^29-1.
- * 1.4.0 throws and does not store.
- */
+/* len is past INT64_MAX. 1.4.0 throws and does not store. */
 static void seglen_i64_row(void)
 {
 	struct capn c;
