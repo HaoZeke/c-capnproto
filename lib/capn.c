@@ -2617,11 +2617,12 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * pad past the end of a present segment or a composite
 			 * list whose tag overruns the list. Those two leave
 			 * the slot and return 0. A slot whose object is not
-			 * contained fails the walk and leaves the image
+			 * contained fails the walk and leaves that slot
 			 * unchanged: a struct whose body does not fit, a
 			 * pointer list whose body does not fit, a composite
 			 * whose tag or body is not contained, and a primitive
-			 * list whose start is not contained. A primitive list
+			 * list whose start is not contained. Words cleared
+			 * before that slot stay cleared. A primitive list
 			 * whose start is contained is cleared even when its
 			 * body runs past the segment.
 			 * The root of capn_setp is cleared by the caller on success.
@@ -2629,7 +2630,8 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * finishes successfully and the word is a slot of a wider
 			 * body, a pointer in a list or a composite element, or the
 			 * slot of a one-pointer struct whose pad fits. If that body
-			 * returns -1, the word stays.
+			 * returns -1, a word it has not yet zeroed is left
+			 * unchanged. A word an earlier body already zeroed stays zero.
 			 * A missing segment still fails.
 			 */
 			pok = zpad_ok(s, val, 16, &padseg, &pad);
