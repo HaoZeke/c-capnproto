@@ -193,7 +193,8 @@ The bytes already in that segment stay, and the overwrite returns 0.
 A non-null replacement of an old body that starts outside the segment is stored.
 A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
-C++ 1.4.0 faults with signal 11 on that overrun.
+C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.
+When those bytes are mapped, C++ 1.4.0 clears offsets 16 through 815 of that 100-word claim.
 A 100-word far claim in an 816-byte segment clears offsets 16 through 815.
 Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
