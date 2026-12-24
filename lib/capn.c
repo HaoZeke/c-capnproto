@@ -2524,8 +2524,8 @@ static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
  * returns 1 so the caller decodes that word. 0 leaves finished
  * struct frames for the caller to pop. 2 means the root body is
  * outside the segment. 3 hands a data body back to the caller, and
- * the word count is in val. -1 fails the walk before a struct body
- * is stored.
+ * the word count is in val. -1 fails the walk. Bytes already stored
+ * stay zero.
  */
 static int zchain(struct zst *k, struct zhash *h, struct capn_segment **sp,
 		char **wp, uint64_t *vp)
