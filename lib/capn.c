@@ -2407,7 +2407,7 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
  * onto a far pad past the end of a present segment, or onto a composite
  * list whose tag overruns the list.
  * When a double far reaches a one-pointer struct that fits, develop
- * clears the slot after the pad walk returns.
+ * clears that slot.
  * count is 0 on a struct frame. It is set to 1 only when the slot walk
  * returned success because a far pad is past the end of a present
  * segment or a composite tag overruns the list.
