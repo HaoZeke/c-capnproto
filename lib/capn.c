@@ -2601,10 +2601,10 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 	if ((val & 3) == FAR_PTR) {
 		if (val & 4) {
 			/* A pad past the end of a present segment names
-			 * no object. Develop leaves the slot when zero_word
-			 * follows a one-pointer struct and clears the slot of a
-			 * one-pointer struct that a double far reaches.
-			 * This walk leaves that slot in both cases.
+			 * no object. When zero_word follows a one-pointer
+			 * struct onto that pad, develop and this walk leave
+			 * that slot. When a double far reaches a one-pointer
+			 * struct, develop and this walk clear that slot.
 			 * Every other clear of this word is the caller's.
 			 * A missing segment still fails.
 			 */
