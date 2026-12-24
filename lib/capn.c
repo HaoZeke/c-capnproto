@@ -2158,24 +2158,6 @@ static void zwords(uint64_t *w, uint32_t nw)
 		w[0] = 0;
 }
 
-/* The grown path table. Each step stores two words at the front and
- * two at the back. The count is a multiple of eight, so the two ends
- * meet.
- */
-static void zmore(uint64_t *w, uint32_t nw)
-{
-	uint64_t *end = w + nw;
-
-	do {
-		w[0] = 0;
-		w[1] = 0;
-		end[-1] = 0;
-		end[-2] = 0;
-		w += 2;
-		end -= 2;
-	} while (w != end);
-}
-
 static int znear(struct capn_segment *s, char *w, uint64_t val, char **body)
 {
 	int32_t off;
@@ -2303,8 +2285,7 @@ static int zgrow(struct zhash *h, struct zst *k)
 	neu = (struct zent *) capn_alloc(bytes);
 	if (!neu)
 		return -1;
-	/* The new table is a whole number of eight-word groups. */
-	zmore((uint64_t *) (void *) neu, (uint32_t) (bytes >> 3));
+	memset(neu, 0, bytes);
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
@@ -3215,7 +3196,7 @@ static int zreserve(struct zst *k, struct zhash *h)
 	block = (char *) capn_alloc(bytes);
 	if (!block)
 		return -1;
-	zwords((uint64_t *) (void *) (block + frames), (uint32_t) (table >> 3));
+	memset(block + frames, 0, table);
 	c = (struct zchunk *) (void *) block;
 	c->prev = NULL;
 	c->next = NULL;
