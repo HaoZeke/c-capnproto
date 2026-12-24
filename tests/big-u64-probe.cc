@@ -1,6 +1,5 @@
 /* List(UInt64) copy under Cap'n Proto C++ 1.4.0.
  * Counts are 268435456 and 268435455.
- * The command is recorded in logs/big-u64.txt.
  */
 #include <capnp/any.h>
 #include <capnp/list.h>

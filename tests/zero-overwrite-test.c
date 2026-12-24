@@ -1,6 +1,7 @@
 /* Overwrite zeroes the old object, then copies. Bytes match the
  * Cap'n Proto C++ 1.4.0 oracle, except the rejected composite: the
- * reader refuses that list, so its body and neighbour stay. */
+ * reader refuses that list, so its body and neighbour stay.
+ * A row whose comment names develop follows that result. */
 #define _GNU_SOURCE
 #include "capnp_c.h"
 #include <stdio.h>
@@ -770,7 +771,9 @@ static void hash_row(int depth)
 			unsigned b;
 
 			memcpy(&v, sg->data + k, 8);
-			/* 1.4.0 leaves the offset-one landing word. */
+			/* This library leaves the offset-1 landing tag.
+			 * 1.4.0 clears that word.
+			 */
 			v = capn_flip64(v);
 			if (v != 0 && v != 0x0001000800000000ull)
 				bad(name);
@@ -6525,8 +6528,11 @@ static void data_cycle_row(void)
 			lens[0] = n * 8;
 			rc = segs_ok(segs, lens, 1);
 			sprintf(name, "cyc-%d-%d", dw, ptrs);
-			/* A pointer that lands on the root is a cycle.
-			 * 1.4.0 faults and does not store. The other shapes fault too.
+			/* When the parent has one pointer, the back offset lands
+			 * on the root. While the landing index is still in the
+			 * data section, it lands on a data word. 1.4.0 faults
+			 * before a store in both cases. A landing on a null
+			 * slot clears every word.
 			 */
 			if (rc) {
 				if (memcmp(buf, snap, (size_t) n * 8u))
@@ -7652,7 +7658,7 @@ static void list_slot_cycle(int nslots, int at, const char *name)
 	}
 	memcpy(snap, r.seg->data, len);
 	rc = capn_setp(list, 0, neu);
-	/* C++ 1.4.0 zeros each leaf before the cycle, then throws.
+	/* C++ 1.4.0 zeros each leaf before the cycle, then faults.
 	 * The cycle slot and everything after it stay.
 	 */
 	{

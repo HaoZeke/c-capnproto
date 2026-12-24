@@ -5,9 +5,10 @@
  * Another capnp version exits 77. A missing pkg-config exits 77.
  * Each row prints the return, then every word that changed.
  * A word that stays is not printed. Rows that fit in the buffer also
- * print the canary word just past the object. The overrun, far overrun,
- * capability, and excess rows sit on a guard page. The composite, list,
- * and negative-offset rows do too. The segment-length rows use a builder
+ * print the canary word just past the object. overrun, far-overrun,
+ * cap-nested, cap-word4, excess-09, excess-0d, comp-huge, comp-short,
+ * ptrlist-past, and byte-past sit against an unmapped page. neg-off
+ * has an unmapped page on each side. The segment-length rows use a builder
  * whose reported word count is not the allocation. The empty double-far
  * row builds its segments with SegmentInit. A one-word tag on a null
  * landing is a separate row. Rows past a one-word segment, and rows

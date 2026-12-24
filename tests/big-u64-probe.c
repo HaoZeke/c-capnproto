@@ -1,6 +1,5 @@
-/* List(UInt64) copy on this library and on develop.
+/* List(UInt64) copy on this library.
  * Counts are 268435456 and 268435455.
- * The command is recorded in logs/big-u64.txt.
  */
 #include "capnp_c.h"
 
