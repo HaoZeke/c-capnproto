@@ -2630,8 +2630,8 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * finishes successfully and the word is a slot of a wider
 			 * body, a pointer in a list or a composite element, or the
 			 * slot of a one-pointer struct whose pad fits. If that body
-			 * returns -1, a word it has not yet zeroed is left
-			 * unchanged. A word an earlier body already zeroed stays zero.
+			 * returns -1 and no earlier clear has zeroed this word, this
+			 * word stays. A word an earlier clear already zeroed stays zero.
 			 * A missing segment still fails.
 			 */
 			pok = zpad_ok(s, val, 16, &padseg, &pad);
