@@ -2751,8 +2751,13 @@ list_body:
 		return ZD_PTRS;
 	}
 	n = zprim_bytes(es, count);
-	/* A primitive body that does not fit is not stored. Develop
-	 * leaves those bytes and still clears the pointer.
+	/* A primitive body that does not fit is not stored.
+	 * Those bytes stay on develop.
+	 * When zero_word follows a one-pointer struct onto that list,
+	 * develop leaves the pointer.
+	 * The root of capn_setp, and a slot of a wider body, are
+	 * cleared on develop.
+	 * This walk clears the pointer in each of those cases.
 	 */
 	if (n && !zfit(s, body, n))
 		n = 0;
@@ -2785,8 +2790,10 @@ clear_body:
 }
 
 /* C++ 1.4.0 zeroObject walks segment memory with no reader nesting
- * limit and no traversal budget. Bytes outside the object stay put.
- * A composite tag that overruns the list is not a body.
+ * limit and no traversal budget.
+ * C++ 1.4.0 can clear past a composite list whose tag overruns it.
+ * On develop and on this walk, bytes outside the object stay put.
+ * An overrunning composite tag is not a body on either of those.
  */
 static int zrun(struct zst *k, struct zhash *h, struct capn_segment *s,
 		char *w)
