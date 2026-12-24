@@ -86,6 +86,10 @@ static void child_end(const uint64_t *words, int pfd)
 	_exit(2);
 }
 
+/* 0 when the child finished the clear.
+ * 1 when the child threw or the guard fired.
+ * 2 when the child could not be run.
+ */
 static int end_guard(const uint64_t *words, uint64_t *out)
 {
 	int p[2];

@@ -82,6 +82,10 @@ static void row_leave(void)
 	row_armed = 0;
 }
 
+/* ASan and TSan call malloc while the runtime starts.
+ * Those builds compile without the allocation count.
+ * Valgrind interposes too, so the count stays unused there.
+ */
 #if !ZERO_ASAN
 static int under_vg(void)
 {
@@ -100,6 +104,7 @@ static void (*real_free)(void *);
 static char resolve_buf[64];
 static int resolve_used;
 
+/* dlsym can call malloc and free before the real symbols are known. */
 static void *resolve_hold(size_t n)
 {
 	if (!resolve_used && n <= sizeof resolve_buf) {
@@ -242,6 +247,7 @@ static uint64_t sp(int off, int dw, int ptrs) {
 static uint64_t lp(int off, int es, int count) {
 	return 1ull | ((uint64_t)off << 2) | ((uint64_t)es << 32) | ((uint64_t)count << 35);
 }
+/* A negative offset must not sign-extend into the size fields. */
 static uint64_t spu(int off, int dw, int ptrs) {
 	return (uint64_t) ((uint32_t) off << 2) |
 		((uint64_t) dw << 32) | ((uint64_t) ptrs << 48);
@@ -254,6 +260,9 @@ static uint64_t fp(int id, int off, int dbl) {
 	return (dbl ? 6ull : 2ull) | (uint64_t)off | ((uint64_t)id << 32);
 }
 
+/* capn_setp may zero words and then return -1. Those words stay zero.
+ * Callers that need a byte image compare it themselves.
+ */
 static int watch_setp(capn_ptr p, int off, capn_ptr tgt)
 {
 	return (capn_setp)(p, off, tgt);
@@ -761,8 +770,7 @@ static void hash_row(int depth)
 			unsigned b;
 
 			memcpy(&v, sg->data + k, 8);
-			/* 1.4.0 leaves the offset-one landing word.
-			 * The segment holds that word little-endian. */
+			/* 1.4.0 leaves the offset-one landing word. */
 			v = capn_flip64(v);
 			if (v != 0 && v != 0x0001000800000000ull)
 				bad(name);
@@ -2756,6 +2764,9 @@ static void cycle_row(const char *name, void (*fill)(char *), int bytes)
 		int rc;
 
 #if ZERO_ASAN
+		/* The sanitizer writes the expected fault on the child stream.
+		 * That stream is discarded.
+		 */
 		{
 			int sink;
 
@@ -5653,6 +5664,9 @@ static void fan_depth(int depth, const char *name)
 				}
 			}
 		}
+		/* Later segments keep one landing word per packed struct.
+		 * Both match the reference clear.
+		 */
 		if (wild || (depth == 1000 && nz != 1496) ||
 		    (depth == 4000 && nz != 7472) ||
 		    (depth != 1000 && depth != 4000 && nz != 0))
@@ -8642,6 +8656,11 @@ static void dfar_two_row(void)
 
 static void deep_rows(void)
 {
+	/* A 40-node ladder clears. Skipping the oldest path chunk on
+	 * reinsert returns -1 and leaves the early words. A 40-deep
+	 * cycle still returns -1 with the image unchanged, so this
+	 * ladder is the row that catches that skip.
+	 */
 	deep_ladder(40, "reinsert-40");
 	deep_ladder(4095, "ladder-4095");
 	deep_ladder(4096, "ladder-4096");
@@ -9266,6 +9285,9 @@ static void span_row(int n, int far, int cycle, int mode)
 		return;
 	}
 	if (!pid) {
+		/* An earlier empty SIGALRM handler must not survive into the child.
+		 * The default action kills a hang with signal 14.
+		 */
 		signal(SIGALRM, SIG_DFL);
 		alarm(2);
 		_exit(span_once(n, far, cycle, mode));
@@ -9352,6 +9374,7 @@ static uint64_t seg_fnv(struct capn *c)
 	return h;
 }
 
+/* Cleared ladder bytes, matched to the base library on this layout. */
 static uint64_t ladder_ref(int n)
 {
 	switch (n) {
@@ -9826,11 +9849,7 @@ static void dfar_one_row(void)
 		bad("dfar-one");
 }
 
-/* Double-far landing. len is the segment length. The buffer is
- * longer, so the words at and past that length are visible.
- * plant_at replaces one of those words, or -1 leaves hex 33.
- * The clear returns 0. The pad and the root become 0.
- * Every byte of the landing buffer stays, including a word that
+/* Every byte of the landing buffer stays, including a word that
  * 1.4.0 zeroes when the tag has a size.
  */
 static void dfar_past_row(const char *name, uint64_t far, uint64_t tag,
@@ -11126,11 +11145,7 @@ static int seg_room(struct capn_segment *s, size_t sz)
 	return s && s->len <= s->cap && sz <= s->cap - s->len;
 }
 
-/* Both slots name one child. The bottom slot is an empty pointer.
- * The clear finishes at every depth and the bytes match 1.4.0.
- * new_data walks from the head. Full segments stay behind the cursor,
- * and the walk starts at the first segment that still has room.
- */
+/* The clear finishes at every depth and the bytes match 1.4.0. */
 static int build_dia1(struct capn *c, int n)
 {
 	capn_ptr r, child;
@@ -12681,6 +12696,9 @@ static void addr_wrap_row(void)
 	struct capn c;
 	struct capn_segment seg, far;
 	char b[64], snap[64];
+	/* 0xFFFF below the top of the address space. Adding 0x20000 wraps
+	 * that base on a 32-bit pointer and on a 64-bit pointer.
+	 */
 	char *hi = (char *) (UINTPTR_MAX - (uintptr_t) 0xFFFFu);
 	int rc;
 

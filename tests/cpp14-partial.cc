@@ -874,6 +874,9 @@ static void shortseg(const char *name, uint64_t *in, int n)
 	_exit(0);
 }
 
+/* The segment is 2 words. The allocation continues through the far
+ * offset, and those bytes are zero, so the read stays defined.
+ */
 static void sfar_oob(uint64_t *in)
 {
 	size_t bytes = 128;
@@ -926,6 +929,9 @@ static void sfar_oob(uint64_t *in)
 	_exit(0);
 }
 
+/* The allocation is 512 bytes and stays zero past the segment.
+ * A body that runs past the segment is still inside this buffer.
+ */
 static void wide(const char *name, uint64_t *in, int n, int seglen, int fill)
 {
 	size_t bytes = 512;

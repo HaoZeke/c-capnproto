@@ -2406,6 +2406,7 @@ static void zmark_leave(struct zst *k)
 		k->top->count = 1;
 }
 
+/* A failed fit returns all ones. */
 static uint32_t zrefit(struct zfr *f, uint32_t hi)
 {
 	uint32_t ndat = (uint32_t) U16(hi) * 8u;
@@ -2432,9 +2433,6 @@ static int zslot(struct zst *k, struct zfr **out)
 	return 0;
 }
 
-/* Open one far or list frame. The low byte is the kind. A set high
- * byte places the frame. The struct chain does not call this.
- */
 static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
 		struct capn_segment *s, char *w, char *body, unsigned desc)
 {
@@ -2461,14 +2459,10 @@ static struct zfr *zopen_frame(struct zhash *h, struct zst *k,
 	return f;
 }
 
-/* Near structs in one segment. Each struct is pushed and hashed
- * before its pointer slots are followed. The slot loop walks every
- * pointer count. A struct slot stays here. Any other live pointer
- * returns 1 so the caller decodes that word. 0 leaves finished
- * struct frames for the caller to pop. 2 means the root body is
- * outside the segment. 3 hands a data body back to the caller, and
- * the word count is in val. -1 fails the walk. Bytes already stored
- * stay zero.
+/* 0 resumes with no decoded word. 1 is a non-struct slot, and the
+ * word is in val. 2 means the root body is outside the segment.
+ * 3 is a data body, and the word count is in val. -1 fails the
+ * walk. Bytes already stored stay zero.
  */
 static int zchain(struct zst *k, struct zhash *h, struct capn_segment **sp,
 		char **wp, uint64_t *vp)
@@ -2510,6 +2504,9 @@ descend:
 	off = (int32_t) U32(val) >> 2;
 	rel = (int64_t) (uintptr_t) w - (int64_t) (uintptr_t) data;
 	next = rel + ((int64_t) off + 1) * 8;
+	/* The segment length fits in a signed offset, so a negative
+	 * next is above that length.
+	 */
 	if ((uint64_t) next > len || n > len - (uint64_t) next) {
 		if (k->top < k->base) {
 			k->outside = 1;
@@ -2745,8 +2742,7 @@ list_body:
 	}
 	n = zprim_bytes(es, count);
 	/* A primitive body that does not fit is not stored. Develop
-	 * leaves those bytes and still clears the pointer. A zero
-	 * count already returned above.
+	 * leaves those bytes and still clears the pointer.
 	 */
 	if (n && !zfit(s, body, n))
 		n = 0;
@@ -2829,10 +2825,8 @@ decode_val:
 			rc = zchain(k, h, &s, &w, &val);
 			if (rc < 0)
 				return -1;
-			/* 1 is a non-struct slot. The word is in val. */
 			if (rc == 1)
 				goto decode_val;
-			/* 3 is a data body. The word count is in val. */
 			if (rc == 3) {
 				span = w;
 				nwords = (uint32_t) val;
@@ -2855,6 +2849,9 @@ resume:
 			n = f->datasz;
 			goto clear_body;
 		case ZK_STRUCT:
+			/* A child that emptied this tag does not drop
+			 * the pointer slots still left.
+			 */
 			if (f->slot >= f->ptrs)
 				goto clear_done;
 			goto struct_slots_body;
@@ -2959,7 +2956,7 @@ pop_frame:
 	ht = h->e;
 	basep = k->base;
 pop_chain:
-	/* One pop clears the slot and steps to the parent frame. */
+	/* One pop clears the slot. */
 	f = k->top;
 	if (f->hslot) {
 		ht[f->hslot - 1u].w = 0;
@@ -3190,6 +3187,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			rc = 0;
 			goto done;
 		}
+		/* A later failure leaves the words already stored at zero. */
 		if (p.ptrs && p.seg && el) {
 			for (i = 0; i < (int) p.ptrs; i++) {
 				int crc = zclear_word(p.seg,
