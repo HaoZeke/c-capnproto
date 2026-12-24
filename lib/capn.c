@@ -2016,11 +2016,14 @@ struct zst {
 	/* Set when the pointer being cleared is the first word and its
 	 * struct payload, or the start of its list payload, is not
 	 * contained in the segment. A pointer list whose body does not
-	 * fit, and a composite list whose tag or body does not fit, also
-	 * set it. A non-null replacement may still store the new pointer.
-	 * A null clear returns -1 and does not clear that word. A nested
-	 * pointer still fails the walk. A root primitive list whose start
-	 * is contained is cleared even when its body runs past the segment.
+	 * fit also sets it. A composite list sets it when its tag does
+	 * not fit, or when that tag fits and the declared word span does
+	 * not. An element body that does not fit fails the walk and does
+	 * not set it. A non-null replacement may still store the new
+	 * pointer. A null clear returns -1 and does not clear that word.
+	 * A nested pointer still fails the walk. A root primitive list
+	 * whose start is contained is cleared even when its body runs
+	 * past the segment.
 	 */
 	int outside;
 };
@@ -2403,8 +2406,8 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
  * Develop leaves that slot when zero_word follows the one-pointer struct
  * onto a far pad past the end of a present segment, or onto a composite
  * list whose tag overruns the list.
- * When a double far reaches a one-pointer struct, develop clears
- * the slot after the pad walk returns.
+ * When a double far reaches a one-pointer struct that fits, develop
+ * clears the slot after the pad walk returns.
  * count is 0 on a struct frame. It is set to 1 only when the slot walk
  * returned success because a far pad is past the end of a present
  * segment or a composite tag overruns the list.
@@ -2612,7 +2615,15 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * struct that fits, develop clears that struct's slot.
 			 * This walk clears that slot unless the slot is a far
 			 * pad past the end of a present segment or a composite
-			 * list whose tag overruns the list.
+			 * list whose tag overruns the list. Those two leave
+			 * the slot and return 0. A slot whose object is not
+			 * contained fails the walk and leaves the image
+			 * unchanged: a struct whose body does not fit, a
+			 * pointer list whose body does not fit, a composite
+			 * whose tag or body is not contained, and a primitive
+			 * list whose start is not contained. A primitive list
+			 * whose start is contained is cleared even when its
+			 * body runs past the segment.
 			 * Every other clear of this word is the caller's.
 			 * A missing segment still fails.
 			 */
