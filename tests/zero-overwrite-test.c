@@ -979,7 +979,7 @@ static void far_cycle(int n, const char *name)
 		put_word(buf[i], fp(nxt, 0, 0));
 		attach(&c, &seg[i], buf[i], 16);
 	}
-	/* A far cycle faults in 1.4.0 and the lease.
+	/* A far cycle faults in 1.4.0.
 	 * The words stay and the call returns -1.
 	 */
 	if (capn_setp(capn_root(&c), 0, nul()) == 0)
@@ -1239,7 +1239,9 @@ static void exact64(const char *name, void (*fill)(char *))
 		capn_init_malloc(&c);
 		attach(&c, &seg, b, 64);
 		/* The landing's struct runs past the segment.
-		 * 1.4.0 faults before a store.
+		 * The call returns -1 and the bytes stay.
+		 * On a guard page, 1.4.0 faults before a store.
+		 * A mapped tail is cleared.
 		 */
 		if (capn_setp(capn_root(&c), 0, nul()) == 0 ||
 		    memcmp(b, saved, 64))
@@ -1269,7 +1271,9 @@ static void exact_head(const char *name, void (*fill)(char *))
 
 		memcpy(saved, b, 64);
 		/* The data body starts in the segment and runs past it.
-		 * 1.4.0 faults before a store.
+		 * The call returns -1 and the bytes stay.
+		 * On a guard page, 1.4.0 faults before a store.
+		 * A mapped tail is cleared.
 		 */
 		if (capn_setp(capn_root(&c), 0, nul()) == 0 ||
 		    memcmp(b, saved, 64))
@@ -1367,8 +1371,10 @@ static void image_rows(void)
 	kept_body("comp-short-ptr", fill_cptr, 8);
 	image_row("comp-cross", fill_cross, 8, cross_live, 1);
 	image_row("dfar-ov", fill_dfar, 8, dfar_live, 3);
-	/* sp(0, 20, 0) on eight words ends at a guard. 1.4.0 faults
-	 * before a store, so every byte stays. The double far does too.
+	/* sp(0, 20, 0) on eight words runs past the segment.
+	 * The call returns -1 and every byte stays. The double far does too.
+	 * On a guard page, 1.4.0 faults before a store.
+	 * A mapped tail is cleared, including bytes past the segment.
 	 */
 	image_fail("past-struct", fill_past_st, 8);
 	image_fail("past-dfar", fill_past_df, 8);
@@ -2089,8 +2095,8 @@ static void fill_rev1c(char *p)
 }
 
 /* The inner composite count does not fit the list maximum.
- * 1.4.0 clears the struct body word and returns -1.
- * The other words and the canary stay.
+ * 1.4.0 clears the struct body word and then throws.
+ * The other words and the canary stay. The call returns -1.
  */
 static void rev7_row(void)
 {
@@ -2846,7 +2852,8 @@ static void cycle_zero_row(const char *name, void (*fill)(char *), int bytes)
 		seg.len = (size_t) bytes;
 		rc = capn_setp(capn_root(&c), 0, nul());
 		/* The child pointer section runs past the segment.
-		 * 1.4.0 faults before a store, so every byte stays.
+		 * The call returns -1 and every byte stays.
+		 * 1.4.0 faults and does not store.
 		 */
 		if (!rc || memcmp(b, snap, (size_t) bytes) != 0)
 			bad(name);
@@ -6519,7 +6526,7 @@ static void data_cycle_row(void)
 			rc = segs_ok(segs, lens, 1);
 			sprintf(name, "cyc-%d-%d", dw, ptrs);
 			/* A pointer that lands on the root is a cycle.
-			 * 1.4.0 faults before a store. Any other shape clears.
+			 * 1.4.0 faults and does not store. The other shapes fault too.
 			 */
 			if (rc) {
 				if (memcmp(buf, snap, (size_t) n * 8u))
