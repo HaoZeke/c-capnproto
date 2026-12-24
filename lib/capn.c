@@ -1999,7 +1999,7 @@ copy_done:
  * The table starts at 64 slots and doubles when the next key would pass half.
  * Growth at that half gives 32 live keys a new table of 128 slots.
  * That is four slots for each of those keys.
- * The table slots are uintptr_t, so the table is cleared as bytes.
+ * The table slots are uintptr_t, so the table is cleared one slot at a time.
  * A frame is written when it is opened.
  * A leaf object is zeroed in place.
  * A frame is opened only when the object contains pointer words.
@@ -2158,6 +2158,23 @@ static void zwords(uint64_t *w, uint32_t nw)
 		w[0] = 0;
 }
 
+/* The path table. Each step stores two slots at the front and two at
+ * the back. The count is a multiple of eight, so the two ends meet.
+ */
+static void zmore(uintptr_t *w, uint32_t nw)
+{
+	uintptr_t *end = w + nw;
+
+	do {
+		w[0] = 0;
+		w[1] = 0;
+		end[-1] = 0;
+		end[-2] = 0;
+		w += 2;
+		end -= 2;
+	} while (w != end);
+}
+
 static int znear(struct capn_segment *s, char *w, uint64_t val, char **body)
 {
 	int32_t off;
@@ -2285,7 +2302,8 @@ static int zgrow(struct zhash *h, struct zst *k)
 	neu = (struct zent *) capn_alloc(bytes);
 	if (!neu)
 		return -1;
-	memset(neu, 0, bytes);
+	/* The new table is a whole number of eight-slot groups. */
+	zmore(&neu->w, need);
 	old = h->e;
 	oldcap = h->cap;
 	oldused = h->used;
@@ -3196,7 +3214,7 @@ static int zreserve(struct zst *k, struct zhash *h)
 	block = (char *) capn_alloc(bytes);
 	if (!block)
 		return -1;
-	memset(block + frames, 0, table);
+	zmore((uintptr_t *) (void *) (block + frames), Z_TABLE0);
 	c = (struct zchunk *) (void *) block;
 	c->prev = NULL;
 	c->next = NULL;
