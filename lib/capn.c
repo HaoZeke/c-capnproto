@@ -2598,8 +2598,9 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 	if ((val & 3) == FAR_PTR) {
 		if (val & 4) {
 			/* A pad past the end of a present segment names
-			 * no object. Develop returns before that pad.
-			 * The pointer word is cleared by the caller.
+			 * no object. Develop returns before that pad
+			 * and leaves a one-pointer struct's slot.
+			 * Every other clear of this word is the caller's.
 			 * A missing segment still fails.
 			 */
 			pok = zpad_ok(s, val, 16, &padseg, &pad);
@@ -2663,6 +2664,7 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 		if (!f)
 			return -1;
 		f->datasz = 8;
+		/* The pad may itself be a double far. */
 		*sp = qs;
 		*wp = qp;
 		return ZD_DECODE;
@@ -3194,7 +3196,8 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			rc = 0;
 			goto done;
 		}
-		/* A later failure leaves the words already stored at zero. */
+		/* setWithCaveats zeroes each old pointer, then copies.
+		 * A later failure leaves the words already stored at zero. */
 		if (p.ptrs && p.seg && el) {
 			for (i = 0; i < (int) p.ptrs; i++) {
 				int crc = zclear_word(p.seg,
