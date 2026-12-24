@@ -138,11 +138,6 @@ static void one(const char *name, uint64_t *in, int n)
 	_exit(0);
 }
 
-/* The segment ends at a guard page. seglen is the whole segment.
- * Words before n are the shape. The rest of the segment is 0xAB.
- * which 0 clears the root. which 1 clears the pointer inside it.
- * The builder stays alive until the image is printed.
- */
 static void guarded(const char *name, const uint64_t *in, int n,
 		int seglen, int which,
 		uint64_t pad = 0xababababababababull)
@@ -223,9 +218,6 @@ static void guarded(const char *name, const uint64_t *in, int n,
 	}
 }
 
-/* The segment starts at the page after a guard page, so a target
- * before the segment faults. The following page is also a guard.
- */
 static void before(const char *name, const uint64_t *in, int n, int seglen)
 {
 	long page = sysconf(_SC_PAGESIZE);
@@ -310,9 +302,6 @@ public:
 	}
 };
 
-/* Double-far into a segment whose space has length 0.
- * The builder is SegmentInit. tag is the second pad word.
- */
 static void dfar_init(const char *name, uint64_t tag)
 {
 	alignas(8) capnp::word seg0[4];
@@ -377,11 +366,6 @@ static void dfar_init(const char *name, uint64_t tag)
 	_exit(0);
 }
 
-/* Double-far landing. far is the first pad word and tag is the
- * second. seg2 has eight words. space_n and used are the segment
- * the builder sees. plant_at names a word to replace before the
- * clear, or -1 to leave the hex 33 fill. Every changed word prints.
- */
 static void dfar_past(const char *name, uint64_t far, uint64_t tag,
 		int space_n, int used, int plant_at, uint64_t plant)
 {
@@ -462,7 +446,6 @@ static void dfar_past(const char *name, uint64_t far, uint64_t tag,
 	_exit(0);
 }
 
-/* Reports a word count that is not the size of the buffer. */
 class LieBuilder : public capnp::MessageBuilder {
 public:
 	LieBuilder(capnp::word *b, size_t n) : buf(b), nwords(n) {}
@@ -547,9 +530,6 @@ int main(void)
 	uint64_t w[16];
 
 	std::memset(w, 0, sizeof w);
-	/* Three pointer slots. The first leaf's data is zeroed. The
-	 * capability throws when the table is empty. The gap stays.
-	 */
 	w[0] = sp(0, 0, 3);
 	w[1] = sp(2, 1, 0);
 	w[2] = 3;
@@ -842,9 +822,6 @@ int main(void)
 	return 0;
 }
 
-/* Segment length is n words. Eight bytes past that length stay
- * allocated, so a write past the segment is visible.
- */
 static void shortseg(const char *name, uint64_t *in, int n)
 {
 	size_t bytes = (size_t)n * 8u + 8u;
@@ -897,9 +874,6 @@ static void shortseg(const char *name, uint64_t *in, int n)
 	_exit(0);
 }
 
-/* The segment is 2 words. The allocation continues through the far
- * offset, and those bytes are zero, so the read stays defined.
- */
 static void sfar_oob(uint64_t *in)
 {
 	size_t bytes = 128;
@@ -952,9 +926,6 @@ static void sfar_oob(uint64_t *in)
 	_exit(0);
 }
 
-/* The allocation is 512 bytes and stays zero past the segment.
- * A body that runs past the segment is still inside this buffer.
- */
 static void wide(const char *name, uint64_t *in, int n, int seglen, int fill)
 {
 	size_t bytes = 512;

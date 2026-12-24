@@ -65,7 +65,6 @@ static void arm_rows(void)
 	sigaction(SIGBUS, &sa, NULL);
 }
 
-/* 1 when this row already reported a fault. */
 static int row_enter(const char *name)
 {
 	row_name = name;
@@ -83,17 +82,6 @@ static void row_leave(void)
 	row_armed = 0;
 }
 
-/* Armed only around one capn_setp.
- * The first two allocations are the pointer stacks, 6336 bytes.
- * The clear then reserves one block: a sentinel, 16 frames, and a 64-slot table.
- * Those three calls are 7688 bytes. A longer path or a fuller table
- * allocates another block. If that later allocation fails, the clear
- * returns -1 and bytes already stored stay zero.
- * If one of the three reserve calls fails, nothing has been stored.
- * ASan and TSan call malloc while the runtime starts.
- * Those builds compile without the allocation count.
- * Valgrind interposes too, so the count stays unused there.
- */
 #if !ZERO_ASAN
 static int under_vg(void)
 {
@@ -112,7 +100,6 @@ static void (*real_free)(void *);
 static char resolve_buf[64];
 static int resolve_used;
 
-/* dlsym can call malloc and free before the real symbols are known. */
 static void *resolve_hold(size_t n)
 {
 	if (!resolve_used && n <= sizeof resolve_buf) {
@@ -212,7 +199,6 @@ void *calloc(size_t a, size_t b)
 	return real_calloc(a, b);
 }
 
-/* Pointer stacks plus one reserve block for the frames and the table. */
 static int walk_heap_ok(void)
 {
 	if (under_vg())
@@ -224,7 +210,6 @@ static int walk_heap_ok(void)
 	return 0;
 }
 
-/* 1 when the clear reserved its heap, or reserved and then grew. */
 static int clear_alloc_ok(void)
 {
 	if (under_vg())
@@ -257,7 +242,6 @@ static uint64_t sp(int off, int dw, int ptrs) {
 static uint64_t lp(int off, int es, int count) {
 	return 1ull | ((uint64_t)off << 2) | ((uint64_t)es << 32) | ((uint64_t)count << 35);
 }
-/* A negative offset must not sign-extend into the size fields. */
 static uint64_t spu(int off, int dw, int ptrs) {
 	return (uint64_t) ((uint32_t) off << 2) |
 		((uint64_t) dw << 32) | ((uint64_t) ptrs << 48);
@@ -270,9 +254,6 @@ static uint64_t fp(int id, int off, int dbl) {
 	return (dbl ? 6ull : 2ull) | (uint64_t)off | ((uint64_t)id << 32);
 }
 
-/* capn_setp may zero words and then return -1. Those words stay zero.
- * Callers that need a byte image compare it themselves.
- */
 static int watch_setp(capn_ptr p, int off, capn_ptr tgt)
 {
 	return (capn_setp)(p, off, tgt);
@@ -359,13 +340,11 @@ static void cap_row(void) {
 	iface = capn_new_interface(r.seg, 0, 0); iface.cap_idx = 4;
 	capn_setp(inner, 0, iface); capn_setp(box, 0, inner);
 	rc = capn_setp(box, 0, nul());
-	/* A capability in range of the table is cleared. */
 	if (rc != 0 || capn_flip64(*(uint64_t *) inner.data) != 0)
 		bad("cap");
 	capn_free(&c);
 }
 
-/* A capability in range of the table is cleared. */
 static void cap_image(void)
 {
 	struct capn c;
@@ -1028,9 +1007,6 @@ static void expect_words(const char *name, const char *b, int words,
 	}
 }
 
-/* Segment is `words` long.
- * The next word is a canary outside the segment.
- */
 static void image_row(const char *name, void (*fill)(char *), int words,
 		const int *live, int nlive)
 {
@@ -1057,9 +1033,6 @@ static void image_row(const char *name, void (*fill)(char *), int words,
 	free(b);
 }
 
-/* The call returns 0. The first nclear words become zero.
- * The other filled words stay. The tail byte stays 0x5a.
- */
 static void cleared_n(const char *name, void (*fill)(char *), int words,
 		int nclear)
 {
@@ -1097,7 +1070,6 @@ static void cleared_n(const char *name, void (*fill)(char *), int words,
 	free(b);
 }
 
-/* The filled words stay and the call returns -1. */
 static void image_fail(const char *name, void (*fill)(char *), int words)
 {
 	struct capn c;
@@ -1270,9 +1242,6 @@ static void exact64(const char *name, void (*fill)(char *))
 	free(b);
 }
 
-/* A data body that starts in the segment and runs past it.
- * The clear returns -1 and leaves every byte.
- */
 static void exact_head(const char *name, void (*fill)(char *))
 {
 	struct capn c;
@@ -1323,7 +1292,6 @@ static void nest_ovf_row(void)
 	capn_free(&c);
 }
 
-/* The pointer word is overwritten. A refused composite body stays. */
 static void kept_body(const char *name, void (*fill)(char *), int words)
 {
 	struct capn c;
@@ -1387,9 +1355,6 @@ static void image_rows(void)
 	image_row("order4", fill_o4, 8, o4_live, 1);
 	image_row("order8", fill_o8, 12, o8_live, 1);
 	image_row("two-ptr", fill_two, 8, two_live, 1);
-	/* The reader refuses these composites, so the body stays.
-	 * Only the pointer word is overwritten.
-	 */
 	kept_body("comp-canary", fill_ccan, 6);
 	kept_body("comp-short-ptr", fill_cptr, 8);
 	image_row("comp-cross", fill_cross, 8, cross_live, 1);
@@ -1409,7 +1374,6 @@ static void off1_row(int n, const char *name);
 static void spine_long(int n, const char *name);
 static void p3_row(int n, const char *name);
 
-/* n zero-data one-pointer structs, then one data word. */
 static void long_chain(int n, const char *name)
 {
 	struct capn c;
@@ -1535,7 +1499,6 @@ static void back_edge_row(void)
 	free(b);
 }
 
-/* A side chain of 48 clears inside the two heap blocks. */
 static void grow_fail_row(void)
 {
 	struct capn c;
@@ -1602,9 +1565,6 @@ static void grow_fail_row(void)
 			same = 0;
 		off += sg->len;
 	}
-	/* Limit 3 misses the first table growth. No byte is stored.
-	 * Sanitizers compile the limit out, so the clear finishes.
-	 */
 #if ZERO_ASAN
 	(void) same;
 	if (rc)
@@ -1620,11 +1580,6 @@ static void grow_fail_row(void)
 	capn_free(&c);
 }
 
-/* 200 list elements stay on one list frame.
- * The clear adds no further block.
- * Element zero's child writes zero over that element's pointer word.
- * The child's data word stays.
- */
 static void list_frame_row(void)
 {
 	struct capn c;
@@ -1796,10 +1751,6 @@ static uint64_t get_word(const char *p)
 	return capn_flip64(v);
 }
 
-/* Words in keep stay at those values.
- * Every other word is zero.
- * The next word is a canary outside the segment.
- */
 static void keep_row(const char *name, void (*fill)(char *), int words,
 		const struct keep *k, int nk)
 {
@@ -1878,11 +1829,6 @@ static void order_rows(void)
 	keep_row("alias17", fill_a17, 18, a17_k, 1);
 }
 
-/* 31 structs of 8 data bytes and two pointers.
- * The last pointer is a far to a one-word payload.
- * A finished clear zeroes that payload.
- * A failed grow leaves the message bytes unchanged.
- */
 static void grow_d31_row(void)
 {
 	struct capn c;
@@ -1975,9 +1921,6 @@ static void grow_d31_row(void)
 	capn_free(&c);
 }
 
-/* Twenty two-pointer structs.
- * The deepest data byte is cleared.
- */
 static void depth20_row(void)
 {
 	struct capn c;
@@ -2181,9 +2124,6 @@ static void word_zero(const char *name, const char *b, int idx)
 		bad(name);
 }
 
-/* Far landing sits in an earlier struct's data.
- * The landing and the data word it names are cleared.
- */
 static void rev2_row(void)
 {
 	struct capn c;
@@ -2248,9 +2188,6 @@ static void prefix24_row(void)
 	capn_init_malloc(&c);
 	attach(&c, &seg, b, sizeof b);
 	seg.len = 24 * 8;
-	/* The body starts inside the segment and runs past it.
-	 * The clear returns -1 and leaves every word.
-	 */
 	{
 		char saved[24 * 8];
 
@@ -2332,10 +2269,6 @@ static void rev6_row(void)
 	capn_free(&c);
 }
 
-/* Two packed 8-data structs, then a far to n more.
- * 161 leaves the old walk's landing full.
- * 160 is cleared.
- */
 static void s8far_row(int n, const char *name)
 {
 	struct capn c;
@@ -2372,10 +2305,6 @@ static void s8far_row(int n, const char *name)
 	free(b);
 }
 
-/* Segment 0 holds two 8-data structs and a far.
- * Each later segment is one 8-data struct whose pointer is a far.
- * All 26 are cleared.
- */
 static void hops_row(void)
 {
 	enum { N = 26 };
@@ -2415,14 +2344,6 @@ static void hops_row(void)
 	capn_free(&c);
 }
 
-/* 0-data 2-pointer chain.
- * Pointer 1 is an 8-byte 1-pointer struct.
- * The last pointer 0 is a 3-element composite.
- * The two heap blocks are allocated before any store.
- * A limit below 2 fails the second block.
- * The call returns -1 and every byte stays.
- * A limit of 2 or more clears the chain.
- */
 static void grow_shape(int depth, int limit, const char *name)
 {
 	struct capn c;
@@ -2522,10 +2443,6 @@ static void grow_shape(int depth, int limit, const char *name)
 			same = 0;
 		off += sg->len;
 	}
-	/* Limits 0 and 2 miss a pointer stack or the reserve block.
-	 * Limit 3 misses the first table growth.
-	 * The clear returns -1 and the snapshot stays.
-	 */
 	if (rc != -1 || !same)
 		bad(name);
 	free(snap);
@@ -2576,7 +2493,6 @@ static void s26_rows(void)
 		sprintf(n2, "grow2-%d", d);
 		if (d == 30 || d == 33)
 			grow_shape(d, 0, n0);
-		/* The reserve fails before a store at every depth. */
 		grow_shape(d, 2, n1);
 		grow_shape(d, 3, n2);
 	}
@@ -2587,11 +2503,6 @@ static void s26_rows(void)
 
 struct zr { int lo, hi; };
 
-/* Words in a zero range must be zero.
- * Every other word must stay the fill byte.
- * A far pad cleared too early leaves its target set.
- * That fails the zero range.
- */
 static void range_row(const char *name, void (*fill)(char *), int words,
 		const struct zr *z, int nz)
 {
@@ -2712,9 +2623,6 @@ static void comp29_row(void)
 	free(b);
 }
 
-/* Every byte of a zero-data two-pointer spine is zero.
- * That includes each pointer word.
- */
 static void spine_zero(int n, const char *name)
 {
 	struct capn c;
@@ -2816,10 +2724,6 @@ static void on_alarm(int sig)
 	(void) sig;
 }
 
-/* The child runs the clear.
- * A walk that fails to return fails the row.
- * The buffer is shared so the parent sees the bytes.
- */
 static void cycle_row(const char *name, void (*fill)(char *), int bytes)
 {
 	char *b, *snap;
@@ -2852,9 +2756,6 @@ static void cycle_row(const char *name, void (*fill)(char *), int bytes)
 		int rc;
 
 #if ZERO_ASAN
-		/* The sanitizer writes the expected fault on the child stream.
-		 * That stream is discarded.
-		 */
 		{
 			int sink;
 
@@ -2950,12 +2851,6 @@ static void fill_plcyc(char *p)
 	put_word(p + 8, 0x0000000efffffffdull);
 }
 
-/* Nine pointers.
- * Slot 0 is an 8-byte leaf.
- * Slot 1 is a 40-node chain whose continuation is slot 1.
- * The clear uses the two heap blocks.
- * The leaf data is zero.
- */
 static void grow_slot_row(void)
 {
 	struct capn c;
@@ -3014,9 +2909,6 @@ static void grow_slot_row(void)
 	malloc_arm = 0;
 	malloc_fail = 0;
 #endif
-	/* Limit 2 misses the frame chunk. The leaf stays 0xa5.
-	 * Sanitizers compile the limit out, so the clear finishes.
-	 */
 #if ZERO_ASAN
 	(void) same;
 	(void) leafp;
@@ -3055,12 +2947,6 @@ static int twop_clear(char *b, int words)
 	return isa(b, words * 8, 0) && isa(b + words * 8, 8, 0x5a);
 }
 
-/* Zero-data two-pointer chain.
- * The leaf word is the last word.
- * ms > 0 runs the clear in a child.
- * The child fails when the clear exceeds that many milliseconds.
- * The child is killed if it is still running after 2 seconds.
- */
 static void twop_row(int n, const char *name, int ms)
 {
 	int words = 3 * (n - 1) + 2;
@@ -3173,7 +3059,6 @@ static void fill_missfar(char *p)
 	put_word(p, fp(1, 0, 0));
 }
 
-/* capn_setp returns -1 and the segment bytes stay. */
 static void same_row(const char *name, void (*fill)(char *), int words)
 {
 	struct capn c;
@@ -3208,10 +3093,6 @@ static void same_row(const char *name, void (*fill)(char *), int words)
 	free(b);
 }
 
-/* Pointer list, one leaf, then a 40-pointer struct.
- * The clear uses the two heap blocks.
- * The leaf data is zero.
- */
 static void list40_row(void)
 {
 	struct capn c;
@@ -3252,9 +3133,6 @@ static void list40_row(void)
 	malloc_fail = 0;
 	malloc_limit = 2;
 #endif
-	/* Limit 2 misses the reserve block. Byte 1600 stays 0xa5.
-	 * Sanitizers compile the limit out, so the clear finishes.
-	 */
 #if ZERO_ASAN
 	if (rc)
 		bad("list40");
@@ -3271,9 +3149,6 @@ static void list40_row(void)
 	free(b);
 }
 
-/* Offset-1 chain.
- * The gap between a tag and its body stays.
- */
 static void off1_row(int n, const char *name)
 {
 	struct capn c;
@@ -3327,9 +3202,6 @@ static void off1_row(int n, const char *name)
 	free(b);
 }
 
-/* Pointer list of one spine.
- * One leaf slot and one continue slot.
- */
 static void spine_long(int n, const char *name)
 {
 	struct capn c;
@@ -3364,9 +3236,6 @@ static void spine_long(int n, const char *name)
 	free(b);
 }
 
-/* Zero-data three-pointer chain.
- * The payload follows the last slots.
- */
 static void p3_row(int n, const char *name)
 {
 	struct capn c;
@@ -3403,9 +3272,6 @@ static void p3_row(int n, const char *name)
 	free(b);
 }
 
-/* A far pointer to a missing segment returns -1.
- * The bytes stay.
- */
 static void missseg_row(void)
 {
 	struct capn c;
@@ -3444,10 +3310,6 @@ static void missseg_row(void)
 	free(b);
 }
 
-/* Shared buffer.
- * The child clears.
- * A walk that fails to return fails.
- */
 static int alarm_setp(char *b, int bytes, int *rc_out)
 {
 	struct sigaction sa;
@@ -3507,9 +3369,6 @@ static void farpad_row(const char *name, int words, uint64_t w0, uint64_t w2,
 	put_word(b + 16, w2);
 	if (three)
 		put_word(b + 32, w4);
-	/* A far cycle faults in both clears.
-	 * The far words stay.
-	 */
 	if (alarm_setp(b, words * 8, &rc) || rc == 0)
 		bad(name);
 	for (i = 0; i < words; i++) {
@@ -3532,9 +3391,6 @@ static void farpad_row(const char *name, int words, uint64_t w0, uint64_t w2,
 	munmap(b, (size_t) words * 8u);
 }
 
-/* A far word whose pad is that same word returns failure.
- * The word stays.
- */
 static void farself_row(void)
 {
 	char *b;
@@ -3571,7 +3427,6 @@ static void farself_row(void)
 	munmap(b, 32);
 }
 
-/* Two zero-data structs whose slots are a leaf and a one-pointer struct. */
 static void btree_row(void)
 {
 	struct capn c;
@@ -3619,8 +3474,6 @@ static void btree_row(void)
 	free(b);
 }
 
-/* A body that starts before the segment returns -1 and writes nothing.
- */
 static void preseg_row(const char *name, uint64_t word)
 {
 	struct capn c;
@@ -3646,8 +3499,6 @@ static void preseg_row(const char *name, uint64_t word)
 	free(raw);
 }
 
-/* A body that starts before the segment returns -1 at every length.
- */
 static void preseg_len_row(const char *name, uint64_t word, size_t len,
 		int want)
 {
@@ -3684,9 +3535,6 @@ static void preseg_len_row(const char *name, uint64_t word, size_t len,
 	free(img);
 }
 
-/* Three structs of 40 pointers.
- * The clear stays in the two heap blocks.
- */
 static void depth40_row(void)
 {
 	struct capn c;
@@ -3741,9 +3589,6 @@ static void depth40_row(void)
 	capn_free(&c);
 }
 
-/* A struct body starts one word before the segment.
- * The call returns -1 and leaves every byte.
- */
 static void preptr_row(void)
 {
 	struct capn c;
@@ -3772,9 +3617,6 @@ static void preptr_row(void)
 	free(raw);
 }
 
-/* Four data words and one pointer, body starting one word early.
- * The call returns -1 and leaves every byte.
- */
 static void pre4_row(void)
 {
 	struct capn c;
@@ -3801,9 +3643,6 @@ static void pre4_row(void)
 	free(raw);
 }
 
-/* The first element's data word is the second list element.
- * That element's payload stays.
- */
 static void alias2_row(void)
 {
 	struct capn c;
@@ -3826,10 +3665,6 @@ static void alias2_row(void)
 	capn_free(&c);
 }
 
-/* Double-far pad of one word.
- * That word names a missing segment.
- * The bytes stay and the clear returns -1.
- */
 static void dfar_short_row(const char *name, uint64_t pad)
 {
 	struct capn c;
@@ -3849,9 +3684,6 @@ static void dfar_short_row(const char *name, uint64_t pad)
 	capn_free(&c);
 }
 
-/* One intermediate one-pointer struct, then one data word.
- * A short fan stays in the two heap blocks.
- */
 static void wide3_row(void)
 {
 	static const int ns[] = {8, 31, 32, 40};
@@ -3988,7 +3820,6 @@ static int seg_meta(struct capn *c, const struct segshot *o)
 	return i == o->n;
 }
 
-/* A changed byte of a failed clear is zero. The stop is deterministic. */
 static int changed_are_zero(struct capn *c, const char *snap, size_t nb)
 {
 	struct capn_segment *sg;
@@ -4008,10 +3839,6 @@ static int changed_are_zero(struct capn *c, const char *snap, size_t nb)
 	return off == nb;
 }
 
-/* Calls 1..3 are the pointer stacks and the one reserve block.
- * Those fail before a store. A later failure returns -1 and
- * the bytes already stored are zero.
- */
 static int fault_stop_ok(struct capn *c, const char *snap, size_t nb,
 		int rc, int nth, const struct segshot *shot)
 {
@@ -4022,11 +3849,6 @@ static int fault_stop_ok(struct capn *c, const char *snap, size_t nb,
 	return changed_are_zero(c, snap, nb);
 }
 
-/* Fail the Nth malloc for every N a successful clear allocates.
- * The marked byte is zero after that success.
- * Calls 1..3 leave the image unchanged.
- * A later failure leaves the partial image of zeros stored so far.
- */
 static void fault_one(const char *name,
 		int (*build)(struct capn *, unsigned char **))
 {
@@ -4143,9 +3965,6 @@ static void fault_one(const char *name,
 	}
 }
 
-/* Outer element 0 is an 8-byte struct.
- * Element 1 is a chain of one-element pointer lists, forty lists in all.
- */
 static int build_deep40(struct capn *c, unsigned char **mark)
 {
 	capn_ptr r, top, cur, leaf;
@@ -4173,10 +3992,6 @@ static int build_deep40(struct capn *c, unsigned char **mark)
 	return 0;
 }
 
-/* Slot 0 is an 8-byte leaf.
- * Slot 1 is a composite chain of two links.
- * Failing any allocation of the clear leaves that leaf.
- */
 static int build_comp2(struct capn *c, unsigned char **mark)
 {
 	capn_ptr r, top, leaf, cur;
@@ -4212,9 +4027,6 @@ static int build_comp2(struct capn *c, unsigned char **mark)
 	return 0;
 }
 
-/* A composite leaf of one 8-byte word.
- * take stores that word as the byte the failed clear must keep.
- */
 static capn_ptr oom_leaf(struct capn_segment *seg, unsigned char **mark,
 		int take)
 {
@@ -4229,13 +4041,6 @@ static capn_ptr oom_leaf(struct capn_segment *seg, unsigned char **mark,
 	return list;
 }
 
-/* kind 0 puts the side composite in slot 0 and the chain in slot 1.
- * kind 1 reverses those slots.
- * kind 2 points both slots at the chain.
- * kind 3 puts the side in element 0 and the chain in element 1.
- * kind 4 and 5 are a side whose word count is 4, then 3.
- * Even kinds put that side in slot 0.
- */
 static capn_ptr oom_fat(struct capn_segment *seg, unsigned char **mark,
 		int take, int bytes)
 {
@@ -4471,11 +4276,6 @@ static int build_twop1000(struct capn *c, unsigned char **mark)
 	return build_twop(c, mark, 1000);
 }
 
-/* Nine-pointer structs.
- * Slot 0 is an 8-byte leaf.
- * Slot 1 is the next struct.
- * Seventy structs are linked through slot 1.
- */
 static int build_p9(struct capn *c, unsigned char **mark)
 {
 	capn_ptr r, s;
@@ -4508,7 +4308,6 @@ static int build_p9(struct capn *c, unsigned char **mark)
 	return 0;
 }
 
-/* Leaf in slot 0, the next list in slot 1. */
 static int build_plleaf(struct capn *c, unsigned char **mark)
 {
 	capn_ptr r, top;
@@ -4540,7 +4339,6 @@ static int build_plleaf(struct capn *c, unsigned char **mark)
 	return 0;
 }
 
-/* Depth 34 stays in the two heap blocks. A longer path may grow. */
 static void twop_heap(int n, const char *name)
 {
 	struct capn c;
@@ -4580,7 +4378,6 @@ static void twop_heap(int n, const char *name)
 	capn_free(&c);
 }
 
-/* depth is the number of one-pointer structs before the data word. */
 static void fan_row(int depth, int n, const char *name)
 {
 	struct capn c;
@@ -4778,12 +4575,8 @@ static void kind_rows(void)
 		exp[5] = b6;
 		exp[0] = exp[1] = exp[2] = 0;
 		if (k == 2) {
-			/* A far landing clears the one data word too. */
 			exp[4] = 0;
 		} else {
-			/* A landing that is not a far pointer clears the pad
-			 * and the root. The data word stays.
-			 */
 			exp[4] = a5;
 		}
 		words_row(name, in, exp, 6, 0);
@@ -4882,11 +4675,6 @@ static void heap_check(const char *name, int rc)
 #endif
 }
 
-/* depth is the number of one-pointer structs before the data word.
- * gap places an 8-byte struct between the parent and the children.
- * fill places a large struct first.
- * Later objects then sit in later segments.
- */
 static void fan_shape(int depth, int n, int gap, int fill, const char *name)
 {
 	struct capn c;
@@ -5005,11 +4793,6 @@ struct race_box {
 	int bad;
 };
 
-/* Forty nested 2-element pointer lists.
- * Element 0 is the next list.
- * Element 1 is an 8-byte struct.
- * Each thread uses its own message.
- */
 static void *race_lists(void *arg)
 {
 	struct race_box *b = arg;
@@ -5425,7 +5208,6 @@ static void s34_rows(void)
 
 		for (i = 0; i < 4; i++)
 			e[i] = in[i];
-		/* A capability in range of the table is cleared. */
 		for (i = 0; i < 4; i++)
 			e[i] = 0;
 		words_row("cap-struct", in, e, 4, 0);
@@ -5580,10 +5362,6 @@ static void prefix_rows(void)
 		exp[0] = 0;
 		exp[1] = in[1];
 		words_row("sfar-oob", in, exp, 2, 0);
-		/* The first slot empties the parent tag. The later
-		 * slot is still walked, and its body is cleared.
-		 * The emptied tag leaves the pointer words.
-		 */
 		in[0] = sp(0, 0, 2);
 		in[1] = spu(-2, 1, 0);
 		in[2] = sp(0, 1, 0);
@@ -5593,9 +5371,6 @@ static void prefix_rows(void)
 		exp[2] = in[2];
 		exp[3] = 0;
 		words_row("tag-emptied", in, exp, 4, 0);
-		/* The later slot is a cycle back to that slot.
-		 * The overwrite fails.
-		 */
 		in[2] = spu(-1, 0, 1);
 		in[3] = 0xabcdefabcdefabcdull;
 		exp[0] = 0;
@@ -5625,9 +5400,6 @@ static void prefix_rows(void)
 				cexp[i] = 0;
 			words_row("one-comp", cin, cexp, 8, 0);
 		}
-		/* Two pointers. The first is a far whose pad is past
-		 * the end. The second struct is walked and cleared.
-		 */
 		in[0] = sp(0, 0, 2);
 		in[1] = fp(0, 64, 0);
 		in[2] = sp(0, 1, 0);
@@ -5676,10 +5448,6 @@ static void prefix_rows(void)
 	partial_mid_row();
 }
 
-/* A capability in range of the table is cleared with the body.
- * The gap between the two leaves stays.
- * tests/cpp14-partial.cc is the probe.
- */
 static void partial_mid_row(void)
 {
 	const uint64_t one1 = 0x1111111111111111ull;
@@ -5697,7 +5465,6 @@ static void partial_mid_row(void)
 	in[6] = two2;
 	for (i = 0; i < 7; i++)
 		exp[i] = 0;
-	/* The word between the two leaves belongs to neither body. */
 	exp[5] = gap;
 	words_row("partial-mid3", in, exp, 7, 0);
 }
@@ -5886,10 +5653,6 @@ static void fan_depth(int depth, const char *name)
 				}
 			}
 		}
-		/* Later segments keep one landing word per packed struct.
-		 * Depth 1000 leaves 1496 of them.
-		 * Depth 4000 leaves 7472 of them.
-		 * Both match the reference clear. */
 		if (wild || (depth == 1000 && nz != 1496) ||
 		    (depth == 4000 && nz != 7472) ||
 		    (depth != 1000 && depth != 4000 && nz != 0))
@@ -6113,9 +5876,6 @@ static void step_alarm(int sig)
 		siglongjmp(step_jmp, 1);
 }
 
-/* A walk that never returns is a failed clear.
- * The caller still sees the bytes that were stored.
- */
 static int setp_segs(char **segs, const int *lens, int nseg)
 {
 	struct capn c;
@@ -6216,9 +5976,6 @@ static void list_far_row(int count, const char *name)
 	segs[0] = b;
 	lens[0] = words * 8;
 	rc = setp_segs(segs, lens, 1);
-	/* The element fars cycle, so both clears fault.
-	 * No word changes.
-	 */
 	if (rc == 0 || get_word(b) != lp(0, 6, count) ||
 	    get_word(b + 8) != fp(0, 16, 0) ||
 	    get_word(b + 16) != fp(0, 8, 0) ||
@@ -6250,9 +6007,6 @@ static void comp_far_row(int el, const char *name)
 	segs[0] = b;
 	lens[0] = words * 8;
 	rc = setp_segs(segs, lens, 1);
-	/* The last two element fars cycle.
-	 * Both clears fault and the words stay.
-	 */
 	if (rc == 0 || get_word(b) != lp(0, 7, body) ||
 	    get_word(b + 8) != spu(el, 0, 1) ||
 	    get_word(b + (1 + el) * 8) != fp(0, (2 + el) * 8, 0) ||
@@ -6286,9 +6040,6 @@ static void spine_row2(int n, int twoseg, const char *name)
 		segs[0] = b;
 		lens[0] = (n + 3) * 8;
 		rc = setp_segs(segs, lens, 1);
-		/* The tail is a far cycle.
-		 * Both clears fault and every word stays.
-		 */
 		if (rc == 0 || get_word(b) != sp(0, 0, 1) ||
 		    get_word(b + n * 8) != fp(0, (n + 1) * 8, 0) ||
 		    get_word(b + (n + 1) * 8) != fp(0, n * 8, 0) ||
@@ -6533,7 +6284,6 @@ static void sweep_rows(void)
 	}
 	page_words("zero-el", zero_in, 4, 32, 0, zero_out);
 	page_words("other-el", other_in, 3, 24, 0, other_out);
-	/* lp(0, 7, 2) is the composite whose body ends on the last word. */
 	page_words("flush-end", flush_in, 3, 24, 0, flush_out);
 	thread_far_n(256);
 }
@@ -6590,12 +6340,6 @@ static void depth_long(void)
 	}
 }
 
-/* Count field after the tag's low word is shifted.
- * Bit 29 is masked off.
- * Bits 30 and 31 do not fit in that word.
- * The low 32 bits are what the mask sees.
- * The maximum count with a pointer does not fit.
- */
 static void count_row(const char *name, uint64_t count, int want)
 {
 	struct capn c;
@@ -6785,11 +6529,6 @@ static void *deep_long_thread(void *p)
 	return NULL;
 }
 
-/* One continuation slot.
- * The other slots are empty, the same next list, a shared list, a struct,
- * or a composite.
- * Far shapes put a far pad in front of every list after the root.
- */
 enum {
 	FAN_SLOT0 = 0,
 	FAN_LAST = 1,
@@ -7085,10 +6824,6 @@ static void *dfar_deep_thread(void *p)
 	return NULL;
 }
 
-/* The child applies the clear.
- * A walk that does not return fails the row.
- * The parent keeps the wall clock.
- */
 static void raw_row(const char *name, const uint64_t *in, int words,
 		int seglen, int want, const uint64_t *exp)
 {
@@ -7164,9 +6899,6 @@ static void raw_row(const char *name, const uint64_t *in, int words,
 		bad(name);
 }
 
-/* A chain longer than 1, 12, or 64 still clears.
- * A cycle past those lengths returns -1 and the bytes stay.
- */
 static void link_chain(int n, int cyc, const char *name)
 {
 	uint64_t *in = (uint64_t *) calloc((size_t) n + 1u, sizeof *in);
@@ -7254,10 +6986,6 @@ static void bound_rows(void)
 	raw_row("decoy130", decoy, 131, 131, 0, z);
 }
 
-/* Data word looks like a struct pointer.
- * Every object word becomes 0.
- * The word after the chain stays.
- */
 static void chain_depth_row(int depth)
 {
 	int n = 2 * depth + 1;
@@ -7293,10 +7021,6 @@ static void chain_depth_row(int depth)
 	free(b);
 }
 
-/* Eight words end at a guard page.
- * A body that runs past that page faults before a store.
- * The pointer and the bytes stay. The guard is not read.
- */
 static void guard_over_row(void)
 {
 	long pagesz = sysconf(_SC_PAGESIZE);
@@ -7332,9 +7056,6 @@ static void guard_over_row(void)
 		attach(&c, &seg, segp, 64);
 		seg.len = 64;
 		rc = capn_setp(capn_root(&c), 0, nul());
-		/* 100 data words starting at word 1. The guard layout
-		 * faults before a store. The pointer and the 0xAB stay.
-		 */
 		if (rc == 0 || get_word(segp) != (100ull << 32))
 			_exit(1);
 		for (i = 8; i < 64; i++) {
@@ -7349,9 +7070,6 @@ static void guard_over_row(void)
 	munmap(map, (size_t) pagesz * 2u);
 }
 
-/* The clear reserves frames and the table in one block.
- * A sanitizer build compiles this function with an empty body.
- */
 static void copy_stack_row(void)
 {
 #if !ZERO_ASAN
@@ -7448,7 +7166,6 @@ static int ov_nlayouts(void)
 	return n;
 }
 
-/* The table is little-endian so a big-endian host reads the same rows. */
 static int ov_load(FILE *fp, long sz)
 {
 	unsigned char *raw;
@@ -7487,7 +7204,6 @@ static int ov_load(FILE *fp, long sz)
 	return at == sz ? 0 : 1;
 }
 
-/* A near struct or list whose body starts before the segment. */
 static int ov_before(const uint64_t *w)
 {
 	int i;
@@ -7546,12 +7262,10 @@ static void ov_one(const uint64_t *w)
 		int esig = exp->sig;
 		int before = ov_before(w);
 
-		/* A crash row returns -1 and does not signal. */
 		if (esig == 11) {
 			erc = -1;
 			esig = 0;
 		}
-		/* A body that starts before the segment writes nothing. */
 		if (before) {
 			erc = -1;
 			esig = 0;
@@ -7582,7 +7296,6 @@ static void ov_emit(const uint64_t *w, void *ud)
 	ov_one(w);
 }
 
-/* The alternate stack is disabled before the thread returns. */
 static void ov_alt_off(void *alt)
 {
 	stack_t off;
@@ -7657,10 +7370,6 @@ static void overlap_rows(void)
 		pthread_attr_t at;
 		void *ret;
 
-		/* The sweep runs on a 64 KiB stack.
-		 * A cycle returns and the bytes match this stack.
-		 * A missed cycle dies here instead of holding the parent.
-		 */
 		signal(SIGALRM, SIG_DFL);
 		alarm(10);
 		if (!pthread_attr_init(&at)) {
@@ -7721,7 +7430,6 @@ static void two_seg_row(const char *name, const uint64_t *a, int na,
 	free(bb);
 }
 
-/* 0 when this acyclic chain clears every word. */
 static int clear_far_len(int hops, int dbl)
 {
 	struct capn c;
@@ -7855,9 +7563,6 @@ static void byte_eq_row(void)
 	}
 }
 
-/* Earlier leaves are stored. The cycle slot and what follows stay.
- * `want` is the number of words that change.
- */
 static int slot_same(const char *name, int rc, const char *snap,
 		struct capn_segment *seg, size_t len, int want)
 {
@@ -7946,7 +7651,6 @@ static void list_slot_cycle(int nslots, int at, const char *name)
 	capn_free(&c);
 }
 
-/* Each element before the cycle is stored. The cycle element stays. */
 static void list_el_cycle(int nel, int at, const char *name)
 {
 	struct capn c;
@@ -7994,9 +7698,6 @@ static void list_el_cycle(int nel, int at, const char *name)
 	capn_free(&c);
 }
 
-/* A far pointer that lands on its own word is a cycle.
- * The list body is not stored.
- */
 static void far_self_word(void)
 {
 	uint64_t in[2];
@@ -8089,9 +7790,6 @@ static void on_stack(struct capn *c, capn_ptr root, size_t stack,
 	capn_free(c);
 }
 
-/* Slot 0 names the next node and slot 1 names a leaf, or the reverse.
- * The clear runs on a 64 KiB thread.
- */
 static void side_nest(int n, int leaf_slot, const char *name)
 {
 	struct capn c;
@@ -8128,7 +7826,6 @@ static void side_nest(int n, int leaf_slot, const char *name)
 	on_stack(&c, r, 64u * 1024u, name);
 }
 
-/* Each list element is a struct with a leaf and a nested struct. */
 static void list_struct_row(int n, const char *name)
 {
 	struct capn c;
@@ -8160,9 +7857,6 @@ static void list_struct_row(int n, const char *name)
 }
 
 #if !ZERO_ASAN
-/* A failed malloc at any index leaves the segment unchanged.
- * This shape clears inside the two heap blocks.
- */
 static void alloc_pad(int kind, int words, const char *name)
 {
 	struct capn c;
@@ -8682,7 +8376,6 @@ static int clear_64k(struct capn *c, const char *name)
 	return 0;
 }
 
-/* One pointer per node. The clear stays on a 64 KiB stack. */
 static void deep_chain(int n, const char *name)
 {
 	int words = n + 1;
@@ -8711,7 +8404,6 @@ static void deep_chain(int n, const char *name)
 	free(b);
 }
 
-/* Both slots name the next node. The clear stays on a 64 KiB stack. */
 static void deep_ladder(int n, const char *name)
 {
 	int words = 1 + 2 * n;
@@ -8749,7 +8441,6 @@ static void deep_ladder(int n, const char *name)
 	free(b);
 }
 
-/* Slot 0 is the next node. Slot 1 is a struct that holds another struct. */
 static void deep_fan(int n, const char *name)
 {
 	struct capn c;
@@ -8879,7 +8570,6 @@ static int wide_z(int i)
 	return i == 0 || (i >= 40001 && i < 80001);
 }
 
-/* The words the clear owns become 0. Every other word stays. */
 static void bytes_row(const char *name, int words, void (*fill)(char *),
 		int (*zword)(int))
 {
@@ -8952,11 +8642,6 @@ static void dfar_two_row(void)
 
 static void deep_rows(void)
 {
-	/* A 40-node ladder clears. Skipping the oldest path chunk on
-	 * reinsert returns -1 and leaves the early words. A 40-deep
-	 * cycle still returns -1 with the image unchanged, so this
-	 * ladder is the row that catches that skip.
-	 */
 	deep_ladder(40, "reinsert-40");
 	deep_ladder(4095, "ladder-4095");
 	deep_ladder(4096, "ladder-4096");
@@ -9209,7 +8894,6 @@ static void vote_rows(void)
 	eb[0] = b[0];
 	two_seg_row("dfar-cap", a, 4, b, 1, 0, ea, eb);
 
-	/* Far in segment 1, pad in segment 0, tag is a capability. */
 	a[0] = fp(1, 0, 1);
 	a[1] = 0;
 	b[0] = fp(1, 16, 0);
@@ -9218,7 +8902,6 @@ static void vote_rows(void)
 	ea[1] = 0;
 	eb[0] = 0;
 	eb[1] = 0;
-	/* Tag other throws and leaves every word. */
 	ea[0] = a[0];
 	eb[0] = b[0];
 	eb[1] = b[1];
@@ -9227,16 +8910,13 @@ static void vote_rows(void)
 	byte_eq_row();
 	far_stack_row();
 
-	/* One-word root whose pointer section is that same word. */
 	in[0] = 0x00010000fffffffcull;
 	raw_row("self-word", in, 1, 1, -1, in);
 
-	/* sp(0,0,1), spu(-2,0,2): the child covers the parent. */
 	in[0] = sp(0, 0, 1);
 	in[1] = spu(-2, 0, 2);
 	raw_row("child-back", in, 2, 2, -1, in);
 
-	/* Parent data plus a three-pointer child that covers both words. */
 	in[0] = sp(0, 1, 1);
 	in[1] = 0x5a5a5a5a5a5a5a5aull;
 	in[2] = spu(-3, 1, 3);
@@ -9244,26 +8924,21 @@ static void vote_rows(void)
 		in[i] = 0x5a5a5a5a5a5a5a5aull;
 	raw_row("cover-ps3", in, 6, 6, -1, in);
 
-	/* List of five 4-byte elements, offset -2, over a 0x5a body. */
 	for (i = 0; i < 8; i++)
 		in[i] = 0x5a5a5a5a5a5a5a5aull;
 	in[0] = 0x0000002cfffffff9ull;
 	raw_row("list-off2", in, 8, 8, -1, in);
 
-	/* Struct offset 6, three data words. Word 7 is inside the segment. */
 	for (i = 0; i < 8; i++)
 		in[i] = 0x5a5a5a5a5a5a5a5aull;
 	in[0] = sp(6, 3, 0);
-	/* Guard layout: the 24-byte body clear faults before a store. */
 	raw_row("struct-w7", in, 8, 8, -1, in);
 
-	/* Pointer list whose first element names a missing segment. */
 	in[0] = 0x3e00000001ull;
 	in[1] = 0x5a5a5a5a5a5a5a5aull;
 	in[2] = 0x5a5a5a5a5a5a5a5aull;
 	raw_row("plist-3e", in, 3, 3, -1, in);
 
-	/* Eight one-pointer structs, then a far landing on a capability. */
 	{
 		uint64_t chain[10];
 
@@ -9298,9 +8973,6 @@ static void panel_rows(void)
 		raw_row("cap-child", in, 3, 3, 0, z);
 	}
 
-	/* A composite whose declared word count runs past the segment
-	 * keeps that body.
-	 */
 	in[0] = lp(0, 7, 5);
 	in[1] = sp(1, 1, 0);
 	in[2] = 0x2222222222222222ull;
@@ -9406,10 +9078,6 @@ static void panel_rows(void)
 	}
 }
 
-/* A cycle that does not return to the entry word still ends.
- * The acyclic twin of that length clears.
- * This shape clears inside the two heap blocks.
- */
 static int span_build(uint64_t *w, int n, int far, int cycle)
 {
 	int i;
@@ -9508,7 +9176,6 @@ static int span_once(int n, int far, int cycle, int mode)
 				malloc_bytes);
 #endif
 	if (mode == 2) {
-		/* Limit 2 misses the frame chunk. Cycle or not, no store. */
 		if (rc != -1) {
 			capn_free(&c);
 			free(b);
@@ -9599,9 +9266,6 @@ static void span_row(int n, int far, int cycle, int mode)
 		return;
 	}
 	if (!pid) {
-		/* An earlier empty SIGALRM handler must not survive into the child.
-		 * The default action kills a hang with signal 14.
-		 */
 		signal(SIGALRM, SIG_DFL);
 		alarm(2);
 		_exit(span_once(n, far, cycle, mode));
@@ -9673,7 +9337,6 @@ static capn_ptr qnul(void)
 	return z;
 }
 
-/* Both slots name the next node. The clear stays linear through 8192. */
 static uint64_t seg_fnv(struct capn *c)
 {
 	uint64_t h = 14695981039346656037ull;
@@ -9689,7 +9352,6 @@ static uint64_t seg_fnv(struct capn *c)
 	return h;
 }
 
-/* Cleared ladder bytes, matched to the base library on this layout. */
 static uint64_t ladder_ref(int n)
 {
 	switch (n) {
@@ -9753,7 +9415,6 @@ static void api_ladder(int n)
 	capn_free(&c);
 }
 
-/* A pointer list of N one-word structs, then a diamond of depth k. */
 static uint64_t image_hash(struct capn *c)
 {
 	struct capn_segment *s;
@@ -10253,9 +9914,6 @@ static void seglen_i64_row(void)
 		bad("seglen-i64");
 }
 
-/* A clear whose data pointer is the errno cell still returns 0.
- * Restoring the cell keeps the process errno intact.
- */
 static void errno_cell_row(void)
 {
 	struct capn c;
@@ -10295,7 +9953,6 @@ static int word_chg(const char *a, const char *b, size_t n)
 	return (int) c;
 }
 
-/* Pointer list of overlapped structs. The covered word is a far to byte 0. */
 static void olist_row(int n, int want_ch, uint64_t want_hash)
 {
 	size_t words = (size_t) (6 * n + 1);
@@ -10359,7 +10016,6 @@ static void olist_row(int n, int want_ch, uint64_t want_hash)
 	free(b);
 }
 
-/* Two double-far slots share one landing. The pad's far names the next struct. */
 static void mladder_row(int n, int want_ch, uint64_t want_hash)
 {
 	size_t words = (size_t) (4 * n - 1);
@@ -10422,7 +10078,6 @@ static void mladder_row(int n, int want_ch, uint64_t want_hash)
 	free(b);
 }
 
-/* A zero far pad whose landing was already cleared. */
 static void share_cover_row(void)
 {
 	uint64_t in[8], exp[8];
@@ -10458,7 +10113,6 @@ static capn_ptr spare_src(struct capn *sc)
 	return src;
 }
 
-/* Composite element with 8 spare bytes. The child is written in place. */
 static void comp_spare_row(int create)
 {
 	struct capn c, sc;
@@ -10512,7 +10166,6 @@ static void comp_spare_row(int create)
 		capn_free(&c);
 }
 
-/* A list element whose body starts past the segment still takes a replacement. */
 static void list_out_row(void)
 {
 	struct capn c, sc;
@@ -10551,7 +10204,6 @@ static void list_out_row(void)
 	capn_free(&sc);
 }
 
-/* A full segment plus a second segment. 8 spare bytes must not zero first. */
 static void far_spare_row(int room, int want)
 {
 	struct capn c, sc;
@@ -10727,8 +10379,6 @@ static void shape_row(const char *name, const char *kind, int n)
 	free(b);
 }
 
-/* Failing the second heap block writes nothing and adds no segment.
- */
 static void shape_oom(void)
 {
 	struct capn c;
@@ -10756,7 +10406,6 @@ static void shape_oom(void)
 	if (!under_vg()) {
 		malloc_calls = 0;
 		malloc_bytes = 0;
-		/* The second heap block is the allocation that fails. */
 		malloc_limit = 1;
 		malloc_fail = 1;
 		malloc_arm = 1;
@@ -10771,7 +10420,6 @@ static void shape_oom(void)
 			    !seg_meta(&c, &shot)))
 		bad("shape-oom");
 #else
-	/* The allocator cannot be forced to fail in this build. */
 	if (rc)
 		bad("shape-oom");
 #endif
@@ -11086,9 +10734,6 @@ static void panel_64k(int n, const char *name)
 		bad(name);
 }
 
-/* Nine pointer elements. Limit 2 misses the frame chunk.
- * The clear returns -1 before a store.
- */
 static void span9_row(void)
 {
 	struct capn c;
@@ -11106,7 +10751,6 @@ static void span9_row(void)
 	}
 	memset(child.data, 0xa5, 8);
 	for (i = 0; i < 9; i++) {
-		/* The hole keeps the node bodies apart. */
 		capn_ptr hole = capn_new_struct(r.seg, 8, 0);
 		capn_ptr node = capn_new_struct(r.seg, 16, 1);
 
@@ -11137,7 +10781,6 @@ static void span9_row(void)
 	malloc_arm = 0;
 	malloc_fail = 0;
 	malloc_limit = 2;
-	/* Limit 2 misses the frame chunk, so the clear does not finish. */
 	if (!under_vg() && rc != -1)
 		bad("span9");
 #else
@@ -11147,9 +10790,6 @@ static void span9_row(void)
 	capn_free(&c);
 }
 
-/* A cycle returns -1.
- * Every block the clear allocated is freed.
- */
 static void span_leak_row(void)
 {
 	struct capn c;
@@ -11205,9 +10845,6 @@ static void span_leak_row(void)
 	capn_free(&c);
 }
 
-/* The list's second word is the only word of the first struct.
- * A covered read of that word is zero. The clear succeeds.
- */
 static void cover_row(void)
 {
 	char *b = (char *) calloc(8, 8);
@@ -11240,8 +10877,6 @@ static void cover_row(void)
 	free(b);
 }
 
-/* The word before a double-far landing is cleared by the seal.
- */
 static void seal_pad_row(void)
 {
 	enum { W = 16 };
@@ -11280,8 +10915,6 @@ static void seal_pad_row(void)
 	free(b);
 }
 
-/* An empty root word is stored with no heap block.
- */
 static void set_root_row(void)
 {
 	struct capn c;
@@ -11311,10 +10944,6 @@ static void set_root_row(void)
 	capn_free(&c);
 }
 
-/* Both slots name the same child. The chain crosses one segment.
- * The bottom pointer names an empty struct, so the walk cannot stop
- * on a null slot.
- */
 static void land_dia_row(void)
 {
 	struct capn c;
@@ -11352,9 +10981,6 @@ static void land_dia_row(void)
 	capn_free(&c);
 }
 
-/* A step of twelve words stays iterative on a 64 KiB stack.
- * The pad between the pointer and the next struct stays.
- */
 static void plant_mid_row(void)
 {
 	pid_t pid;
@@ -11410,8 +11036,6 @@ static void plant_mid_row(void)
 		bad("plant-mid");
 }
 
-/* A covered word in one segment must not hide the same index in another.
- */
 static void seg_hit_row(void)
 {
 	char *a = (char *) calloc(16, 8);
@@ -11455,7 +11079,6 @@ static void seg_hit_row(void)
 	r.data = a;
 	r.ptrs = 1;
 	rc = capn_setp(r, 0, z);
-	/* The first element's data is stored before the far landing fails. */
 	if (rc != -1 || get_word(a + 56) != 0)
 		bad("seg-hit");
 	capn_free(&c);
@@ -11498,7 +11121,6 @@ static void cross_row(void)
 	capn_free(&c);
 }
 
-/* A segment can hold sz more bytes. */
 static int seg_room(struct capn_segment *s, size_t sz)
 {
 	return s && s->len <= s->cap && sz <= s->cap - s->len;
@@ -11634,9 +11256,6 @@ static void dia1_64k(int n)
 		bad(name);
 }
 
-/* The same child in both slots, with every node in one segment.
- * The multi-segment builder above stays the gated shape.
- */
 static int build_seg1(struct capn *c, int n)
 {
 	capn_ptr r, child;
@@ -11757,9 +11376,6 @@ static void seg1_64k(int n)
 		bad(name);
 }
 
-/* A struct or a three-slot fan whose body sits far below the pointer.
- * The landing is inside the segment. A byte beside the pointer stays.
- */
 static void off_row(int off, int fan)
 {
 	size_t extra = fan ? 4u : 1u;
@@ -11798,7 +11414,6 @@ static void off_row(int off, int fan)
 	munmap(b, bytes);
 }
 
-/* List elements are one data word and a null pointer, with a gap between. */
 static void gap_row(int n)
 {
 	size_t words = (size_t) 1 + (size_t) 4 * (size_t) n;
@@ -11886,9 +11501,6 @@ static void u_rows(void)
 	gap_row(20000);
 }
 
-/* Long diamonds and far offsets each have their own meson test.
- * AddressSanitizer runs the same rows.
- */
 static void dia_part(const char *which)
 {
 	int big[2];
@@ -11941,9 +11553,6 @@ static void t_rows(void)
 	u_rows();
 }
 
-/* A has 8 spare bytes and B holds 16. The copy splits across them.
- * With create set, no empty segment is appended.
- */
 static void split_copy_row(int create_on)
 {
 	struct capn c, sc;
@@ -12134,7 +11743,6 @@ static int near_ok(char *b, int kind, int n, int gap)
 	return 1;
 }
 
-/* Each near composite runs on a 64 KiB stack. */
 static void near_one(int kind, int n, const char *name)
 {
 	int gap = kind == 1 ? 1 : kind == 2 ? 2 : 0;
@@ -12197,35 +11805,11 @@ static int nest_words(char *b, int off, int depth)
 	slot = off + 1 + child;
 	if (b) {
 		put_word(b + (size_t) off * 8u, sp(1, child, 1));
-		/* The declared count ends on this pointer word.
-		 * words includes the word after it.
-		 */
 		put_word(b + (size_t) slot * 8u, lpu(-child - 1, 7, child + 1));
 	}
 	return words;
 }
 
-/* kind 0 is a side composite in slot 0 and the chain in slot 1.
- * kind 1 reverses those slots.
- * kind 2 points both slots at the one chain.
- * kind 3 puts the chain in element 1.
- * kind 4 is a struct whose second pointer is the chain.
- * Each link's side leaf is a one-word composite.
- * kind 5 and 6 use a four-word side, kind 7 and 8 a three-word side.
- * Odd kinds put that side in slot 0.
- * kind 9 is a struct chain.
- * kind 10 is a struct held by a composite.
- * kind 11 is a composite held by a struct.
- * kind 12 and 13 put a side struct on either side of the chain.
- * kind 14 nests each composite inside its parent.
- * kind 15 to 17 put text, a composite, or a nested struct behind the chain.
- * kind 18 to 20 reverse those slots.
- * kind 21 alternates the side slot.
- * kind 22 keeps the long path in the last slot.
- * kind 23 follows a pointer list to the next struct.
- * kind 24 follows a composite to the next struct.
- * The run uses a 64 KiB stack.
- */
 static void put_at(char *b, size_t w, uint64_t v)
 {
 	put_word(b + w * 8u, v);
@@ -12686,7 +12270,6 @@ static void wide_clear(const char *name, char *b, size_t n, double limit)
 	capn_free(&c);
 }
 
-/* List(Text), a wide struct, and a composite list. One clear each. */
 static void wide_rows(void)
 {
 	enum { TN = 100000, FN = 4000, CN = 20000 };
@@ -12999,9 +12582,6 @@ static void q_rows(void)
 	s_rows();
 }
 
-/* 5000 nested struct pointers, and the last word points at the first body.
- * The walk must refuse that cycle before it stores.
- */
 static void cycle5000_row(void)
 {
 	enum { N = 5000 };
@@ -13031,9 +12611,6 @@ static void cycle5000_row(void)
 	free(b);
 }
 
-/* 100000 pointer-list slots name one shared 8-byte tail.
- * The clear finishes, and every slot and the tail are zero.
- */
 static void diamond100k_row(void)
 {
 	enum { N = 100000 };
@@ -13070,11 +12647,6 @@ static void diamond100k_row(void)
 	free(b);
 }
 
-/* Two slots name one pointer word that has already been popped.
- * The second child points back at that word.
- * A pop that leaves the key in the table returns -1.
- * The image stays as it was.
- */
 static void pop_stale_row(void)
 {
 	struct capn c;
@@ -13104,18 +12676,11 @@ static void pop_stale_row(void)
 	capn_free(&c);
 }
 
-/* The list body starts inside the segment and the byte count runs past it.
- * A second segment claims a length that wraps its data pointer.
- * zfit rejects both. The segment length is not in the pointer word.
- */
 static void addr_wrap_row(void)
 {
 	struct capn c;
 	struct capn_segment seg, far;
 	char b[64], snap[64];
-	/* 0xFFFF below the top of the address space. Adding 0x20000 wraps
-	 * that base on a 32-bit pointer and on a 64-bit pointer.
-	 */
 	char *hi = (char *) (UINTPTR_MAX - (uintptr_t) 0xFFFFu);
 	int rc;
 

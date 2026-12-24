@@ -129,7 +129,6 @@ static void ov_each_layout(void (*emit)(const uint64_t *w, void *ud), void *ud)
 					emit, ud);
 		}
 	}
-	/* Element 0 is a one-word struct. Its data word is element 1. */
 	memset(w, 0, sizeof w);
 	w[0] = ov_tag_lp(0, 6, 2);
 	w[1] = ov_tag_sp(0, 1, 0);
@@ -137,7 +136,6 @@ static void ov_each_layout(void (*emit)(const uint64_t *w, void *ud), void *ud)
 	w[3] = 0x1111111111111111ull;
 	emit(w, ud);
 
-	/* A missing segment id at one hop of a far chain. */
 	{
 		int hops, at, i;
 

@@ -627,10 +627,6 @@ static void put64(char *p, uint64_t v)
 	memcpy(p, &x, 8);
 }
 
-/* Zero-data two-pointer chain.
- * Pointer 0 names the next object.
- * Pointer 1 is zero, or its word sits in that object.
- */
 struct twblk {
 	struct capn_segment seg;
 	char data[];
@@ -667,7 +663,6 @@ static void b_twop(struct capn *c, capn_ptr *root)
 	*root = capn_root(c);
 }
 
-/* One segment. The root word is the object the clear walks. */
 static char *hold;
 
 static void hold_free(void)
@@ -716,7 +711,6 @@ static void packed_fan(struct capn *c, capn_ptr *root)
 	*root = capn_root(c);
 }
 
-/* nbytes 1 stores the byte a. nbytes 4 stores the bytes abcd. */
 static void packed_text(struct capn *c, capn_ptr *root, int n, int nbytes)
 {
 	size_t words = 2u + (size_t) n * 2u;
@@ -810,7 +804,6 @@ static void b_packed_comp(struct capn *c, capn_ptr *root)
 		*root = capn_root(c);
 		return;
 	}
-	/* The count is the body words after the tag, as write_ptr stores it. */
 	put64(b, 1ull | ((uint64_t) 7 << 32) | ((uint64_t) n << 35));
 	put64(b + 8, wsp(n, 1, 0));
 	for (i = 0; i < n; i++)
