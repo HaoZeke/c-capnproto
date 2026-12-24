@@ -2014,10 +2014,13 @@ struct zst {
 	struct zfr *lim;
 	void *block;
 	/* Set when the pointer being cleared is the first word and its
-	 * struct or list payload is not contained in the segment.
-	 * A non-null replacement may still store the new pointer. A null
-	 * clear returns -1 and does not clear that word. A nested
-	 * pointer still fails the walk.
+	 * struct payload, or the start of its list payload, is not
+	 * contained in the segment. A pointer list whose body does not
+	 * fit, and a composite list whose tag or body does not fit, also
+	 * set it. A non-null replacement may still store the new pointer.
+	 * A null clear returns -1 and does not clear that word. A nested
+	 * pointer still fails the walk. A root primitive list whose start
+	 * is contained is cleared even when its body runs past the segment.
 	 */
 	int outside;
 };
@@ -2397,7 +2400,9 @@ static int zcomp_body(struct capn_segment *s, char *body, uint64_t val,
 }
 
 /* The one slot of a one-pointer struct is left here.
- * Develop leaves that slot when zero_word follows the one-pointer struct.
+ * Develop leaves that slot when zero_word follows the one-pointer struct
+ * onto a far pad past the end of a present segment, or onto a composite
+ * list whose tag overruns the list.
  * When a double far reaches a one-pointer struct, develop clears
  * the slot after the pad walk returns.
  * count is 0 on a struct frame. It is set to 1 only when the slot walk
@@ -2604,7 +2609,10 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * no object. When zero_word follows a one-pointer
 			 * struct onto that pad, develop and this walk leave
 			 * that slot. When a double far reaches a one-pointer
-			 * struct, develop and this walk clear that slot.
+			 * struct that fits, develop clears that struct's slot.
+			 * This walk clears that slot unless the slot is a far
+			 * pad past the end of a present segment or a composite
+			 * list whose tag overruns the list.
 			 * Every other clear of this word is the caller's.
 			 * A missing segment still fails.
 			 */
