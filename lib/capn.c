@@ -2624,9 +2624,11 @@ static int zdecode_other(struct zst *k, struct zhash *h,
 			 * list whose start is not contained. A primitive list
 			 * whose start is contained is cleared even when its
 			 * body runs past the segment.
-			 * The root of capn_setp is cleared by the caller. This walk
-			 * clears this word when it is a slot of a wider body, or the
-			 * slot of a one-pointer struct whose pad fits.
+			 * The root of capn_setp is cleared by the caller on success.
+			 * On success, this walk clears this word when it is a slot
+			 * of a wider body, a pointer in a list or a composite
+			 * element, or the slot of a one-pointer struct whose pad
+			 * fits. A failure leaves this word unchanged.
 			 * A missing segment still fails.
 			 */
 			pok = zpad_ok(s, val, 16, &padseg, &pad);
