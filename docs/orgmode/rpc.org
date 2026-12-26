@@ -10,11 +10,13 @@ compiles them only when =__unix__=, =__unix=, or =__APPLE__= is set.
 
 The message types come from =compiler/rpc.capnp=. The network ids come
 from =compiler/rpc-threeparty.capnp=. Both generated sources are linked
-into =libcapnp_c=. =compiler/rpc-twoparty.capnp= leaves =ProvisionId=,
-=RecipientId=, and =ThirdPartyCapId= empty, because a connection of
-exactly 2 vats has no third vat to name. This vat writes the
-three-party structs into those slots. A =VatId= is a host string and a
-=UInt16= port. A handoff is keyed by a =UInt64= nonce.
+into =libcapnp_c=. =compiler/rpc-twoparty.capnp= leaves =RecipientId= and
+=ThirdPartyCapId= empty, because a connection of exactly 2 vats has
+no third vat to name. Its =ProvisionId= holds 1 =UInt32= =joinId=,
+used for joins. This vat writes the three-party structs into the
+=AnyPointer= slots of those names in =compiler/rpc.capnp=. A =VatId=
+is a host string and a =UInt16= port. A handoff is keyed by a
+=UInt64= nonce.
 Signatures are the [[file:reference.org][reference]]. The live peers are
 the [[file:interop.org][interop]] page.
 
