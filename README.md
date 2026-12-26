@@ -10,7 +10,9 @@ It is the pure-C runtime next to
 [capnp-fortran](https://github.com/HaoZeke/capnp-fortran),
 [capnp-janet](https://github.com/HaoZeke/capnp-janet), and
 [capnp-ts](https://github.com/HaoZeke/capnp-ts).
-The 4 trees share `compiler/rpc-threeparty.capnp`.
+The 4 trees share `rpc-threeparty.capnp`, file id `@0xd94d1d3f0d9f8a11`.
+This tree keeps that file at `compiler/rpc-threeparty.capnp`.
+capnp-fortran, capnp-janet, and capnp-ts keep it at `schema/rpc-threeparty.capnp`.
 
 Docs: <https://c-capnproto.rgoswami.me/>. Source: `docs/orgmode/`.
 The guide programs live under `examples/` and run as Meson tests named `doc-*`.
