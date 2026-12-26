@@ -1212,12 +1212,14 @@ Prepare a flow-control window. The window is clamped to
 
 Send 1 streaming call.
 Returns 0 on success.
-A send callback that fails returns -1 and leaves the stream unmarked.
-The question id that call claimed is cleared and is not reused.
-The next send is attempted.
 When the window is full, this function finishes the oldest question first.
+The return from that Finish callback is discarded.
 If that question is unanswered or failed, this send returns -1 and marks
 the stream failed.
+When the send callback returns -1 on the new call, this function returns -1.
+The stream stays unmarked.
+The question id claimed by that send is cleared and is not reused.
+The next send is attempted.
 After the stream is marked failed, later sends return -1.
 
 =int capn_rpc_stream_finish(struct capn_rpc_conn *c, struct capn_rpc_stream *s)=

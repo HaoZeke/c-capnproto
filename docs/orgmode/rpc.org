@@ -301,16 +301,19 @@ messages are ordinary Call and Return pairs. The window is local
 policy.
 
 =capn_rpc_stream_send= sends 1 call and records its question id. When
-the window is already full, it finishes the oldest question first. If
-that question is still unanswered, or the Return failed, the stream is
-marked failed and this send returns -1. The function does not read the
-socket. You pump frames so the Returns arrive before the window fills.
+the window is already full, it finishes the oldest question first. The
+return from that Finish callback is discarded. If that question is
+still unanswered, or the Return failed, the stream is marked failed and
+this send returns -1. The function does not read the socket. You pump
+frames so the Returns arrive before the window fills.
 After the stream is marked failed, later sends return -1 immediately.
-A send callback that fails returns -1 and leaves the stream unmarked.
-The question id that call claimed is cleared and is not reused.
+When the send callback returns -1 on the new call, =capn_rpc_stream_send=
+returns -1.
+The stream stays unmarked.
+The question id claimed by that send is cleared and is not reused.
 The next send is attempted.
-=capn_rpc_stream_finish= finishes every question still in the window
-the same way.
+=capn_rpc_stream_finish= finishes every question still in the window.
+The stream is marked failed when a question is unanswered or failed.
 It returns -1 when any question failed or was still open.
 That -1 stays after the question leaves the window.
 It returns 0 when no question failed and none was still open.
