@@ -306,12 +306,15 @@ that question is still unanswered, or the Return failed, the stream is
 marked failed and this send returns -1. The function does not read the
 socket. You pump frames so the Returns arrive before the window fills.
 After the stream is marked failed, later sends return -1 immediately.
-A send that fails before a question id is recorded returns -1 and leaves
-the stream unmarked, so the next send is attempted.
+A send callback that fails returns -1 and leaves the stream unmarked.
+The question id that call claimed is cleared and is not reused.
+The next send is attempted.
 =capn_rpc_stream_finish= finishes every question still in the window
-the same way. It returns 0 when every outstanding question succeeded,
-and -1 when any failed or was still open. =tests/rpc-client-test.cpp= drives
-the window.
+the same way.
+It returns -1 when any question failed or was still open.
+That -1 stays after the question leaves the window.
+It returns 0 when no question failed and none was still open.
+=tests/rpc-client-test.cpp= drives the window.
 
 =capn_rpc_send_abort= sends =Message.abort= and refuses further
 messages on this connection. =capn_rpc_is_aborted= is 1 afterwards, on
