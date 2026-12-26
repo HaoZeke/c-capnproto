@@ -76,8 +76,10 @@ static struct capn_segment *create_sz(size_t need) {
 }
 
 /* The doubling step sits in the 4 bytes between id and data.
- * The tag keeps a zeroed or foreign segment from looking like step 0.
- * Steps above 31 stay at 31. The floor itself stops at 2147483648 bytes. */
+ * read_step ignores a segment whose user pointer is not itself.
+ * The tag keeps a zeroed hole from looking like step 0.
+ * Steps above 31 stay at 31. The floor stops at 2147483648 bytes.
+ * The header rounds that allocation to 2147487744 bytes. */
 #define CAPN_STEP_TAG 0xC5A90000u
 typedef char capn_step_hole_check[(
 	offsetof(struct capn_segment, data) ==

@@ -4537,11 +4537,11 @@ static int sbuf_fit(struct sbuf *b, size_t need)
 
 static char *sbuf_finish(struct sbuf *b)
 {
-	/* The last byte is the NUL. A shrink to the decoded length used to
-	 * return the old pointer when realloc failed. The decode still
-	 * succeeded. The buffer grows to n + 1. That allocation is the
-	 * string. A failed grow frees the bytes already decoded.
-	 * A length of SIZE_MAX is rejected before n + 1 wraps. */
+	/* The byte at index n is the NUL. The fit asks for n + 1 bytes,
+	 * and the caller keeps that block. A shrink to the decoded length
+	 * used to return the old pointer when realloc failed, and the
+	 * decode still succeeded. A failed grow frees the bytes already
+	 * decoded. A length of SIZE_MAX is rejected before n + 1 wraps. */
 	if (b->n == SIZE_MAX || sbuf_fit(b, b->n + 1) != 0) {
 		free(b->p);
 		b->p = NULL;
@@ -4709,7 +4709,7 @@ static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
  * A close at the wrong depth returns -1.
  * A depth above 64 returns -1.
  * The end of the input returns -1.
- * The caller builds a tree.
+ * On those returns the caller builds one tree.
  * A depth above 64 is an error there too.
  * Position and depth are restored. */
 static int list_span(struct pctx *c, int text, int *count, size_t *body)

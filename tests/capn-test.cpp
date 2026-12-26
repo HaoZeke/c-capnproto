@@ -514,8 +514,10 @@ TEST(Alignment, ForeignSegmentCountDoesNotRequestGigabytes) {
   /* 16 full segments are already on the message. The new object
    * is 8 bytes. One doubling of the 4096 byte floor is 8192 bytes.
    * The segment header rounds that allocation to 12288 bytes.
-   * A shift by the segment count asks calloc for 268439552 bytes.
-   * Segment id 19 asks for 2147487744 bytes. */
+   * The step comes from the previous segment of this session.
+   * A foreign segment has no step, so segment id 16 asks for 12288
+   * bytes. A from-scratch step of 16 asks calloc for 268439552 bytes.
+   * A from-scratch step of 19 asks for 2147487744 bytes. */
   struct capn c;
   struct capn_segment segs[16];
   unsigned char bufs[16][64];
@@ -553,15 +555,16 @@ static void fill_segment(struct capn_segment *s) {
 }
 
 /* From-scratch totals on this ABI: 4096, 12288, 20480, 36864, 69632.
- * The next step after 8 segments is 1052672. */
+ * The allocation after 8 segments is 1052672 bytes. */
 static const size_t kFloorCurve[] = {
   4096, 12288, 20480, 36864, 69632
 };
 
 TEST(Alignment, AnotherSessionDoesNotRaiseTheFloor) {
-  /* 8 segments built on one session leave the step at 7. A second
-   * session that already holds 19 foreign segments must still ask
-   * for 12288 bytes. Sharing the step asks for 1052672. */
+  /* 8 segments built on one session store step 7 on the last
+   * segment. A second session with 19 foreign segments asks for
+   * 12288 bytes. The first session's next segment, id 8, asks for
+   * 1052672 bytes. */
   struct capn built, held;
   struct capn_segment segs[19];
   unsigned char bufs[19][64];
