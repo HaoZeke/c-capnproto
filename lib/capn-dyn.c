@@ -4540,9 +4540,14 @@ static char *sbuf_finish(struct sbuf *b)
 	/* The last byte is the NUL. A shrink to the decoded length used to
 	 * return the old pointer when realloc failed. The decode still
 	 * succeeded. The buffer grows to n + 1. That allocation is the
-	 * string. */
-	if (sbuf_fit(b, b->n + 1) != 0)
+	 * string. A failed grow frees the bytes already decoded.
+	 * A length of SIZE_MAX is rejected before n + 1 wraps. */
+	if (b->n == SIZE_MAX || sbuf_fit(b, b->n + 1) != 0) {
+		free(b->p);
+		b->p = NULL;
+		b->cap = 0;
 		return NULL;
+	}
 	b->p[b->n] = '\0';
 	return b->p;
 }

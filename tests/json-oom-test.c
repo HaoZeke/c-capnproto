@@ -12,6 +12,7 @@
 static void (*oom_set)(int);
 static int *oom_count;
 static int *oom_tripped;
+static int *oom_live;
 
 static void zfield(struct capn_dyn_field *f, const char *name, uint8_t kind)
 {
@@ -396,6 +397,90 @@ static int decode_oom(void)
 	return 0;
 }
 
+/* A decoded length that fills the string buffer asks for one more byte
+ * for the NUL. Failing that realloc has to free the buffer. 32 and 64
+ * are the sizes that sit on the buffer's doubling boundary. */
+static int live_doc(const struct capn_dyn_struct *s, const char *doc, int json,
+                    const char *tag)
+{
+	struct capn c;
+	struct capn_dyn_error err;
+	capn_ptr st;
+	int base;
+	int total;
+	int n;
+	int rc;
+
+	if (oom_live == NULL)
+		return 1;
+	base = *oom_live;
+	capn_init_malloc(&c);
+	oom_set(1000000);
+	memset(&err, 0, sizeof err);
+	if (json)
+		rc = capn_dyn_from_json(s, doc, strlen(doc), capn_root(&c).seg, &st, &err);
+	else
+		rc = capn_dyn_from_text(s, doc, strlen(doc), capn_root(&c).seg, &st, &err);
+	total = *oom_count;
+	oom_set(0);
+	capn_free(&c);
+	if (rc != 0 || *oom_live != base) {
+		fprintf(stderr, "%s clean rc=%d live=%d base=%d msg=%s\n",
+		        tag, rc, *oom_live, base, err.message);
+		return 1;
+	}
+	if (total < 1)
+		return 1;
+	for (n = 1; n <= total; n++) {
+		int live;
+
+		capn_init_malloc(&c);
+		oom_set(n);
+		memset(&err, 0, sizeof err);
+		if (json)
+			rc = capn_dyn_from_json(s, doc, strlen(doc), capn_root(&c).seg, &st, &err);
+		else
+			rc = capn_dyn_from_text(s, doc, strlen(doc), capn_root(&c).seg, &st, &err);
+		oom_set(0);
+		capn_free(&c);
+		live = *oom_live;
+		if (live != base) {
+			fprintf(stderr, "%s n=%d rc=%d live=%d base=%d msg=%s\n",
+			        tag, n, rc, live, base, err.message);
+			return 1;
+		}
+	}
+	printf("%s live allocs=%d\n", tag, total);
+	return 0;
+}
+
+static int nul_live(void)
+{
+	struct capn_dyn_field textf, dataf;
+	struct capn_dyn_struct text, data;
+	char hex[65];
+	char doc[80];
+	char json[48];
+	const char *thirty = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	int i;
+	int bad = 0;
+
+	zfield(&textf, "t", CAPN_DYN_TEXT);
+	zstruct(&text, "Text", 1, &textf, 1);
+	snprintf(json, sizeof json, "{\"t\":\"%s\"}", thirty);
+	bad |= live_doc(&text, json, 1, "nul32");
+	zfield(&dataf, "d", CAPN_DYN_DATA);
+	zstruct(&data, "Data", 1, &dataf, 1);
+	for (i = 0; i < 32; i++) {
+		hex[i * 2] = 'a';
+		hex[i * 2 + 1] = 'b';
+	}
+	hex[64] = 0;
+	snprintf(doc, sizeof doc, "(d = 0x\"%s\")", hex);
+	bad |= live_doc(&data, doc, 0, "nulhex32");
+	return bad;
+}
+
 int main(void)
 {
 	struct capn_dyn_field f[2], oneb, kids[2], flatf[12], outerf;
@@ -411,7 +496,9 @@ int main(void)
 	oom_set = (void (*)(int)) dlsym(RTLD_DEFAULT, "oom_set");
 	oom_count = (int *) dlsym(RTLD_DEFAULT, "oom_count");
 	oom_tripped = (int *) dlsym(RTLD_DEFAULT, "oom_tripped");
-	if (oom_set == NULL || oom_count == NULL || oom_tripped == NULL) {
+	oom_live = (int *) dlsym(RTLD_DEFAULT, "oom_live");
+	if (oom_set == NULL || oom_count == NULL || oom_tripped == NULL ||
+	    oom_live == NULL) {
 		fprintf(stderr, "oom interposer missing\n");
 		return 2;
 	}
@@ -537,5 +624,6 @@ int main(void)
 	}
 
 	bad |= decode_oom();
+	bad |= nul_live();
 	return bad ? 1 : 0;
 }
