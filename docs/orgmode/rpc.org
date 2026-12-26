@@ -305,8 +305,8 @@ policy.
 =capn_rpc_stream_send= sends 1 call and records its question id. When
 the window is already full, it finishes the oldest question first. The
 return from that Finish callback is discarded. If that question is
-still unanswered, this send returns -1 and marks the stream failed.
-A stored Return other than =results= returns -1 and marks the stream failed.
+still unanswered, or the stored Return is other than =results=, this
+send returns -1 and marks the stream failed.
 That send records 0 new question ids.
 The function does not read the socket. You pump
 frames so the Returns arrive before the window fills.
