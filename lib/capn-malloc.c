@@ -75,6 +75,17 @@ static struct capn_segment *create_sz(size_t need) {
 	return s;
 }
 
+/* One doubling run per malloc session. id is the message segment
+ * count, which includes segments this allocator did not create.
+ * Shifting the floor by that count asks for 2 GiB when a read
+ * message already has 19 segments and the new object is 8 bytes.
+ * capn_init_malloc clears the run. create_local does not advance it. */
+#ifndef __KERNEL__
+static __thread int run_set;
+static __thread uint32_t run_id;
+static __thread uint32_t run_step;
+#endif
+
 static struct capn_segment *create(void *u, uint32_t id, int sz) {
 	size_t need, grow;
 	(void) u;
@@ -83,15 +94,30 @@ static struct capn_segment *create(void *u, uint32_t id, int sz) {
 	 * 4096-byte round-up, then calloc a 4096-byte segment for a
 	 * multi-gigabyte list. Count in size_t and refuse a wrap.
 	 *
-	 * id 0 keeps the floor (create_local always passes 0). Each later
-	 * segment is at least twice the previous floor, so a run of small
-	 * objects shares one segment. A larger request still sets the size. */
+	 * id 0 keeps the floor. Each later segment in this run is at
+	 * least twice the previous floor, so a run of small objects
+	 * shares one segment. A larger request still sets the size. */
 	if (sz < 0)
 		return NULL;
 	need = (size_t) sz;
 	grow = (size_t) CAPN_CREATE_MIN_SZ;
 	if (id > 0 && grow > 0) {
-		uint32_t n = id;
+		uint32_t n;
+#ifndef __KERNEL__
+		if (run_set && id == run_id + 1)
+			n = run_step + 1;
+		else
+			n = 1;
+		if (n > 31)
+			n = 31;
+		run_set = 1;
+		run_id = id;
+		run_step = n;
+#else
+		/* No thread-local run in the kernel sample. Cap the shift
+		 * so a high segment count cannot request 2 GiB. */
+		n = id > 8 ? 8 : id;
+#endif
 		while (n > 0 && grow <= ((size_t) 1 << 31) / 2) {
 			grow *= 2;
 			n--;
@@ -99,6 +125,13 @@ static struct capn_segment *create(void *u, uint32_t id, int sz) {
 		if (grow > need)
 			need = grow;
 	}
+#ifndef __KERNEL__
+	else if (id == 0) {
+		run_set = 1;
+		run_id = 0;
+		run_step = 0;
+	}
+#endif
 	return create_sz(need);
 }
 
@@ -111,13 +144,21 @@ struct capn_segment *capn_malloc_segment(size_t sz) {
 }
 
 static struct capn_segment *create_local(void *u, int sz) {
-	return create(u, 0, sz);
+	(void) u;
+	/* Copy-tree nodes stay at the request. They must not restart
+	 * the builder's doubling run by passing id 0. */
+	if (sz < 0)
+		return NULL;
+	return create_sz((size_t) sz);
 }
 
 void capn_init_malloc(struct capn *c) {
 	memset(c, 0, sizeof(*c));
 	c->create = &create;
 	c->create_local = &create_local;
+#ifndef __KERNEL__
+	run_set = 0;
+#endif
 }
 
 void capn_free(struct capn *c) {

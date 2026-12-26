@@ -510,6 +510,39 @@ TEST(Alignment, MallocSegmentRoundsUpTo4096) {
   capn_free(&c);
 }
 
+TEST(Alignment, ForeignSegmentCountDoesNotRequestGigabytes) {
+  /* 16 full segments already sit on the message. The next 8-byte
+   * object is one doubling of the 4096-byte floor, 12288 bytes
+   * after the header round-up. Shifting by the segment count asks
+   * for 256 MiB and a 19th segment asks for 2 GiB. */
+  struct capn c;
+  struct capn_segment segs[16];
+  unsigned char bufs[16][64];
+  capn_ptr root, obj;
+  size_t alloc;
+  int i;
+
+  capn_init_malloc(&c);
+  for (i = 0; i < 16; i++) {
+    memset(&segs[i], 0, sizeof segs[i]);
+    memset(bufs[i], 0, 64);
+    segs[i].data = (char *) bufs[i];
+    segs[i].cap = 64;
+    segs[i].len = 64;
+    capn_append_segment(&c, &segs[i]);
+  }
+  root = capn_root(&c);
+  ASSERT_TRUE(root.seg != NULL);
+  obj = capn_new_struct(root.seg, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, obj.type);
+  ASSERT_TRUE(obj.data != NULL);
+  ASSERT_TRUE(obj.seg != NULL);
+  ASSERT_NE(obj.seg, root.seg);
+  alloc = obj.seg->cap + sizeof(struct capn_segment);
+  EXPECT_EQ(size_t{12288}, alloc);
+  capn_free(&c);
+}
+
 /* 30-bit signed pointer offset is [-2^29, 2^29-1] words. */
 static const int64_t kPtrOffMinWords = -(INT64_C(1) << 29);
 static const int64_t kPtrOffMaxWords = (INT64_C(1) << 29) - 1;
