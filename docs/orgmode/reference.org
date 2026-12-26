@@ -976,9 +976,10 @@ Call it after init and before any Provide.
 
 Handle one framed message.
 Returns 0 when the frame is handled.
-A dispatch that returns -1 still returns 0 when the exception Return
-is sent, and =capn_rpc_is_aborted= stays 0.
-=CAPN_RPC_PENDING= also returns 0.
+When a dispatch returns -1 and the exception Return is sent,
+=capn_rpc_handle= returns 0 and =capn_rpc_is_aborted= stays 0.
+A dispatch that returns =CAPN_RPC_PENDING= also makes =capn_rpc_handle=
+return 0.
 A malformed frame returns -1.
 A connection that is already aborted returns -1.
 A send of the reply that fails returns -1 and leaves
