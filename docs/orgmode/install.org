@@ -87,7 +87,7 @@ Meson installs =capnpc-c= and the public headers.
 It also installs =libcapnp_c= and =c-capnproto.pc=.
 CMake installs that same set. Autotools does too.
 The schema directory and the CMake package files differ. The table is
-in the README section Install layout.
+under Install layout below.
 
 =import "/c.capnp"= needs =-I= pointed at the directory that contains
 =c.capnp=. Meson and CMake install it under =share/c-capnproto=.
@@ -143,6 +143,23 @@ With no install, a wrap file builds this tree as a subproject. Tests
 stay off in that subproject build. =scripts/packaging-smoke.sh= builds
 a consumer with CMake =find_package=.
 It also checks pkg-config and a Meson subproject.
+
+* Install layout
+
+=bin/capnpc-c=, =include/capnp_c.h=, =include/capn-rpc.h=, and
+=include/c.capnp.h= are installed by all 3 builds.
+The other files are a different set.
+
+| Piece | Meson | CMake | Autotools |
+|-------+-------+-------+-----------|
+| Library | =lib/<triplet>/libcapnp_c.so=, =lib/<triplet>/libcapnp_c.so.2=, =lib/<triplet>/libcapnp_c.so.0.4.4= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.4.4= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
+| pkg-config | =lib/<triplet>/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= |
+| Schema | =share/c-capnproto/c.capnp= | =share/c-capnproto/c.capnp= | =include/capnp/c.capnp= |
+| CMake package | not installed | =lib/cmake/c_capnproto/= config, version, and targets files | not installed |
+
+=import "/c.capnp"= needs =-I= pointed at the directory that contains
+=c.capnp=. For Meson and CMake that is =share/c-capnproto=. For autotools
+it is =include/capnp=.
 
 * Kernel module
 

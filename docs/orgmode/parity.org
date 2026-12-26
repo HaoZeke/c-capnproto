@@ -11,7 +11,8 @@ checked against this tree.
 The reader tests and the canonical tests name Cap'n Proto C++ 1.4.0
 in their sources. The text tests and the JSON tests do too. =tests/capnp-cli-interop-test.cpp= compares bytes with
 the =capnp= binary Meson found at configure time. The CI workflow
-installs the distro =capnproto= package and does not pin a version.
+installs the distro =capnproto= package.
+The workflow leaves the package version to the distro.
 
 * Language
 
@@ -19,21 +20,21 @@ See https://capnproto.org/language.html.
 
 | Feature | Status | How | Test |
 |---------+--------+-----+------|
-| Built-in scalars, Text, Data, List, Void | supported | widths match the schema language | tests/reflect-test.cpp |
-| Structs | supported | generated read and write | tests/example-test.cpp |
-| Unions, including unnamed unions | supported | discriminant plus a C union | tests/union-pointer-has-test.cpp |
-| Groups, including a group inside a union | supported | nested C struct, ordinal tags | tests/group-in-union-test.cpp |
-| Enums | supported | integer enumerants and names in text | tests/constants-test.cpp |
-| Interfaces | supported | capability pointers and =$C.rpcstubs= | tests/rpcstubs-test.cpp |
+| Built-in scalars, Text, Data, List, Void | supported | text for Void, Bool, 8 integer widths, Float32, Float64, Text, Data, and List matches =capnp decode= | tests/reflect-test.cpp |
+| Structs | supported | generated =read_= and =write_= | tests/example-test.cpp |
+| Unions, including unnamed unions | supported | a named union is an enum plus a C union. An unnamed union uses =which=. =tests/testunion-union1-test.cpp= writes =TestUnion.union1=. =tests/reflect-test.cpp= round-trips an unnamed union through =capn_dyn_to_text=. =tests/union-pointer-has-test.cpp= checks =has_= against the discriminant | tests/testunion-union1-test.cpp |
+| Groups, including a group inside a union | supported | a group is a nested C struct. =tests/group-in-union.capnp= puts 2 groups inside 1 union | tests/group-in-union-test.cpp |
+| Enums | supported | integer enumerants in =tests/constants-test.cpp=. Names such as =gamma= in text in =tests/reflect-test.cpp= | tests/constants-test.cpp |
+| Interfaces | supported | =CAPN_INTERFACE= carries a table index and no body (=tests/interface-test.cpp=, =tests/interface-field-test.cpp=). =$C.rpcstubs= emits call helpers | tests/rpcstubs-test.cpp |
 | Generic types and brands | supported | one C type per instantiation | tests/brand-test.cpp |
-| Generic methods | missing | a method does not take its own type parameters | |
-| Constants, including nested constants | supported | =extern const= and a macro when the name fits | tests/nested-const-test.c |
-| Imports and =using= aliases | supported | brands and types across files | tests/brand-import.sh |
+| Generic methods | missing | =Method.implicitParameters= stays unread. A method keeps the schema parameter struct and adds no type-parameter list of its own | |
+| Constants, including nested constants | supported | bool, integer, and enum constants are =extern const= and a capitalised macro. =TestConstants_boolConst= is also =TEST_CONSTANTS_BOOL_CONST=. Float, text, data, list, and struct constants are =extern const= only. =tests/constants-test.cpp= checks the nested constants in =TestConstants=. =tests/codegen-defaults-test.cpp= checks =answer= and =ANSWER=. =tests/ptr-const-test.c= reads pointer constants. =tests/nested-const-test.c= compiles an import whose nested constant is absent from the request | tests/constants-test.cpp |
+| Imports and =using= aliases | supported | =tests/brand-import.sh= compiles a using-import of =a.capnp= and links the brands in one program | tests/brand-import.sh |
 | Nested types | supported | =Person.PhoneNumber= becomes =Person_PhoneNumber= | tests/example-test.cpp |
-| Field defaults | supported | getters substitute them; =has_= stays 0 on a null pointer | tests/read-defaults-test.cpp |
-| AnyPointer, AnyStruct, AnyList | partial | stored as pointers; reflection leaves them opaque | tests/reflect-test.cpp |
-| Schema evolution, wider structs, list upgrade | supported | a pointer list of element size 6 upgrades to =List(Struct)= | tests/list-c6-upgrade-test.cpp |
-| =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | annotations in =compiler/c.capnp= | tests/fieldgetset-test.cpp |
+| Field defaults | supported | =read_= and =get_= substitute a null pointer with the schema default. =Foo_has_<field>= stays 0 when the wire pointer is null. =tests/fieldgetset-test.cpp= checks =has_= | tests/read-defaults-test.cpp |
+| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all three as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON omits a set value. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
+| Schema evolution, wider structs, list upgrade | partial | a pointer list of element size 6 is read as =List(Struct)=. The upgraded element's extra data field reads as 0. A newer struct with a larger data section and an older generated reader has no separate test | tests/list-c6-upgrade-test.cpp |
+| =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | declared in =compiler/c.capnp=. =tests/fieldgetset-test.cpp=, =tests/reflect-test.cpp=, =tests/rpcstubs-test.cpp=, and =tests/codec-roundtrip-test.cpp= each exercise one | tests/fieldgetset-test.cpp |
 | Official =$Json= annotations | supported | ids from =/capnp/compat/json.capnp= | tests/json-ann-test.cpp |
 
 * Wire
@@ -45,17 +46,17 @@ Another capnp version exits 77. A missing pkg-config exits 77.
 
 | Feature | Status | How | Test |
 |---------+--------+-----+------|
-| Segment table and multi-segment messages | supported | far pointer when an object lands in a later segment | tests/capn-stream-test.cpp |
-| Struct pointer, including empty struct =B = -1= | supported | =capn_new_struct(seg, 0, 0)= writes =0xFFFFFFFC= | tests/wire-parity-test.cpp |
-| List element sizes 0 through 7 | supported | bit lists through composite lists | tests/empty-list-test.cpp |
-| Far pointers | supported | malloc sessions allocate a new segment when the current one is full | tests/wire-parity-test.cpp |
-| Double-far pointers | supported | the reader follows a far landing pad | tests/wire-parity-test.cpp |
+| Segment table and multi-segment messages | supported | the stream header is a little-endian segment count minus one, then each segment size in words. =capn_init_fd= rejects a count of 512 or more. =capn_init_mem= accepts a larger count when the table fits in the buffer | tests/capn-stream-test.cpp |
+| Struct pointer, including empty struct =B = -1= | supported | =capn_new_struct(seg, 0, 0)= writes =0xFFFFFFFC=. =tests/capn-test.cpp= checks that word | tests/capn-test.cpp |
+| List element sizes 0 through 7 | supported | size 0 is a void list. Sizes 1 through 5 are the bit, byte, 16-bit, 32-bit, and 64-bit helpers. Size 6 is a pointer list. Size 7 is a composite list, including an empty =List(Struct)= | tests/capn-test.cpp |
+| Far pointers | supported | =capn_init_malloc= allocates a segment of at least 4096 bytes and another segment when the next object is larger than the free space. =examples/doc/multiseg.c= stores an 8000-byte list and Meson runs it as =doc-multiseg=. =tests/capn-test.cpp= reads a message of 6 segments. =tests/wire-parity-test.cpp= reads a far landing | tests/capn-test.cpp |
+| Double-far pointers | supported | =capn_resolve= follows a far landing pad, including a tag whose offset is nonzero. A double-far into a segment with no words makes =capn_validate= return -1 and leaves =capn_ok= at 1 until a later hop | tests/wire-parity-test.cpp |
 | Capability pointers | supported | =CAPN_INTERFACE= carries a table index and no body | tests/interface-field-test.cpp |
 | Packed encoding | supported | =capn_write_mem= with a nonzero packed flag matches =capnp convert binary:packed= for the same unpacked bytes | tests/capnp-cli-interop-test.cpp |
 | Canonical form | supported | single segment, no far pointers, trailing zero words removed; a capability is refused | tests/capnp-cli-interop-test.cpp |
-| Flat encoding | partial | =capn_write_flat= and =capn_write_flat_packed= write one segment with no table; there is no flat reader | tests/wire-parity-test.cpp |
-| Traversal budget and nesting limit | supported | defaults 64 MiB and 64; =capn_ok= and =capn_validate= report a breach | tests/bounds-test.cpp |
-| Little-endian wire on a big-endian host | supported | =capn_flip16= and the wider helpers swap when the host is big-endian | tests/frame-le-test.c |
+| Flat encoding | partial | =capn_write_flat= and =capn_write_flat_packed= write one segment with no table. =tests/wire-parity-test.cpp= compares those bytes with =capnp convert binary:flat= and =binary:flat-packed=. =capn_init_mem= reads a framed stream, so those bytes have no reader in this library | tests/wire-parity-test.cpp |
+| Traversal budget and nesting limit | supported | =traversal_limit= 0 means 64 MiB. =nesting_limit= 0 means 64. =tests/bounds-test.cpp= rejects a chain of 65, accepts a chain of 64, and rejects a void list of 100000000 elements under the default budget. =capn_ok= is 0 after a failed hop. =capn_validate= returns -1 on the deep chain | tests/bounds-test.cpp |
+| Little-endian wire on a big-endian host | partial | RPC frame counts use =frame_le32= in =interop/frame_le.h=. =tests/frame-le-test.c= checks that helper and that the RPC clients call it. Message words use =capn_flip16=, =capn_flip32=, and =capn_flip64=, which swap when the host is big-endian. No test in this tree runs on a big-endian host | tests/frame-le-test.c |
 | Schema-order byte match with =capnp encode= | supported | allocate pointer fields in schema order | tests/capnp-cli-interop-test.cpp |
 | Struct section sizes | supported | each section may be 65535 words. A struct of 40000 data words and 30000 pointer words is allocated. C++ 1.4.0 =initAsAnyStruct(40000, 30000)= accepts that size | tests/setp-extent-test.c |
 | One-word struct at offset 0 set to itself | supported | nothing follows the struct. The little-endian slot word is =0x0000000100000004=. C++ 1.4.0 =initAsAnyStruct(1, 0)= writes =0x0000000100000000=. =set(asReader())= writes =0x0000000100000004= | tests/setp-extent-test.c |
@@ -86,7 +87,7 @@ See https://capnproto.org/rpc.html.
 | Outgoing promises | supported | =capn_rpc_resolve= and =capn_rpc_resolve_import=. =capn_rpc_resolve_exception= too | tests/rpc-client-test.cpp |
 | Level 2 persistence | partial | =Persistent.save= is ordinary dispatch; the application stores SturdyRefs | tests/rpc-client-test.cpp |
 | Level 3 three-party handoff | partial | Provide and Accept are framed. Embargo and =thirdPartyHosted= vines are framed. The application dials the third vat | tests/rpc-handoff-test.cpp |
-| Level 4 Join | supported | reference equality across vats; C++ 1.4.0 answers Join with unimplemented | tests/rpc-join-test.cpp |
+| Level 4 Join | supported | reference equality across vats. =tests/rpc-join-test.cpp= checks a joined pair, an unresolvable part, and an embargoed accept. This tree answers =Join= | tests/rpc-join-test.cpp |
 | Streaming methods | supported | =capn_rpc_stream_send= honors the flow-control window | tests/rpc-client-test.cpp |
 | Abort and exceptions | supported | =capn_rpc_send_abort= fails outstanding questions | tests/rpc-client-test.cpp |
 | Live C++ peer | supported | the meson target =rpc_interop_cpp= talks to =EzRpcServer= | interop/run_rpc_interop.sh |
@@ -104,14 +105,33 @@ they accept. Interface and =AnyPointer= values stay opaque.
 | JSON codec and =$Json= annotations | supported | names, flatten, discriminators, base64, hex | tests/json-parity-test.cpp |
 | Empty =$Json= names and repeated JSON keys | supported | an empty name is the empty key; repeated keys fail encode and decode | tests/json-ann-test.cpp |
 
-* C++ reader differences
+* Untrusted input
 
 C++ =MessageReader= throws on a broken pointer.
 This library returns =CAPN_NULL= from the hop and sets =decode_err=.
 =capn_ok= is 0 after that hop and 1 after a genuine null.
-=capn_validate= walks the graph and returns -1 on a bad message.
-Generated getters do not check =capn_ok=.
-They do not call =capn_validate=.
-You call =capn_validate= before you use values from untrusted bytes.
+Generated getters leave =capn_ok= for you.
+=capn_validate= is your call, before the getters.
+=capn_init_mem= loads the frame.
+The pointer-graph walk is =capn_validate=.
+
+#+begin_src c
+if (capn_init_mem(&c, buf, len, 0) != 0)
+	return -1;
+if (capn_validate(&c) != 0) {
+	capn_free(&c);
+	return -1;
+}
+#+end_src
+
+=capn_validate= returns -1 on a cycle.
+It returns -1 on a nesting breach.
+It returns -1 on a spent traversal budget.
+It returns -1 on a landing outside its segment.
+It returns -1 on a far pointer into a segment with no words.
+A return of -1 can leave =capn_ok= at 1.
+=tests/wire-parity-test.cpp= shows that for a far pointer into an
+empty segment.
+You check the return value.
 =tests/bounds-test.cpp= covers the walk.
 The trust model is =SECURITY.md=.

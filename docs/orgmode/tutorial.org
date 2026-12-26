@@ -1,105 +1,141 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
-This page builds one =Person= from =tests/addressbook.capnp= and reads
-that message back. The program is =examples/quickstart/main.c=.
-Meson builds it as =doc-quickstart=.
-=tests/example-test.cpp= covers the same schema in the gtest suite
-(=Examples.RoundTripPerson=).
+You write 1 =Person= and read that message back.
+The schema is =tests/addressbook.capnp=.
+The program is =examples/quickstart/main.c=.
+It prints =id=17 name=Firstname Lastname phones=2 school=of life=.
 
-Generated accessors do not validate untrusted bytes.
-=read_Person= does not call =capn_validate=.
-You call =capn_validate= after =capn_init_mem= and before =read_Person=.
-The quickstart does that.
+* Build
+
+From the repository root:
+
+#+begin_src console
+$ meson setup build
+$ meson compile -C build
+#+end_src
+
+=build/capnpc-c= is the schema compiler plugin.
+=build/libcapnp_c.so= is the runtime.
+A default setup also builds =doc-quickstart= from
+=examples/quickstart/main.c= and the checked-in
+=tests/addressbook.capnp.c=, with or without =gtest=.
+=-Denable_tests=disabled= skips it.
 
 * Generate C
 
-From a source checkout, after =meson compile -C build=:
-
 #+begin_src console
-$ capnp compile -Icompiler -o./build/capnpc-c tests/addressbook.capnp
+$ mkdir -p build/tutorial
+$ capnp compile -Icompiler --src-prefix=tests -o./build/capnpc-c:build/tutorial tests/addressbook.capnp
 #+end_src
 
-That writes =addressbook.capnp.c= and =addressbook.capnp.h= next to
-the schema. Generated headers include =<capnp_c.h>=.
-The installed library =libcapnp_c= contains =lib/capn.c= and
-=lib/capn-malloc.c=. It also contains =lib/capn-stream.c= and
-=lib/capn-rpc.c=. =lib/capn.c= includes =lib/capn-dyn.c=. The RPC schema
-objects are in that library too. A program that only encodes can compile
-the first three files and skip the RPC objects.
+That writes =build/tutorial/addressbook.capnp.c= and
+=build/tutorial/addressbook.capnp.h=.
+Generated headers include =<capnp_c.h>=.
+=tests/addressbook.capnp= imports =/c.capnp= and sets =$C.fieldgetset=.
+=scripts/regen-generated.sh= compiles this schema into the checked-in
+=tests/addressbook.capnp.c=.
+The run below uses the files this command just wrote.
 
 * Schema
 
-The file is =tests/addressbook.capnp=. It imports =/c.capnp= and sets
-=$C.fieldgetset=. =Person= has =id= and =name=. It also has =email=
-and a list of =PhoneNumber=. The =employment= union is the last field.
-=AddressBook= holds a list
-of =Person=. =scripts/regen-generated.sh= compiles this schema, and
-the checked-in =tests/addressbook.capnp.c= is what the quickstart links.
+=Person= has =id=, =name=, =email=, and a list of =PhoneNumber=.
+The =employment= union is the last field.
+=AddressBook.people= is a list of =Person=.
+This program writes 1 =Person=.
 
 * Write
 
-Zero optional pointer fields before =write_*=.
-Call =capn_set_root= after =write_*=.
-Without that call the framed bytes are a legal empty message.
-The program is =examples/quickstart/main.c=.
-Meson builds it as =doc-quickstart=.
-
-#+begin_src console
-$ meson compile -C build
-$ ./build/doc-quickstart
-#+end_src
-
-The program prints =id=17 name=Firstname Lastname phones=2 school=of life=.
-
-#+INCLUDE: "../../examples/quickstart/main.c" src c
-
-Packed encoding is the same write with a nonzero packed flag.
-=examples/doc/packed.c= rounds a =Person= through that flag and prints
-=packed=33 id=17=. Those bytes match =capnp convert binary:packed= when
-the object order matches schema order. See [[file:wire.org][wire]].
+You zero the C struct before =write_Person=.
+A zeroed pointer field stays unset and encodes as a wire null.
+=new_Person= and =write_Person= fill a struct in a segment.
+You call =capn_set_root= after =write_Person=.
+Until that call, the message root stays empty, and =capn_write_mem=
+writes a legal empty message.
+=capn_write_mem= with a packed flag of 0 writes an unpacked frame
+into the 4096-byte buffer.
 
 * Read
 
-=capn_init_mem= copies the frame and does not walk the pointer graph.
-=read_Person= does not call =capn_validate=.
-The quickstart calls it before the accessor:
+=capn_init_mem= copies the frame.
+The pointer graph stays unread until you call =capn_validate=.
+Generated accessors leave untrusted input unchecked until you call
+=capn_validate=.
+=read_Person=, =Person_get_name=, and =Person_has_name= return the field
+and leave that walk to you.
+You call =capn_validate= after =capn_init_mem= and before those accessors.
+=capn_validate= returns 0 when every landing stays in its segment,
+nesting stays within =nesting_limit= (0 means 64), the walk stays
+inside the traversal budget, and the graph has no cycle.
+It returns -1 otherwise.
+The call is opt-in.
+A program that skips it still compiles and still reads the bytes.
 
 #+begin_src c
-if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
-    return fail("read");
-if (capn_validate(&rc) != 0) {
-    capn_free(&rc);
-    return fail("validate");
-}
-rp.p = capn_getp(capn_root(&rc), 0, 1);
-memset(&out, 0, sizeof out);
-read_Person(&out, rp);
+	if (capn_validate(&rc) != 0) {
+		capn_free(&rc);
+		return fail("validate");
+	}
 #+end_src
-
-=capn_validate= returns 0 for this message.
-It returns -1 when a landing is outside its segment, nesting limit 64
-is exceeded, the 64MiB traversal budget is exceeded, or the graph
-contains a cycle.
-A failed hop inside =read_Person= still returns =CAPN_NULL= and sets
-=decode_err=. =capn_ok= is 0 after that hop and 1 after a genuine null.
-The quickstart checks =capn_ok= after =read_Person=.
 
 =capn_getp(capn_root(&rc), 0, 1)= is the root struct.
 =read_Person= fills a C struct.
+The program then checks =capn_ok=.
+It is 0 when a hop failed.
+A wire-null field leaves it at 1.
+The strings point into the read session until =capn_free=.
 =Person_has_name= is 1 when the wire pointer is set.
 A wire-null text field reports =has_= 0, and the getter returns the
-schema default. A text field whose schema stores no default returns
-an empty string.
-The strings point into the read session until =capn_free=.
+schema default.
+A text field whose schema stores no default returns an empty string.
+
+* Program
+
+#+INCLUDE: "../../examples/quickstart/main.c" src c
+
+* Run
+
+You compile these 3 runtime files with the program: =lib/capn.c=,
+=lib/capn-malloc.c=, and =lib/capn-stream.c=.
+=lib/capn.c= includes =lib/capn-dyn.c=.
+The installed library also contains =lib/capn-rpc.c= and the RPC schema
+objects.
+This program links the 3 runtime files above.
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Ibuild/tutorial -o build/tutorial-person examples/quickstart/main.c build/tutorial/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/tutorial-person
+#+end_src
+
+#+begin_example
+id=17 name=Firstname Lastname phones=2 school=of life
+#+end_example
+
+* Packed
+
+The same write with a packed flag of 1 is =examples/doc/packed.c=.
+It prints =packed=33 id=17=.
+Those bytes match =capnp convert binary:packed= when the object order
+matches schema order.
+See [[file:wire.org][wire]].
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Itests -o build/doc-packed examples/doc/packed.c tests/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/doc-packed
+#+end_src
 
 * Canonical form
 
-=examples/doc/canonical.c= rewrites the message with
-=capn_canonicalize= and also writes the flat form.
+=examples/doc/canonical.c= rewrites the message with =capn_canonicalize=
+and also writes the flat form.
 It prints =canonical=56 flat=48 id=17=.
+=capn_canonicalize= matches =capnp convert binary:canonical= on the
+AddressBook fixture.
+See [[file:wire.org][wire]].
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Itests -o build/doc-canonical examples/doc/canonical.c tests/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/doc-canonical
+#+end_src
 
 #+INCLUDE: "../../examples/doc/canonical.c" src c
-
-=capn_canonicalize= matches =capnp convert binary:canonical= on the
-AddressBook fixture. See [[file:wire.org][wire]] for the layout rules.

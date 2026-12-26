@@ -111,6 +111,10 @@ if (capn_validate(&rc) != 0) {
 =examples/quickstart/main.c= is that call on a message you then read.
 =examples/doc/limits.c= calls it after a budget of 1 word has already
 failed the read. That program expects a non-zero return.
+A return of -1 can leave =capn_ok= at 1.
+=FarIntoAnEmptySegmentIsRejected= in =tests/wire-parity-test.cpp= is
+a far pointer into a segment with no words: =capn_validate= returns -1
+and =capn_ok= stays 1 until the next =capn_getp=.
 
 Stream readers reject a segment count of 512 or more.
 =capn_init_mem_max= with a nonzero =max_bytes= uses that value as the

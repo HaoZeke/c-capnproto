@@ -93,7 +93,7 @@ The walk-through (phones, union, packed, canonical) is the
       :link: reference
       :link-type: doc
 
-      Every ``CAPN_EXPORT`` function. Limits and generated names.
+      Every ``CAPN_EXPORT`` function, the public types, and generated names.
 
    .. grid-item-card:: Parity
       :link: parity
