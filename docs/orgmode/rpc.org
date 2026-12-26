@@ -303,7 +303,9 @@ the window is already full, it finishes the oldest question first. If
 that question is still unanswered, or the Return failed, the stream is
 marked failed and this send returns -1. The function does not read the
 socket. You pump frames so the Returns arrive before the window fills.
-After any failure, later sends return -1 immediately.
+After the stream is marked failed, later sends return -1 immediately.
+A send that fails before a question id is recorded returns -1 and leaves
+the stream unmarked, so the next send is attempted.
 =capn_rpc_stream_finish= finishes every question still in the window
 the same way. It returns 0 when every outstanding question succeeded,
 and -1 when any failed or was still open. =tests/rpc-client-test.cpp= drives
