@@ -4369,7 +4369,8 @@ struct vnode {
 	struct vnode **v;
 	char **k;
 	int count, cap;
-	struct vnode *chain;
+	/* prev is the link that points at this node, so an unlink is 1 store. */
+	struct vnode *chain, **prev;
 	/* List span. body is the offset of the first element.
 	 * lazy is 1 when that element is parsed while it is written. */
 	size_t body;
@@ -4401,16 +4402,11 @@ static void vfree_all(struct pctx *c)
 	c->all = NULL;
 }
 
-static void vunlink(struct pctx *c, struct vnode *n)
+static void vunlink(struct vnode *n)
 {
-	struct vnode **pp;
-
-	for (pp = &c->all; *pp != NULL; pp = &(*pp)->chain) {
-		if (*pp == n) {
-			*pp = n->chain;
-			return;
-		}
-	}
+	*n->prev = n->chain;
+	if (n->chain != NULL)
+		n->chain->prev = n->prev;
 }
 
 /* Free one value and the nodes it owns. The rest of the chain stays. */
@@ -4424,7 +4420,7 @@ static void vfree_tree(struct pctx *c, struct vnode *n)
 		for (i = 0; i < n->count; i++)
 			vfree_tree(c, n->v[i]);
 	}
-	vunlink(c, n);
+	vunlink(n);
 	free(n->s);
 	free(n->v);
 	if (n->k != NULL) {
