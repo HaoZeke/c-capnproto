@@ -1,9 +1,8 @@
 #+title: Cap'n Proto 1.4.0 parity
 #+options: toc:2 num:nil
 
-The rows below are the language and the wire format.
-The RPC levels documented for Cap'n Proto are in the same tables,
-checked against this tree.
+The tables cover the language, the wire format, RPC, and text and JSON.
+Each status was checked against this tree.
 =supported= means a test in this repository exercises the behavior.
 =partial= means the test covers the subset named in the How column.
 =missing= means this tree has no implementation and no test.
@@ -32,7 +31,7 @@ See https://capnproto.org/language.html.
 | Imports and =using= aliases | supported | =tests/brand-import.sh= compiles a using-import of =a.capnp= and links the brands in one program | tests/brand-import.sh |
 | Nested types | supported | =Person.PhoneNumber= becomes =Person_PhoneNumber= | tests/example-test.cpp |
 | Field defaults | supported | =read_= and =get_= substitute a null pointer with the schema default. =Foo_has_<field>= stays 0 when the wire pointer is null. =tests/fieldgetset-test.cpp= checks =has_= | tests/read-defaults-test.cpp |
-| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all three as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON omits a set value. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
+| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all 3 as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON omits a set value. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
 | Schema evolution, wider structs, list upgrade | partial | a pointer list of element size 6 is read as =List(Struct)=. The upgraded element's extra data field reads as 0. A newer struct with a larger data section and an older generated reader has no separate test | tests/list-c6-upgrade-test.cpp |
 | =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | declared in =compiler/c.capnp=. =tests/fieldgetset-test.cpp=, =tests/reflect-test.cpp=, =tests/rpcstubs-test.cpp=, and =tests/codec-roundtrip-test.cpp= each exercise one | tests/fieldgetset-test.cpp |
 | Official =$Json= annotations | supported | ids from =/capnp/compat/json.capnp= | tests/json-ann-test.cpp |
@@ -40,7 +39,7 @@ See https://capnproto.org/language.html.
 * Wire
 
 See https://capnproto.org/encoding.html.
-C++ 1.4.0 wire words below are the stdout of =tests/cpp14-oracle.cc=, saved as =tests/cpp14-oracle.out=.
+C++ 1.4.0 wire words in this table are the stdout of =tests/cpp14-oracle.cc=, saved as =tests/cpp14-oracle.out=.
 Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh= and compares that file.
 Another capnp version exits 77. A missing pkg-config exits 77.
 

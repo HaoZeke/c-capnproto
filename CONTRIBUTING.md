@@ -17,7 +17,7 @@ The site page with the same notes is `docs/orgmode/contributing.org`.
 | `docs/source/` | Sphinx project; `.rst` files are generated |
 | `scripts/` | version check, regeneration, packaging smoke |
 
-Public headers installed by all three builds:
+Public headers installed by all 3 builds:
 
 - `capnp_c.h` and `capn-rpc.h`
 - `capn-dyn.h` and `c.capnp.h`

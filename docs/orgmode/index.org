@@ -20,8 +20,9 @@ and [[https://capnp-janet.rgoswami.me][capnp-janet]].
 
    Generated accessors do not call ``capn_validate``.
    You call it after ``capn_init_mem`` and before ``read_*``.
-   A failed hop returns ``CAPN_NULL``. ``capn_ok`` is then 0.
-   C++ ``MessageReader`` throws on the same input. See ``SECURITY.md``.
+   A failed hop returns ``CAPN_NULL``, and ``capn_ok`` is 0 after that hop.
+   A return of -1 from ``capn_validate`` can leave ``capn_ok`` at 1.
+   C++ ``MessageReader`` throws on a broken pointer. See ``SECURITY.md``.
 #+end_export
 
 * Install (shortest path)

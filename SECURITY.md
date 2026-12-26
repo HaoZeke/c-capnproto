@@ -13,7 +13,7 @@ if (capn_validate(&c) != 0) {
 }
 ```
 
-`capn_init_mem` copies the frame and does not walk the pointer graph. `capn_validate` walks from the root. It returns 0 when every landing is in its segment, nesting stays within the limit, the traversal budget holds, and the graph has no cycle. It returns -1 otherwise. Nesting limit 0 selects 64 (`CAPN_NESTING_DEFAULT`). Traversal limit 0 selects 64MiB (`CAPN_TRAVERSAL_DEFAULT`). The walk restores `traversal_used`.
+`capn_init_mem` copies the frame and does not walk the pointer graph. `capn_validate` walks from the root. It returns 0 when every landing is in its segment, nesting stays within the limit, the traversal budget is not exceeded, and the graph has no cycle. It returns -1 otherwise. Nesting limit 0 selects 64 (`CAPN_NESTING_DEFAULT`). Traversal limit 0 selects 64 MiB (`CAPN_TRAVERSAL_DEFAULT`). The walk restores `traversal_used`.
 
 A return of -1 can leave `capn_ok` at 1. `FarIntoAnEmptySegmentIsRejected` in `tests/wire-parity-test.cpp` is that case: `capn_validate` returns -1 and `capn_ok` stays 1. The next `capn_getp` sets `capn_ok` to 0. You check the return value of `capn_validate`.
 

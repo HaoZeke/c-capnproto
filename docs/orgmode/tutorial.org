@@ -35,7 +35,7 @@ Generated headers include =<capnp_c.h>=.
 =tests/addressbook.capnp= imports =/c.capnp= and sets =$C.fieldgetset=.
 =scripts/regen-generated.sh= compiles this schema into the checked-in
 =tests/addressbook.capnp.c=.
-The run below uses the files this command just wrote.
+The program below uses those 2 files.
 
 * Schema
 
@@ -104,7 +104,6 @@ You compile these 3 runtime files with the program: =lib/capn.c=,
 =lib/capn.c= includes =lib/capn-dyn.c=.
 The installed library also contains =lib/capn-rpc.c= and the RPC schema
 objects.
-This program links the 3 runtime files above.
 
 #+begin_src console
 $ cc -std=c99 -Ilib -Icompiler -Ibuild/tutorial -o build/tutorial-person examples/quickstart/main.c build/tutorial/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm

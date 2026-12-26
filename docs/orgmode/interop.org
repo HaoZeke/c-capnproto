@@ -73,7 +73,7 @@ The peer schema is =compiler/adder.capnp=. =Adder= is interface
 =0xea01e10cbc414411=. =CountLeaf= extends =CountMid= and =Adder=, and
 =CountMid= extends =CountBase=, so a call may carry any of those
 interface ids. =interop/tail.capnp= and =interop/mirror.capnp= are the
-other 2 schemas. Each program takes the port as =argv[1]=.
+2 other schemas. Each program takes the port as =argv[1]=.
 =interop/rpc_peer_server.c++= also accepts =client <port>=, which
 connects instead of listening. =interop/run_rpc_interop.sh= picks a
 free port in 30000..49999, starts the server, and waits until that port

@@ -6,7 +6,7 @@ capnpc-c (HaoZeke fork)
 Pure **C** runtime and `capnpc-c` plugin for [Cap'n Proto](https://capnproto.org/).
 This repository is [HaoZeke/c-capnproto](https://github.com/HaoZeke/c-capnproto),
 a maintained fork of `opensourcerouting/c-capnproto` (from `jmckaskill/c-capnproto`).
-It is the pure-C runtime next to
+The 3 other trees are
 [capnp-fortran](https://github.com/HaoZeke/capnp-fortran),
 [capnp-janet](https://github.com/HaoZeke/capnp-janet), and
 [capnp-ts](https://github.com/HaoZeke/capnp-ts).
@@ -52,7 +52,7 @@ meson install -C build
 `build/capnpc-c` is the plugin.
 `build/libcapnp_c.so` is the shared runtime.
 `-Ddefault_library=static` builds `build/libcapnp_c.a`.
-CMake, autotools, pkg-config, prefixes, and the installed file names are
+CMake, autotools, pkg-config, prefixes, and the installed file names are in
 `docs/orgmode/install.org`.
 A Meson install puts `c-capnproto.pc` in `<libdir>/pkgconfig`.
 `meson setup` picks `libdir`.

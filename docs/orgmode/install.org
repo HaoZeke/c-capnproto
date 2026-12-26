@@ -167,10 +167,6 @@ The other files are a different set.
 | Schema | =share/c-capnproto/c.capnp= | =share/c-capnproto/c.capnp= | =include/capnp/c.capnp= |
 | CMake package | not installed | =lib/cmake/c_capnproto/= config, version, and targets files | not installed |
 
-=import "/c.capnp"= needs =-I= pointed at the directory that contains
-=c.capnp=. For Meson and CMake that is =share/c-capnproto=. For autotools
-it is =include/capnp=.
-
 * Kernel module
 
 The runtime can be compiled into a kernel module (=__KERNEL__=). This is
