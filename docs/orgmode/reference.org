@@ -880,8 +880,9 @@ gcc 13.3.0 with -O2 -DNDEBUG -fstack-usage measures these frames.
 A spaced chain keeps json_pretty_struct at 288, json_fill_fields at 288, and json_fill_one at 528.
 The count walk returns before the child write.
 capn_dyn_to_json is 16. The encode body is capn_json_encode_body, and that frame is 720.
-A compact chain keeps capn_json_struct at 240, json_fields_at at 304, emit_span at 752, and json_value at 48.
-prlimit on capn_dyn_to_json: compact chain 2000 and spaced chain 2000 each overflow 96 KiB and fit in 128 KiB.
+A compact chain keeps capn_json_struct at 240, json_fields_at at 304, emit_span at 768, and json_value at 48.
+prlimit on capn_dyn_to_json: compact chain 2000 overflows 96 KiB and fits in 128 KiB.
+Spaced chain 2000 overflows 64 KiB and fits in 96 KiB.
 Link 70 compact and Link 70 spaced each overflow 64 KiB and fit in 96 KiB.
 Both forms of that link also fit in 128 KiB.
 json-stack paints a 16 MiB pthread stack with the byte 0xA5 and reads the high-water mark after the thread joins.
