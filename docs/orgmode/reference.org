@@ -4,7 +4,7 @@
 This page lists every function declared with =CAPN_EXPORT= in
 =lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
 =scripts/check-api-docs.py= reads those headers and fails when a name
-is missing here. The declarations below are the ones in those headers.
+is missing here. The declarations are the ones in those headers.
 The library build compiles the headers.
 
 The same headers declare the types and macros in the next section.
@@ -34,7 +34,7 @@ A nonzero =dup_copy= duplicates a shared object and copies an overlapping pointe
 A cycle still fails.
 =segnum=, =copy=, =segtree=, =seglist=, =lastseg=, =copylist=,
 =dup_busy=, =dup_at=, =dup_nbusy=, and =dup_cap= belong to the library.
-=struct capn_dup_key= is one object that duplicating copy is still walking.
+=struct capn_dup_key= is one object a duplicating copy is still walking.
 
 =struct capn_segment= is one segment.
 =id= is the segment id a far pointer stores.
@@ -589,7 +589,9 @@ A count of 0 is an empty non-null list.
 =capn_list32 capn_new_list32(struct capn_segment *seg, int sz)=
 =capn_list64 capn_new_list64(struct capn_segment *seg, int sz)=
 
-Primitive lists whose elements are 2 bytes. The 4-byte and 8-byte forms are the other two.
+=capn_list16= elements are 2 bytes.
+=capn_list32= elements are 4 bytes.
+=capn_list64= elements are 8 bytes.
 
 =int capn_get1(capn_list1 p, int off)=
 =uint8_t capn_get8(capn_list8 p, int off)=
@@ -679,7 +681,7 @@ The bytes of the message stay as they were.
 
 Walk the pointer graph from the root.
 Returns 0 when every landing is in its segment and nesting stays within
-the limit. The traversal budget must hold. The graph must have no cycle.
+the limit. The traversal budget is not exceeded. The graph has no cycle.
 Returns -1 otherwise.
 The walk does not add to =traversal_used=.
 A failed hop may still set =decode_err=.
