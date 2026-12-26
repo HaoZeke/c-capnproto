@@ -62,16 +62,24 @@ ctest --test-dir build-cmake
 #+end_src
 
 CMake =ctest= runs =rpc-schema-export-test=, =json-stack-test=,
-=json-peak-test=, and =json-oom-test=.
-It also runs =capn-public-exports= and =capn-public-exports-comment=.
+=json-peak-test=, and =json-oom-test= when =BUILD_TESTING= is on.
+It runs =capn-public-exports= and =capn-public-exports-comment=
+when =sh= is found.
 =capn-test= runs when GTest is found.
+A top-level build defaults to =BUILD_TESTING= on.
+A build with =BUILD_TESTING= set to =OFF= registers 0 tests.
+CMake sets =LD_PRELOAD= on the test named =json-oom-test=.
 The default CMake library is static.
 =capn-public-exports= skips on that archive and checks a shared library.
-Autotools =make check=, when =./configure= keeps tests on and gtest
-is present, runs =capn-test=, =rpc-schema-export-test=,
+Autotools =make check= runs 7 checks when tests are enabled and gtest
+is present.
+Those checks are =capn-test=, =rpc-schema-export-test=,
+=capn-public-exports.sh=, =capn-public-exports-comment.sh=,
 =json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
-It also runs =capn-public-exports.sh= and
-=capn-public-exports-comment.sh=.
+The check =json-oom-check.sh= runs =json-oom-test= under =LD_PRELOAD=.
+Passing =--disable-tests= to =./configure= leaves that list out.
+If tests stay enabled and gtest is missing, =./configure= stops with
+=tests are enabled and gtest was not found=.
 Meson runs the RPC programs and the codec programs.
 It also runs the =capnp= CLI interop programs.
 

@@ -976,9 +976,15 @@ Call it after init and before any Provide.
 
 Handle one framed message.
 Returns 0 when the frame is handled.
-A malformed frame returns nonzero.
-An aborted connection returns nonzero.
-A failed handler or the send callback returns nonzero.
+A dispatch that returns -1 still returns 0 when the exception Return
+is sent, and =capn_rpc_is_aborted= stays 0.
+=CAPN_RPC_PENDING= also returns 0.
+A malformed frame returns -1.
+A connection that is already aborted returns -1.
+A send of the reply that fails returns -1 and leaves
+=capn_rpc_is_aborted= at 0.
+A =Resolve= whose promise id is =CAPN_RPC_MAX_IMPORTS= (4096) or more
+returns -1 and leaves =capn_rpc_is_aborted= at 0.
 Replies leave through the send callback.
 
 =uint32_t capn_rpc_send_bootstrap(struct capn_rpc_conn *c)=

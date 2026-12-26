@@ -73,8 +73,7 @@ in another segment. =capn_resolve= follows it.
 * Empty struct word
 
 =examples/doc/empty.c= calls =capn_new_struct(seg, 0, 0)= and then
-=capn_set_root=. The root word is 0 after =capn_new_struct=.
-After =capn_set_root= the little-endian bytes are
+=capn_set_root=. The root word after that store is
 =fc ff ff ff 00 00 00 00=, which is the word =0xFFFFFFFC=.
 Meson runs it as =doc-empty=.
 =./build/doc-empty= prints =empty-struct=0xFFFFFFFC=.

@@ -51,18 +51,23 @@ Cap'n Proto 1.4.0. Its stdout must match =tests/cpp14-oracle.out=.
 Another capnp version exits 77. A missing pkg-config exits 77.
 
 CMake and autotools build the library and run a smaller set.
-CMake runs =ctest=.
-That includes =rpc-schema-export-test=, =json-stack-test=,
-=json-peak-test=, and =json-oom-test=.
-It includes =capn-public-exports= and =capn-public-exports-comment=
+CMake =ctest= runs =rpc-schema-export-test=, =json-stack-test=,
+=json-peak-test=, and =json-oom-test= when =BUILD_TESTING= is on.
+It runs =capn-public-exports= and =capn-public-exports-comment=
 when =sh= is found.
-It includes =capn-test= when an installed GTest is found.
-Autotools =make check=, when =./configure= keeps tests on and gtest
-is present, runs =capn-test=, =rpc-schema-export-test=,
+It runs =capn-test= when an installed GTest is found.
+A top-level build defaults to =BUILD_TESTING= on.
+A build with =BUILD_TESTING= set to =OFF= registers 0 tests.
+CMake sets =LD_PRELOAD= on the test named =json-oom-test=.
+Autotools =make check= runs 7 checks when tests are enabled and gtest
+is present.
+Those checks are =capn-test=, =rpc-schema-export-test=,
+=capn-public-exports.sh=, =capn-public-exports-comment.sh=,
 =json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
-It also runs =capn-public-exports.sh= and
-=capn-public-exports-comment.sh=.
-=./configure --disable-tests= leaves that list out.
+The check =json-oom-check.sh= runs =json-oom-test= under =LD_PRELOAD=.
+Passing =--disable-tests= to =./configure= leaves that list out.
+If tests stay enabled and gtest is missing, =./configure= stops with
+=tests are enabled and gtest was not found=.
 The RPC programs and the codec programs are the Meson suite.
 The =capnp= CLI programs are too.
 

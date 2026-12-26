@@ -38,10 +38,11 @@ that could not be read, a connection that is already aborted, a frame
 that aborted the connection, and a send of the reply that failed. That
 send failure leaves =capn_rpc_is_aborted= at 0. A =Resolve= whose
 promise id is =CAPN_RPC_MAX_IMPORTS= (4096) or more also returns -1 and
-leaves =capn_rpc_is_aborted= at 0. After a bootstrap whose frames all
-return 0, =capn_rpc_is_answered= is 1 and =capn_rpc_is_failed= is 0.
-The bootstrap capability is import 0. That is the =imported_cap= you
-pass to the first =capn_rpc_send_call=.
+leaves =capn_rpc_is_aborted= at 0. When the bootstrap Return carries
+the capability, =capn_rpc_is_answered= is 1 and =capn_rpc_is_failed=
+is 0. A null bootstrap also returns 0 from =capn_rpc_handle=, and
+=capn_rpc_is_failed= is 1. The bootstrap capability is import 0.
+That is the =imported_cap= you pass to the first =capn_rpc_send_call=.
 
 =params_datasz= is the parameter struct's data section in bytes.
 =params_ptrs= is its pointer count. A null fill function leaves the
