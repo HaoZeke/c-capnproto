@@ -117,4 +117,6 @@ Pages already linked from the site keep their file names:
 
 - =install= and =tutorial=
 - =usage= and =wire=
-- =interop=
+- =interop= and =rpc=
+- =reference= and =parity=
+- =contributing=

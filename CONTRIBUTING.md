@@ -62,4 +62,4 @@ uv pip install -r docs/requirements.lock
 uv run sphinx-build docs/source docs/build -b html
 ```
 
-`docs/source/*.rst` is generated. Pages already linked from the site keep their file names: `install` and `tutorial`, then `usage` and `wire`, then `interop`.
+`docs/source/*.rst` is generated. Pages already linked from the site keep their file names: `install`, `tutorial`, `usage`, `wire`, `interop`, `rpc`, `reference`, `parity`, and `contributing`.
