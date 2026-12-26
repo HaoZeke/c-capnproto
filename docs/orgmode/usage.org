@@ -191,8 +191,12 @@ Details and the traversal limits are on the [[file:wire.org][wire]] page.
 * Reflection
 
 You add =$C.reflect= to a schema file.
-=capnpc-c= then emits a descriptor per struct, per group, and per enum,
-named =<Name>_dyn=.
+=capnpc-c= then emits 1 descriptor per struct and 1 per enum.
+Each of those is named =<Name>_dyn=.
+A group gets 1 descriptor too.
+That symbol is static.
+Its name is =capn_dyn_g= followed by the group id in hexadecimal.
+The generated header does not declare it.
 =tests/addressbook.capnp= omits that annotation, so it has no
 =Person_dyn=.
 =examples/doc/note.capnp= does.
