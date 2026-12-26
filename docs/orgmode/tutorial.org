@@ -1,67 +1,146 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
-This is the AddressBook sample from =tests/addressbook.capnp=, the same
-schema as Cap'n C++. The runnable form is
-=tests/example-test.cpp= (=Examples.RoundTripPerson=).
+You write 1 =Person= and read that message back.
+The schema is =tests/addressbook.capnp=.
+The program is =examples/quickstart/main.c=.
+It prints =id=17 name=Firstname Lastname phones=2 school=of life=.
+
+* Build
+
+From the repository root:
+
+#+begin_src console
+$ meson setup build
+$ meson compile -C build
+#+end_src
+
+=build/capnpc-c= is the schema compiler plugin.
+=build/libcapnp_c.so= is the runtime.
+A default setup also builds =doc-quickstart= from
+=examples/quickstart/main.c= and the checked-in
+=tests/addressbook.capnp.c=, with or without =gtest=.
+=-Denable_tests=disabled= skips it.
 
 * Generate C
 
-From a source checkout, after =meson compile -C build=:
-
 #+begin_src console
-$ capnp compile -Icompiler -o./build/capnpc-c tests/addressbook.capnp
+$ mkdir -p build/tutorial
+$ capnp compile -Icompiler --src-prefix=tests -o./build/capnpc-c:build/tutorial tests/addressbook.capnp
 #+end_src
 
-That writes =addressbook.capnp.c= and =addressbook.capnp.h= next to
-the schema. Generated headers include =<capnp_c.h>=.
-The installed library =libcapnp_c= contains =lib/capn.c= and
-=lib/capn-malloc.c=. It also contains =lib/capn-stream.c= and
-=lib/capn-rpc.c=. =lib/capn.c= includes =lib/capn-dyn.c=. The RPC schema
-objects are in that library too. A program that only encodes can compile
-the first three files and skip the RPC objects.
+That writes =build/tutorial/addressbook.capnp.c= and
+=build/tutorial/addressbook.capnp.h=.
+Generated headers include =<capnp_c.h>=.
+=tests/addressbook.capnp= imports =/c.capnp= and sets =$C.fieldgetset=.
+=scripts/regen-generated.sh= compiles this schema into the checked-in
+=tests/addressbook.capnp.c=.
+The program below uses those 2 files.
 
 * Schema
 
-The file is =tests/addressbook.capnp=. It imports =/c.capnp= and sets
-=$C.fieldgetset=. =Person= has =id= and =name=. It also has =email=
-and a list of =PhoneNumber=. The =employment= union is the last field.
-=AddressBook= holds a list
-of =Person=. =scripts/regen-generated.sh= compiles this schema, and
-the checked-in =tests/addressbook.capnp.c= is what the quickstart links.
+=Person= has =id=, =name=, =email=, and a list of =PhoneNumber=.
+The =employment= union is the last field.
+=AddressBook.people= is a list of =Person=.
+This program writes 1 =Person=.
 
 * Write
 
-Zero optional pointer fields before =write_*=.
-Call =capn_set_root= after =write_*=.
-Without that call the framed bytes are a legal empty message.
-The program is =examples/quickstart/main.c=, and Meson runs it as
-=doc-quickstart=.
-
-#+INCLUDE: "../../examples/quickstart/main.c" src c
-
-Packed encoding is the same write with a nonzero packed flag.
-=examples/doc/packed.c= rounds a =Person= through that flag and prints
-=packed=33 id=17=. Those bytes match =capnp convert binary:packed= when
-the object order matches schema order. See [[file:wire.org][wire]].
+You zero the C struct before =write_Person=.
+A zeroed pointer field stays unset and encodes as a wire null.
+=new_Person= and =write_Person= fill a struct in a segment.
+You call =capn_set_root= after =write_Person=.
+Until that call, the message root stays empty, and =capn_write_mem=
+writes a legal empty message.
+=capn_write_mem= with a packed flag of 0 writes an unpacked frame
+into the 4096-byte buffer.
 
 * Read
 
-=capn_init_mem= copies the frame. =capn_getp(capn_root(&rc), 0, 1)= is
-the root struct. =read_Person= fills a C struct.
+=capn_init_mem= copies the frame and leaves the pointer graph unread.
+=traversal_used= is 0 and =capn_ok= is 1.
+=capn_getp(capn_root(&rc), 0, 1)= sets =traversal_used= to 56.
+=read_Person= then sets it to 112 and fills the struct.
+=read_Person= copies the 3 text fields.
+On a fresh session the same =capn_getp= plus =Person_get_name= sets
+=traversal_used= to 80.
+The same =capn_getp= plus =Person_has_name= also sets it to 80.
+Those accessors leave untrusted input unchecked until you call
+=capn_validate=.
+You call =capn_validate= after =capn_init_mem= and before those accessors.
+=capn_validate= returns 0 when every landing stays in its segment,
+nesting stays within =nesting_limit= (0 means 64), the traversal budget
+is not exceeded, and the graph has no cycle.
+It returns -1 otherwise.
+The call is opt-in.
+A program that skips it still compiles and still reads the bytes.
+
+#+begin_src c
+	if (capn_validate(&rc) != 0) {
+		capn_free(&rc);
+		return fail("validate");
+	}
+#+end_src
+
+=capn_getp(capn_root(&rc), 0, 1)= is the root struct.
+=read_Person= fills a C struct.
+The program then checks =capn_ok=.
+It is 0 when a hop failed.
+A wire-null field leaves it at 1.
+The strings point into the read session until =capn_free=.
 =Person_has_name= is 1 when the wire pointer is set.
 A wire-null text field reports =has_= 0, and the getter returns the
-schema default. A text field whose schema stores no default returns
-an empty string.
-The strings point into the read session until =capn_free=.
+schema default.
+A text field whose schema stores no default returns an empty string.
+
+* Program
+
+#+INCLUDE: "../../examples/quickstart/main.c" src c
+
+* Run
+
+You compile these 3 runtime files with the program: =lib/capn.c=,
+=lib/capn-malloc.c=, and =lib/capn-stream.c=.
+=lib/capn.c= includes =lib/capn-dyn.c=.
+The installed library also contains =lib/capn-rpc.c= and the RPC schema
+objects.
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Ibuild/tutorial -o build/tutorial-person examples/quickstart/main.c build/tutorial/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/tutorial-person
+#+end_src
+
+#+begin_example
+id=17 name=Firstname Lastname phones=2 school=of life
+#+end_example
+
+* Packed
+
+=examples/doc/packed.c= writes 1 =Person= with =id= 17 and the name
+=Firstname Lastname=.
+The packed flag is 1.
+It prints =packed=33 id=17=.
+Those 33 bytes match =capnp convert binary:packed= when the object order
+matches schema order.
+See [[file:wire.org][wire]].
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Itests -o build/doc-packed examples/doc/packed.c tests/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/doc-packed
+#+end_src
 
 * Canonical form
 
-=examples/doc/canonical.c= rewrites the message with
-=capn_canonicalize= and also writes the flat form.
+=examples/doc/canonical.c= rewrites the message with =capn_canonicalize=
+and writes the flat form.
 It prints =canonical=56 flat=48 id=17=.
+=capn_canonicalize= matches =capnp convert binary:canonical= on the
+AddressBook fixture.
+See [[file:wire.org][wire]].
+
+#+begin_src console
+$ cc -std=c99 -Ilib -Icompiler -Itests -o build/doc-canonical examples/doc/canonical.c tests/addressbook.capnp.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+$ ./build/doc-canonical
+#+end_src
 
 #+INCLUDE: "../../examples/doc/canonical.c" src c
-
-=capn_canonicalize= matches =capnp convert binary:canonical= on the
-AddressBook fixture. See [[file:wire.org][wire]] for the layout rules.

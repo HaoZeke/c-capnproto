@@ -2,29 +2,26 @@
 
 ## Trust model
 
-Decode rejects out-of-segment struct/list/far landing pads, applies a
-64MiB traversal budget, and walks the pointer graph with a nesting
-limit (default 64; `capn.nesting_limit`, 0 means that default).
-`capn_validate()` returns -1 on over-deep nesting, cycles, traversal
-overflow, or a non-null pointer that fails to resolve. Each
-`capn_getp` / `capn_resolve` hop also decrements remaining nesting so
-a cycle cannot loop forever.
+Generated accessors do not validate untrusted input. `read_Person` and the other `read_*` / `get_*` functions from `capnpc-c` call `capn_resolve_struct`, `capn_getp`, and the typed readers. They do not call `capn_validate`, and they do not check `capn_ok`. You call `capn_validate` after the bytes are in a session and before those accessors.
 
-Those failed hops still return `CAPN_NULL`, the same value as a missing
-or wire-null field. They are distinguishable after the fact:
-`capn_ok(c)` is 0 once `read_ptr` hits OOB, budget, nesting, or a
-broken (non-null) pointer; a legitimate null pointer word leaves
-`capn_ok` at 1. `capn_clear_err` resets the sticky session flag.
-`capn_init_mem` does not walk the graph.
+```c
+if (capn_init_mem(&c, bytes, len, 0) != 0)
+    return -1;
+if (capn_validate(&c) != 0) {
+    capn_free(&c);
+    return -1;
+}
+```
 
-This is **not** C++ `MessageReader` throw-parity. Generated accessors
-still return `CAPN_NULL` for both missing and broken and do not check
-`capn_ok`. There is no exception, no fail-closed generated getter, and
-`capn_validate` remains opt-in. `capn_validate` is a graph walk over
-the tests in `tests/bounds-test.cpp`, not a fuzz-proven match to
-libkj's exception model. Do not treat the API as untrusted-safe.
+`capn_init_mem` copies the frame and does not walk the pointer graph. `capn_validate` walks from the root. It returns 0 when every landing is in its segment, nesting stays within the limit, the traversal budget is not exceeded, and the graph has no cycle. It returns -1 otherwise. Nesting limit 0 selects 64 (`CAPN_NESTING_DEFAULT`). Traversal limit 0 selects 64 MiB (`CAPN_TRAVERSAL_DEFAULT`). The walk restores `traversal_used`.
 
-Do not decode untrusted network bytes without an additional validation layer.
+A return of -1 can leave `capn_ok` at 1. `FarIntoAnEmptySegmentIsRejected` in `tests/wire-parity-test.cpp` is that case: `capn_validate` returns -1 and `capn_ok` stays 1. The next `capn_getp` sets `capn_ok` to 0. You check the return value of `capn_validate`.
+
+Each `capn_getp` / `capn_resolve` hop also decrements the nesting that remains, so a cycle cannot loop forever. A failed hop still returns `CAPN_NULL`, the same value as a missing or wire-null field. `capn_ok(c)` is 0 once `read_ptr` hits an out-of-segment landing, the budget, the nesting limit, or a broken (non-null) pointer. A legitimate null pointer word leaves `capn_ok` at 1. `capn_clear_err` resets that sticky flag.
+
+This is not C++ `MessageReader` throw-parity. There is no exception and no fail-closed generated getter. `capn_validate` stays opt-in. `tests/bounds-test.cpp` covers the walk. That suite is not a fuzz-proven match to libkj's exception model.
+
+Do not pass untrusted bytes to `read_*` or `get_*` until `capn_validate` has returned 0.
 
 ## Reporting
 

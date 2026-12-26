@@ -6,7 +6,7 @@ Docs: https://c-capnproto.rgoswami.me/
 Repo: https://github.com/HaoZeke/c-capnproto
 Context7: /haozeke/c-capnproto
 
-This tree is the HaoZeke fork. The opensourcerouting repository is a separate line. Failed pointer hops are `CAPN_NULL`; check `capn_ok`. Call `capn_set_root` before write.
+This tree is the HaoZeke fork. The opensourcerouting repository is a separate line. Failed pointer hops are `CAPN_NULL`; check `capn_ok`. Call `capn_set_root` after `write_*` and before `capn_write_mem`. Generated accessors do not call `capn_validate`. You call `capn_validate` after `capn_init_mem` and before `read_*`.
 
 ## Docs
 

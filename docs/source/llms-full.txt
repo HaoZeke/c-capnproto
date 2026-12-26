@@ -1,4 +1,4 @@
-# c-capnproto — Full Documentation Index
+# c-capnproto full documentation index
 
 > Pure C Cap'n Proto wire runtime and schema compiler plugin (`capnpc-c`). The RPC vat is in the same library. Schema-order encode matches `capnp encode`. Reader tests follow Cap'n Proto C++ 1.4.0. Text tests and JSON tests do too. The wire is little-endian. `capn_flip16` and the wider helpers swap on a big-endian host.
 
@@ -24,3 +24,4 @@
 - `capnpc-c` compiler plugin generating C readers/builders from `.capnp` schemas
 - Schema-order and packed wire codecs match the upstream `capnp` CLI. The canonical codec does too.
 - Level 1 through 4 RPC, including Join, tested in-process, with a live Cap'n Proto C++ `EzRpcServer` for the peer workflow
+- `capn_validate` is opt-in. Generated `read_*` and `get_*` accessors do not call it. You call it after `capn_init_mem` and before those accessors. A return of -1 means you discard the message.

@@ -16,7 +16,7 @@
 | =docs/source/= | Sphinx project; =.rst= files are generated |
 | =scripts/= | version check, regeneration, packaging smoke |
 
-Public headers installed by all three builds:
+Public headers installed by all 3 builds:
 
 - =capnp_c.h= and =capn-rpc.h=
 - =capn-dyn.h= and =c.capnp.h=
@@ -33,10 +33,12 @@ meson compile -C build
 meson test -C build --print-errorlogs
 #+end_src
 
-=enable_tests= defaults to =auto=. Setup skips the unit tests when
-=gtest= is absent. =-Denable_tests=enabled= fails if =gtest= cannot
-be built. The =capnp= program must be on =PATH= before =meson setup=,
-because =find_program= bakes that path into the CLI tests.
+=enable_tests= defaults to =auto=. Setup skips the gtest suite when
+=gtest= is absent and still builds the guide programs.
+=-Denable_tests=enabled= fails if =gtest= cannot be built.
+=-Denable_tests=disabled= omits the guide programs.
+The =capnp= program must be on =PATH= before =meson setup=,
+because =find_program= bakes that path into =doc-reflect= and the CLI tests.
 
 The guide programs are part of that run: =doc-quickstart=,
 =doc-packed=, =doc-canonical=, =doc-empty=, =doc-defaults=,
@@ -49,9 +51,23 @@ Cap'n Proto 1.4.0. Its stdout must match =tests/cpp14-oracle.out=.
 Another capnp version exits 77. A missing pkg-config exits 77.
 
 CMake and autotools build the library and run a smaller set.
-CMake runs =ctest=. That includes =capn-test= when an installed GTest is found.
-It also includes =rpc-schema-export-test= and the two export checks.
-Autotools =make check= runs that same set.
+CMake =ctest= runs =rpc-schema-export-test=, =json-stack-test=,
+=json-peak-test=, and =json-oom-test= when =BUILD_TESTING= is on.
+It runs =capn-public-exports= and =capn-public-exports-comment=
+when =sh= is found.
+It runs =capn-test= when an installed GTest is found.
+A top-level build defaults to =BUILD_TESTING= on.
+A build with =BUILD_TESTING= set to =OFF= registers 0 tests.
+CMake sets =LD_PRELOAD= on the test named =json-oom-test=.
+Autotools =make check= runs 7 checks when tests are enabled and gtest
+is present.
+Those checks are =capn-test=, =rpc-schema-export-test=,
+=capn-public-exports.sh=, =capn-public-exports-comment.sh=,
+=json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
+The check =json-oom-check.sh= runs =json-oom-test= under =LD_PRELOAD=.
+Passing =--disable-tests= to =./configure= leaves that list out.
+If tests stay enabled and gtest is missing, =./configure= stops with
+=tests are enabled and gtest was not found=.
 The RPC programs and the codec programs are the Meson suite.
 The =capnp= CLI programs are too.
 
@@ -66,7 +82,7 @@ Other CI jobs, from =.github/workflows/ci.yml=:
 - the s390x cross build with =cross/s390x.ini=
 
 Windows CI builds the library and =capnpc-c= with
-=-Denable_tests=disabled=. That job compiles those two targets.
+=-Denable_tests=disabled=. That job compiles those 2 targets.
 
 * Generated sources
 
@@ -115,4 +131,6 @@ Pages already linked from the site keep their file names:
 
 - =install= and =tutorial=
 - =usage= and =wire=
-- =interop=
+- =interop= and =rpc=
+- =reference= and =parity=
+- =contributing=

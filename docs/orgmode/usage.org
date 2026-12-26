@@ -1,39 +1,110 @@
 #+title: Usage
 #+options: toc:2 num:nil
 
-* Generating C from a schema
+You generate C from a schema, write a message, and read it back.
+Generated accessors leave untrusted input unchecked until you call
+=capn_validate=.
 
-=capnp= searches =$PATH= for =capnpc-c=. After =meson install=:
+* Generate C from a schema
+
+=capnp= searches =$PATH= for =capnpc-c=.
+After =meson install=, with that prefix's =bin= on =PATH=:
 
 #+begin_src sh
-capnp compile -I${prefix}/share/c-capnproto -o c schema.capnp
+capnp compile -I${prefix}/share/c-capnproto -o c tests/addressbook.capnp
 #+end_src
 
-From a source checkout, point at the plugin and =compiler/= for =c.capnp=:
+From the repository root that writes =tests/addressbook.capnp.c= and
+=tests/addressbook.capnp.h= next to the schema.
+The tutorial command below writes the same schema into =build/tutorial=
+so the checked-in copies stay in place.
+
+=import "/c.capnp"= needs =-I= pointed at the directory that contains
+=c.capnp=.
+Meson and CMake install that file under =share/c-capnproto=.
+Autotools installs it under =include/capnp=.
+
+From a source checkout, after =meson compile -C build=, you point
+=-o= at =build/capnpc-c= and =-I= at =compiler/=:
 
 #+begin_src sh
-capnp compile -Icompiler -o ./capnpc-c schema.capnp
+mkdir -p build/tutorial
+capnp compile -Icompiler --src-prefix=tests -o./build/capnpc-c:build/tutorial tests/addressbook.capnp
 #+end_src
 
+That writes =build/tutorial/addressbook.capnp.c= and
+=build/tutorial/addressbook.capnp.h=.
 Generated headers include =<capnp_c.h>=.
 =c.capnp.h= is the generated header for the annotation schema and is
-installed beside =capnp_c.h=. =capn-rpc.h= includes =rpc.capnp.h=.
+installed beside =capnp_c.h=.
+=capn-rpc.h= includes =rpc.capnp.h=.
+The 3 public headers are =lib/capnp_c.h=, =lib/capn-rpc.h=, and
+=lib/capn-dyn.h=.
+
+You compile the guide program with the 3 runtime files an encoder needs.
+=lib/capn.c= includes =lib/capn-dyn.c=.
+
+#+begin_src sh
+cc -std=c99 -Ilib -Icompiler -Ibuild/tutorial -o build/tutorial-person \
+  examples/quickstart/main.c build/tutorial/addressbook.capnp.c \
+  lib/capn.c lib/capn-malloc.c lib/capn-stream.c -lm
+./build/tutorial-person
+#+end_src
+
+The program prints =id=17 name=Firstname Lastname phones=2 school=of life=.
+The installed =libcapnp_c= also contains =lib/capn-rpc.c= and the 2 RPC
+schema objects.
+Link that library when you want those objects instead of the 3 files.
+
+Make's built-in rule may try to compile =${x}.capnp= from =${x}.capnp.c=.
+You disable that case with the no-op rule =%.capnp: ;=.
 
 * Root pointer
 
-You *must* call =capn_set_root(c, person.p)= (or
-=capn_setp(capn_root(c), 0, person.p)=) after =new_*= / =write_*=. Those
-helpers only fill a struct in a segment; they do not attach it as the
-message root. Omitting the call writes a valid empty message.
+You call =capn_set_root(c, person.p)= after =new_*= and =write_*=.
+=capn_setp(capn_root(c), 0, person.p)= is the same call.
+Those helpers fill a struct in a segment.
+The message root stays empty until you call =capn_set_root=.
+Omitting the call writes a valid empty message.
 
-Zero-init C structs before =write_*= so optional pointer fields stay
-unset. =capn_new_struct(seg, 0, 0)= is a real empty struct
-(=struct Empty {}=): A=0 B=-1 C=D=0 (=0xFFFFFFFC=). A null pointer is
-the all-zero word.
+You zero the C struct before =write_*= so optional pointer fields stay
+unset.
+A zeroed pointer field is =CAPN_NULL= and encodes as a wire null.
+=capn_new_struct(seg, 0, 0)= is a real empty struct (=struct Empty {}=):
+A=0 B=-1 C=D=0 (=0xFFFFFFFC=).
+A null pointer is the all-zero word.
+
+* Read untrusted bytes
+
+=capn_init_mem= copies the frame and leaves the pointer graph unread.
+Generated accessors leave untrusted input unchecked until you call
+=capn_validate=.
+=read_Person= and =Person_has_name= trust the pointer you pass.
+You call =capn_validate= on the session before them.
+
+#+begin_src c
+	if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
+		return fail("read");
+	if (capn_validate(&rc) != 0) {
+		capn_free(&rc);
+		return fail("validate");
+	}
+#+end_src
+
+=capn_validate= returns 0 when every landing stays in its segment,
+nesting stays within =nesting_limit= (0 means 64), the traversal budget
+is not exceeded, and the graph has no cycle.
+It returns -1 otherwise.
+=traversal_used= stays at its previous value.
+A failed hop can set =decode_err=.
+You check =capn_ok= after the accessors.
+It is 0 when a hop failed, and 1 when a field is a wire null.
+=examples/quickstart/main.c= makes this call.
+The [[file:tutorial.org][tutorial]] builds that program.
 
 * Field getters and =has_=
 
-Import the C annotations and use =$C.fieldgetset=:
+You import the C annotations and set =$C.fieldgetset= on the file:
 
 #+begin_src capnp
 using C = import "/c.capnp";
@@ -43,57 +114,52 @@ $C.fieldgetset;
 struct MyStruct {}
 #+end_src
 
-Pointer fields also get =Foo_has_bar=: nonzero when the wire pointer is
-present. That matches C++ =hasFoo()=. =get_= and =read_= still
-substitute schema defaults, so a null Text reads as =""= and
-=Foo_has_note= is 0.
-
-* Typical write path
-
-=examples/quickstart/main.c= is a complete program. The calls are
-=capn_init_malloc= and =new_Person=, then =write_Person= and
-=capn_set_root=, then =capn_write_mem= and =capn_free=. The include
-path contains =lib/= and =compiler/=. The public headers are
-=lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
-
-Link =libcapnp_c=. A program that only encodes can compile
-=lib/capn.c= and =lib/capn-malloc.c= together with =lib/capn-stream.c=.
-The installed library also contains =lib/capn-rpc.c= and the two RPC
-schema objects. =lib/capn.c= includes =lib/capn-dyn.c=.
-
-Make's built-in rule may try to compile =${x}.capnp= from =${x}.capnp.c=.
-Disable that with the no-op rule: =%.capnp: ;=.
+=tests/addressbook.capnp= does this.
+Pointer fields then get =Foo_has_bar=: nonzero when the wire pointer is
+present.
+That matches C++ =hasFoo()=.
+=get_= and =read_= still substitute schema defaults, so a null Text
+reads as =""= and =Foo_has_note= is 0.
+You use =capn_getp= or =has_= when a null pointer and an empty value
+are different.
 
 * Lists
 
-=List(Bool)= is =capn_new_list1=. =List(UInt8)= and =Data= are
-=capn_new_list8=. Wider primitives use =capn_new_list16=.
-The 32-bit and 64-bit forms are =capn_new_list32= and =capn_new_list64=.
-Text lists and data lists use =capn_new_ptr_list= (wire element size 6).
-=List(AnyPointer)= uses that same constructor. =capn_set_text= fills one
-element. =List(Struct)= is =capn_new_struct_list=, including an empty
-list. =capn_len= is the element count.
+=List(Bool)= is =capn_new_list1=.
+=List(Int8)=, =List(UInt8)=, and =Data= are =capn_new_list8=.
+=List(Int16)=, =List(UInt16)=, and enums are =capn_new_list16=.
+=List(Int32)=, =List(UInt32)=, and =Float32= are =capn_new_list32=.
+=List(Int64)=, =List(UInt64)=, and =Float64= are =capn_new_list64=.
+=List(Void)= is =capn_new_list(seg, n, 0, 0)=.
+Text lists, data lists, and =List(AnyPointer)= use =capn_new_ptr_list=
+(wire element size 6).
+=capn_set_text= fills 1 text element.
+=List(Struct)= is =capn_new_struct_list=, including an empty list.
+=capn_len= is the element count.
 
 A =capn_text= you build has =len= equal to the byte count.
-=str= points at those bytes. =seg= is null. =capn_set_text= copies them
-and appends a NUL on the wire. With =seg= null, a null =str= writes a wire null.
-Empty =Data= is =capn_new_list8(seg, 0)=. Null =Data= is a zeroed
-=capn_data=.
+=str= points at those bytes.
+=seg= is null.
+=capn_set_text= copies them and appends a NUL on the wire.
+With =seg= null, a null =str= writes a wire null.
+Empty =Data= is =capn_new_list8(seg, 0)=.
+Null =Data= is a zeroed =capn_data=.
 
 * Unions
 
 An unnamed union becomes =Foo_<name>_which= and a C union.
-Set the enum, then the member, then =write_Foo=.
+You set the enum, then the member, then call =write_Foo=.
 =Person.employment= in =tests/addressbook.capnp= is that shape:
-=employment_which= and =employment.school=. The quickstart sets
-=Person_employment_school=.
+=employment_which= and =employment.school=.
+The quickstart sets =Person_employment_school=.
 
 * Groups
 
-A group is a nested C struct that shares the enclosing struct's
-storage. =compiler/test.capnp= =TestGroups= is a union of groups.
+A group is a nested C struct that shares the enclosing struct's storage.
+=compiler/test.capnp= =TestGroups= is a union of groups.
 =examples/doc/groups.c= writes the =foo= group and reads it back.
-Meson runs it as =doc-groups=. It prints =group=foo corge=4 grault=9=.
+With tests enabled, Meson runs it as =doc-groups=.
+It prints =group=foo corge=4 grault=9=.
 
 #+INCLUDE: "../../examples/doc/groups.c" src c
 
@@ -101,31 +167,42 @@ Meson runs it as =doc-groups=. It prints =group=foo corge=4 grault=9=.
 
 Getters apply the schema default when the wire value is null.
 =Foo_has_bar= stays 0 for a null pointer, including when the getter
-returned a default. =examples/doc/defaults.c= uses
-=tests/codegen-defaults.capnp=. A null =hello= reads as =hi=.
-=Greeting_has_hello= is 0. A =List(Text)= round-trips.
-The constant =answer= is 42. The program prints
-=default-hello=hi list=2 const=42=.
+returned a default.
+=examples/doc/defaults.c= uses =tests/codegen-defaults.capnp=.
+A null =hello= reads as =hi=.
+=Greeting_has_hello= is 0.
+A =List(Text)= round-trips.
+The constant =answer= is 42.
+The program prints =default-hello=hi list=2 const=42=.
 
 #+INCLUDE: "../../examples/doc/defaults.c" src c
 
 * Far pointers and several segments
 
-=capn_init_malloc= puts objects in the current segment until it is
-full, then asks the create callback for another. A pointer across
-segments is a far pointer. =examples/doc/multiseg.c= allocates 8000
-bytes. That list needs a second segment. The program reads the bytes back.
+=capn_init_malloc= puts objects in the current segment until it is full,
+then asks the create callback for another.
+A pointer across segments is a far pointer.
+=examples/doc/multiseg.c= allocates an 8000-byte list.
+That list needs a second segment.
+The program reads the bytes back.
 It prints =segments=2 bytes=8032=.
 Details and the traversal limits are on the [[file:wire.org][wire]] page.
 
-* Reflection, text and JSON
+* Reflection
 
-Add =$C.reflect= to a schema file. =capnpc-c= then emits a descriptor
-per struct and per group. It also emits one per enum, named =<Name>_dyn=.
-=tests/addressbook.capnp= does not set that annotation, so it has no
-=Person_dyn=. =examples/doc/note.capnp= does.
-=examples/doc/reflect.c= parses text and prints JSON. It then reads the
-struct back. With =capnp= on =PATH=, Meson runs it as =doc-reflect=.
+You add =$C.reflect= to a schema file.
+=capnpc-c= then emits 1 descriptor per struct and 1 per enum.
+Each of those is named =<Name>_dyn=.
+A group gets 1 descriptor too.
+That symbol is static.
+Its name is =capn_dyn_g= followed by the group id in hexadecimal.
+The generated header does not declare it.
+=tests/addressbook.capnp= omits that annotation, so it has no
+=Person_dyn=.
+=examples/doc/note.capnp= does.
+=examples/doc/reflect.c= parses text, prints JSON, and reads the struct
+back.
+With =capnp= on =PATH= and tests enabled, Meson runs it as =doc-reflect=.
 The program prints:
 
 #+begin_example
@@ -136,20 +213,32 @@ json={"id":7,"body":"hi"}
 #+INCLUDE: "../../examples/doc/note.capnp" src capnp
 #+INCLUDE: "../../examples/doc/reflect.c" src c
 
-The printers match =capnp decode --short= and =capnp convert
-binary:json=. The decoders build the same message =capnp encode= builds
-for the types they cover. Interface and =AnyPointer= fields stay opaque.
+The printers match =capnp decode --short= and
+=capnp convert binary:json --short= for the types they cover.
+=capn_dyn_from_text= and =capn_dyn_from_json= build the same message
+=capnp encode= builds for the Note above.
+A =Node= chain stores =n= as =Node= and =v= as =Int32=, written
+=(n = (v = 1))=.
+=capn_dyn_from_text= accepts a chain of 63 links and rejects a chain
+of 64 links.
+=capn_dyn_from_json= accepts a chain of 63 links and rejects a chain
+of 64 links.
+Cap'n Proto C++ 1.4.0 accepts the text form of 70 links.
+The measured cutoffs are on the [[file:parity.org][parity]] page.
+Interface and =AnyPointer= fields stay opaque.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
-=capn_dyn_get_text=. =capn_dyn_has= stays 0 while the wire pointer is
-null. =lib/capn.c= includes =lib/capn-dyn.c=, which includes
+=capn_dyn_get_text=.
+=capn_dyn_has= stays 0 while the wire pointer is null.
+=lib/capn.c= includes =lib/capn-dyn.c=, which includes
 =lib/capn-json-plain.inc= in that translation unit.
-JSON names and flatten use the annotation ids from
-=/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
-=tests/json-parity-test.cpp=
-compares them with Cap'n Proto C++ 1.4.0.
+JSON field names and the flatten annotation use ids from
+=/capnp/compat/json.capnp=.
+Discriminators use those ids.
+Base64 and hex use those ids.
+=tests/json-parity-test.cpp= compares them with Cap'n Proto C++ 1.4.0.
 
 * RPC
 
-The [[file:rpc.org][RPC]] page covers the vat and the four levels.
-A runnable call is on that page. Signatures are the
-[[file:reference.org][reference]].
+The [[file:rpc.org][RPC]] page is the how-to for the vat and levels 1
+through 4.
+Signatures are the [[file:reference.org][reference]].
