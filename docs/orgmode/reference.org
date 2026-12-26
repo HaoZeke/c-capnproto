@@ -1179,7 +1179,8 @@ It returns -1 when no such provision exists.
 
 A send callback. =ctx= points at an =int= file descriptor.
 Returns 0 on success and -1 on a short write.
-Unix-like systems only.
+=lib/capn-rpc.h= declares this function, =capn_rpc_fd_read_frame=, and =capn_rpc_fd_pump= on every host.
+=lib/capn-rpc.c= compiles their bodies only when =__unix__=, =__unix=, or =__APPLE__= is set.
 
 =int capn_rpc_fd_read_frame(int fd, uint8_t **frame, size_t *len)=
 
