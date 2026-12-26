@@ -4369,7 +4369,8 @@ struct vnode {
 	struct vnode **v;
 	char **k;
 	int count, cap;
-	/* prev is the link that points at this node, so an unlink is 1 store. */
+	/* prev is the address of the link that points at this node.
+	 * vunlink writes 2 stores when the node has a successor, and 1 store when it is the tail. */
 	struct vnode *chain, **prev;
 	/* List span. body is the offset of the first element.
 	 * lazy is 1 when that element is parsed while it is written. */
