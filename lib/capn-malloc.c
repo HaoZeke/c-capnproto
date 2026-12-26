@@ -76,6 +76,7 @@ static struct capn_segment *create_sz(size_t need) {
 }
 
 /* The doubling step sits in the 4 bytes between id and data.
+ * The address is the segment base plus the end of id.
  * read_step ignores a segment whose user pointer is not itself.
  * The tag keeps a zeroed hole from looking like step 0.
  * Steps above 31 stay at 31. The floor stops at 2147483648 bytes.
@@ -87,14 +88,16 @@ typedef char capn_step_hole_check[(
 
 static struct capn_segment *create(void *u, uint32_t id, int sz);
 
+static const char *step_hole(const struct capn_segment *s) {
+	return (const char *)s + offsetof(struct capn_segment, id) + sizeof(uint32_t);
+}
+
 static int read_step(const struct capn_segment *s, uint32_t *step) {
 	uint32_t w = 0;
-	char *hole;
 
 	if (!s || s->user != (void *) s)
 		return 0;
-	hole = (char *) &s->data - 4;
-	memcpy(&w, hole, sizeof w);
+	memcpy(&w, step_hole(s), sizeof w);
 	if ((w & ~31u) != CAPN_STEP_TAG)
 		return 0;
 	*step = w & 31u;
@@ -103,9 +106,8 @@ static int read_step(const struct capn_segment *s, uint32_t *step) {
 
 static void write_step(struct capn_segment *s, uint32_t step) {
 	uint32_t w = CAPN_STEP_TAG | (step & 31u);
-	char *hole = (char *) &s->data - 4;
 
-	memcpy(hole, &w, sizeof w);
+	memcpy((char *)step_hole(s), &w, sizeof w);
 }
 
 static struct capn *session_of(void *u) {
