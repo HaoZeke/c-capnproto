@@ -217,8 +217,14 @@ static char *new_data(struct capn *c, size_t sz, struct capn_segment **ps) {
 
 	if (sz > (size_t) INT_MAX) {
 		s = capn_using_malloc(c) ? capn_malloc_segment(sz) : NULL;
+	} else if (c->create) {
+		/* The malloc step is stored on the previous segment.
+		 * Pass this session so create can read it. A custom
+		 * create still receives user. */
+		void *cu = capn_using_malloc(c) ? (void *) c : c->user;
+		s = c->create(cu, c->segnum, (int) sz);
 	} else {
-		s = c->create ? c->create(c->user, c->segnum, (int) sz) : NULL;
+		s = NULL;
 	}
 	if (!s) {
 		*ps = NULL;

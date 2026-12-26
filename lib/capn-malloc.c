@@ -75,49 +75,76 @@ static struct capn_segment *create_sz(size_t need) {
 	return s;
 }
 
-/* One doubling run per malloc session. id is the message segment
- * count. That count includes segments this allocator did not create.
- * A shift by that count asked calloc for 2147487744 bytes.
- * The message already had 19 segments, and the new object was 8 bytes.
- * capn_init_malloc clears the run. create_local keeps the current run. */
-#ifndef __KERNEL__
-static __thread int run_set;
-static __thread uint32_t run_id;
-static __thread uint32_t run_step;
-#endif
+/* The doubling step sits in the 4 bytes between id and data.
+ * The tag keeps a zeroed or foreign segment from looking like step 0.
+ * Steps above 31 stay at 31. The floor itself stops at 2147483648 bytes. */
+#define CAPN_STEP_TAG 0xC5A90000u
+typedef char capn_step_hole_check[(
+	offsetof(struct capn_segment, data) ==
+	offsetof(struct capn_segment, id) + sizeof(uint32_t) + 4) ? 1 : -1];
+
+static struct capn_segment *create(void *u, uint32_t id, int sz);
+
+static int read_step(const struct capn_segment *s, uint32_t *step) {
+	uint32_t w = 0;
+	char *hole;
+
+	if (!s || s->user != (void *) s)
+		return 0;
+	hole = (char *) &s->data - 4;
+	memcpy(&w, hole, sizeof w);
+	if ((w & ~31u) != CAPN_STEP_TAG)
+		return 0;
+	*step = w & 31u;
+	return 1;
+}
+
+static void write_step(struct capn_segment *s, uint32_t step) {
+	uint32_t w = CAPN_STEP_TAG | (step & 31u);
+	char *hole = (char *) &s->data - 4;
+
+	memcpy(hole, &w, sizeof w);
+}
+
+static struct capn *session_of(void *u) {
+	struct capn *c = (struct capn *) u;
+
+	if (!c || c->create != create)
+		return NULL;
+	return c;
+}
 
 static struct capn_segment *create(void *u, uint32_t id, int sz) {
 	size_t need, grow;
-	(void) u;
+	struct capn_segment *s;
+	uint32_t step = 0;
 	/* sz is the caller's int (the create callback). A request near
 	 * INT_MAX plus this header used to wrap the signed add and the
 	 * 4096-byte round-up, then calloc a 4096-byte segment for a
 	 * multi-gigabyte list. Count in size_t and refuse a wrap.
 	 *
-	 * id 0 keeps the floor. Each later segment in this run is at
+	 * id 0 keeps the floor. Each later segment in this session is at
 	 * least twice the previous floor, so a run of small objects
-	 * shares one segment. A larger request still sets the size. */
+	 * shares one segment. A larger request still sets the size.
+	 * The step is read from this session's previous segment. A
+	 * foreign segment does not choose it. Another session does not
+	 * choose it. create_local does not write a step. */
 	if (sz < 0)
 		return NULL;
 	need = (size_t) sz;
 	grow = (size_t) CAPN_CREATE_MIN_SZ;
 	if (id > 0 && grow > 0) {
+		struct capn *c = session_of(u);
+		uint32_t prev = 0;
 		uint32_t n;
-#ifndef __KERNEL__
-		if (run_set && id == run_id + 1)
-			n = run_step + 1;
-		else
-			n = 1;
-		if (n > 31)
-			n = 31;
-		run_set = 1;
-		run_id = id;
-		run_step = n;
-#else
-		/* The kernel sample has no thread-local run. The shift
-		 * stops at 8. A segment count above 8 keeps that shift. */
-		n = id > 8 ? 8 : id;
-#endif
+
+		step = 1;
+		if (c && c->lastseg && c->lastseg->id + 1 == id &&
+		    read_step(c->lastseg, &prev))
+			step = prev + 1;
+		if (step > 31)
+			step = 31;
+		n = step;
 		while (n > 0 && grow <= ((size_t) 1 << 31) / 2) {
 			grow *= 2;
 			n--;
@@ -125,14 +152,11 @@ static struct capn_segment *create(void *u, uint32_t id, int sz) {
 		if (grow > need)
 			need = grow;
 	}
-#ifndef __KERNEL__
-	else if (id == 0) {
-		run_set = 1;
-		run_id = 0;
-		run_step = 0;
-	}
-#endif
-	return create_sz(need);
+	s = create_sz(need);
+	if (!s)
+		return NULL;
+	write_step(s, step);
+	return s;
 }
 
 int capn_using_malloc(const struct capn *c) {
@@ -145,8 +169,8 @@ struct capn_segment *capn_malloc_segment(size_t sz) {
 
 static struct capn_segment *create_local(void *u, int sz) {
 	(void) u;
-	/* Copy-tree nodes stay at the request. They must not restart
-	 * the builder's doubling run by passing id 0. */
+	/* Copy-tree nodes stay at the request. They are not builder
+	 * segments, so they carry no doubling step. */
 	if (sz < 0)
 		return NULL;
 	return create_sz((size_t) sz);
@@ -156,9 +180,6 @@ void capn_init_malloc(struct capn *c) {
 	memset(c, 0, sizeof(*c));
 	c->create = &create;
 	c->create_local = &create_local;
-#ifndef __KERNEL__
-	run_set = 0;
-#endif
 }
 
 void capn_free(struct capn *c) {
