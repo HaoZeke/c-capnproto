@@ -1015,8 +1015,8 @@ A stored Return sets that mark.
 A =takeFromOtherQuestion= Return for an absent answer leaves
 =capn_rpc_is_answered= at 0.
 An abort sets that mark on each not-yet-answered question.
-An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that mark on
-that not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= carries a question id.
+That echo sets that mark on the not-yet-answered question for that id.
 Those 2 paths store no Return.
 An =Unimplemented= echo of a =Finish= leaves an open =Call= unanswered.
 
@@ -1026,8 +1026,8 @@ Returns 1 for an answered question with the failed flag set.
 A stored Return of =exception=, =canceled=, =resultsSentElsewhere=, or
 =acceptFromThirdParty= sets the failed flag.
 An abort sets that flag on each not-yet-answered question.
-An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that flag on
-that not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= carries a question id.
+That echo sets that flag on the not-yet-answered question for that id.
 Those 2 paths store no Return.
 A question that already stores a =results= Return keeps the failed flag
 at 0.

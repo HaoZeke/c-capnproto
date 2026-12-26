@@ -306,8 +306,8 @@ flag set.
 A stored Return of =exception=, =canceled=, =resultsSentElsewhere=, or
 =acceptFromThirdParty= sets that flag.
 An abort sets that flag on each not-yet-answered question.
-An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that flag on
-that not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= carries a question id.
+That echo sets that flag on the not-yet-answered question for that id.
 Those 2 paths store no Return.
 A question that already stores a =results= Return keeps that flag at 0.
 An =Unimplemented= echo of a =Finish= leaves an open =Call= unanswered.
