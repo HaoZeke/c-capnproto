@@ -1209,13 +1209,18 @@ Prepare a flow-control window. The window is clamped to
 
 =int capn_rpc_stream_send(struct capn_rpc_conn *c, struct capn_rpc_stream *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
 
-Send one streaming call.
-Returns 0 on success and nonzero once the stream has failed.
+Send 1 streaming call.
+Returns 0 on success.
+A send that fails before a question id is recorded returns -1 and leaves
+the stream unmarked, so the next send is attempted.
+After the stream is marked failed, later sends return -1.
 
 =int capn_rpc_stream_finish(struct capn_rpc_conn *c, struct capn_rpc_stream *s)=
 
-Wait for every outstanding streaming call.
-Returns 0 when all succeeded.
+Finish every question still in the window.
+It does not read the socket.
+It returns 0 when every outstanding question succeeded, and -1 when any
+failed or was still open.
 
 * Generated schema functions
 
