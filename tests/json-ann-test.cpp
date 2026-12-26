@@ -7413,8 +7413,9 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
         EXPECT_EQ(2839300616u, fnv1a(out)) << flags;
       }
       {
-        /* Doubled segments move the far-pointer words, so the walk
-         * that stops at the 64 MiB cap stops on a different count. */
+        /* A doubled segment changes the far pointer offsets.
+         * The walk that stops at the 64 MiB cap reports a different
+         * count. */
         size_t want = depth == 13 ? (size_t)67104816u : (size_t)67108384u;
 
         if (pretty)

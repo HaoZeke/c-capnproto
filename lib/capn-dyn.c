@@ -4350,11 +4350,11 @@ CAPN_EXPORT char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st,
 
 /* --- decoding ------------------------------------------------------------
  *
- * JSON and the text format share one builder. A list is a span: the
+ * JSON and the text format share one builder. A list is a span. The
  * builder parses an element, writes it into the segment, and frees it
- * before the next element. A string buffer is the decoded length. A list
- * the span scan does not understand is still one small tree. An enum is
- * a string in JSON and a bare name in text.
+ * before the next element. The string buffer stores the decoded bytes
+ * and one extra byte for the NUL. A list the span scan rejects is still
+ * one tree. An enum is a string in JSON and a bare name in text.
  */
 
 enum { V_NULL, V_BOOL, V_NUM, V_STR, V_IDENT, V_LIST, V_OBJ };
@@ -4370,7 +4370,8 @@ struct vnode {
 	char **k;
 	int count, cap;
 	struct vnode *chain;
-	/* List span. body is the first element. lazy: parse while writing. */
+	/* List span. body is the offset of the first element.
+	 * lazy is 1 when that element is parsed while it is written. */
 	size_t body;
 	int lazy;
 };
@@ -4507,7 +4508,7 @@ static void skip_ws(struct pctx *c, int allow_comments)
 	}
 }
 
-/* Decoded bytes only. The unread tail of the document stays put. */
+/* The buffer holds decoded bytes. The source document is unchanged. */
 struct sbuf {
 	char *p;
 	size_t n, cap;
@@ -4536,17 +4537,18 @@ static int sbuf_fit(struct sbuf *b, size_t need)
 
 static char *sbuf_finish(struct sbuf *b)
 {
-	/* The last byte is the NUL. A short buffer used to shrink, and a
-	 * failed shrink still returned the old pointer, so a tripped
-	 * allocation left the decode successful. Growing to n + 1 makes
-	 * that allocation part of the string. */
+	/* The last byte is the NUL. A shrink to the decoded length used to
+	 * return the old pointer when realloc failed. The decode still
+	 * succeeded. The buffer grows to n + 1. That allocation is the
+	 * string. */
 	if (sbuf_fit(b, b->n + 1) != 0)
 		return NULL;
 	b->p[b->n] = '\0';
 	return b->p;
 }
 
-/* A quoted string, JSON escapes when `json` else the schema language's. */
+/* A quoted string. JSON escapes apply when json is 1.
+ * Schema language escapes apply when json is 0. */
 static struct vnode *parse_string(struct pctx *c, int json)
 {
 	int start = (int) c->pos;
@@ -4698,9 +4700,13 @@ static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
 #define MAX_DEPTH 64
 
 /* Count a list and record the byte after '['.
- * Returns -1 without an error when the list should be built as a tree
- * (a trailing comma, a comment the scan does not handle, a depth stop).
- * The caller's position and depth are unchanged on failure. */
+ * Returns -1 on a trailing comma or a comma before any value.
+ * A close at the wrong depth returns -1.
+ * A depth above 64 returns -1.
+ * The end of the input returns -1.
+ * The caller builds a tree.
+ * A depth above 64 is an error there too.
+ * Position and depth are restored. */
 static int list_span(struct pctx *c, int text, int *count, size_t *body)
 {
 	size_t save = c->pos;

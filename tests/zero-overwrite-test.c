@@ -5786,8 +5786,10 @@ static void plist_chain(int n, const char *name)
 				if (!w)
 					continue;
 				nz += 2;
-				/* 0x0e is the list landing word. A doubled segment
-				 * also keeps the offset-1 tag. */
+				/* 0x0000000e00000001 is a pointer list of length 1.
+				 * A doubled segment also keeps the struct tag of
+				 * 1 data word and 0 pointer words,
+				 * 0x0000000100000000. */
 				if (w != 0x0000000e00000001ull &&
 				    w != 0x0000000100000000ull)
 					wild = 1;

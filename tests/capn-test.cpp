@@ -511,10 +511,11 @@ TEST(Alignment, MallocSegmentRoundsUpTo4096) {
 }
 
 TEST(Alignment, ForeignSegmentCountDoesNotRequestGigabytes) {
-  /* 16 full segments already sit on the message. The next 8-byte
-   * object is one doubling of the 4096-byte floor, 12288 bytes
-   * after the header round-up. Shifting by the segment count asks
-   * for 256 MiB and a 19th segment asks for 2 GiB. */
+  /* 16 full segments are already on the message. The new object
+   * is 8 bytes. One doubling of the 4096 byte floor is 8192 bytes.
+   * The segment header rounds that allocation to 12288 bytes.
+   * A shift by the segment count asks calloc for 268439552 bytes.
+   * Segment id 19 asks for 2147487744 bytes. */
   struct capn c;
   struct capn_segment segs[16];
   unsigned char bufs[16][64];

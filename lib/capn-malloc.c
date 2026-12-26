@@ -76,10 +76,10 @@ static struct capn_segment *create_sz(size_t need) {
 }
 
 /* One doubling run per malloc session. id is the message segment
- * count, which includes segments this allocator did not create.
- * Shifting the floor by that count asks for 2 GiB when a read
- * message already has 19 segments and the new object is 8 bytes.
- * capn_init_malloc clears the run. create_local does not advance it. */
+ * count. That count includes segments this allocator did not create.
+ * A shift by that count asked calloc for 2147487744 bytes.
+ * The message already had 19 segments, and the new object was 8 bytes.
+ * capn_init_malloc clears the run. create_local keeps the current run. */
 #ifndef __KERNEL__
 static __thread int run_set;
 static __thread uint32_t run_id;
@@ -114,8 +114,8 @@ static struct capn_segment *create(void *u, uint32_t id, int sz) {
 		run_id = id;
 		run_step = n;
 #else
-		/* No thread-local run in the kernel sample. Cap the shift
-		 * so a high segment count cannot request 2 GiB. */
+		/* The kernel sample has no thread-local run. The shift
+		 * stops at 8. A segment count above 8 keeps that shift. */
 		n = id > 8 ? 8 : id;
 #endif
 		while (n > 0 && grow <= ((size_t) 1 << 31) / 2) {
