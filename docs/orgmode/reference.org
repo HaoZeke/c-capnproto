@@ -1244,6 +1244,7 @@ That full-window send returns -1.
 After that send, 1 question remains in the window.
 That question stores a =results= Return.
 =capn_rpc_stream_finish= then returns -1.
+
 When the send callback returns -1 on the new call, this function returns -1.
 The stream stays unmarked.
 The question id claimed by that send is cleared and is not reused.
