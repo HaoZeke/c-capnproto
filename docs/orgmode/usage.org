@@ -215,7 +215,9 @@ json={"id":7,"body":"hi"}
 
 The printers match =capnp decode --short= and
 =capnp convert binary:json --short= for the types they cover.
-The decoders build the same message =capnp encode= builds for those types.
+The decoders build that message for a text chain of 63 links.
+A text chain of 64 links is rejected.
+The measured cutoffs are on the [[file:parity.org][parity]] page.
 Interface and =AnyPointer= fields stay opaque.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
 =capn_dyn_get_text=.
