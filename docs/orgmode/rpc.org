@@ -317,6 +317,13 @@ return from that Finish callback is discarded. If that question is
 still unanswered, or =capn_rpc_is_failed= returns 1, this send returns
 -1 and marks the stream failed.
 That send records 0 new question ids.
+A window of 2 is full.
+The oldest question is unanswered.
+The later question stores a =results= Return.
+That full-window send returns -1.
+After that send, 1 question remains in the window.
+That question stores a =results= Return.
+=capn_rpc_stream_finish= then returns -1.
 The function does not read the socket. You pump
 frames so the Returns arrive before the window fills.
 After the stream is marked failed, later sends return -1 immediately.
@@ -328,13 +335,9 @@ The next send is attempted.
 After an abort, =capn_rpc_stream_send= returns 0 while the window has
 room and the send callback returns 0.
 The stream flag stays 0.
-In a window of 2, the oldest question stays open.
-The later question stores a =results= Return.
-The next send returns -1.
-The question still in the window stores a =results= Return.
-=capn_rpc_stream_finish= then returns -1.
-An =Unimplemented= echo of a =Bootstrap= sets those marks on that
-question and leaves the stream window unchanged.
+An =Unimplemented= echo of a =Bootstrap= sets the answered mark.
+That echo sets the failed flag on the same question.
+The echo leaves the stream window unchanged.
 =capn_rpc_stream_finish= finishes every question still in the window.
 The function marks the stream failed for an unanswered question, and
 when =capn_rpc_is_failed= returns 1.
