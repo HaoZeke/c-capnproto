@@ -103,6 +103,20 @@ static int perr(struct pctx *c, int off, const char *fmt, ...)
 	return -1;
 }
 
+static struct vnode *vnew(struct pctx *c, int kind, int off)
+{
+	struct vnode *n = (struct vnode *) calloc(1, sizeof *n);
+	if (n == NULL) {
+		perr(c, off, "out of memory");
+		return NULL;
+	}
+	n->kind = kind;
+	n->off = off;
+	n->chain = c->all;
+	c->all = n;
+	return n;
+}
+
 static void pieces_free(struct piece *p, int n)
 {
 	int i;

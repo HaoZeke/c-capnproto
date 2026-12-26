@@ -12,8 +12,8 @@
 #define LIST_T CAT(capn_list, SZ)
 #define FLIP CAT(capn_flip, SZ)
 
-/* Packed primitive list: one SZ/8-byte element and no pointer words.
- * Far pointers and a wider stride use the general arm. */
+/* One SZ/8-byte element and no pointer words.
+ * A far pointer or any other list uses the other function. */
 #define PRIM (l.p.type == CAPN_LIST && l.p.datasz == SZ/8 && l.p.ptrs == 0)
 
 static UINT_T CAT(capn_get_rest,SZ) (const capn_ptr *pp, int off) {

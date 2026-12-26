@@ -10,11 +10,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Changed
 
-- A packed primitive list reads and writes one element without the far-pointer frame.
-- Each segment after the first is at least twice the 4096-byte floor, unless the request is larger.
-- JSON and text decode write each value into the segment as it is parsed.
-- A list is counted before it is allocated.
-- The decoder does not keep a value node for every field.
+- A packed primitive list reads and writes one element by index.
+- A far pointer, a pointer list, and a wider element use the same path as before.
+- Each later segment is at least twice the previous floor, unless the request is larger.
+- A segment id this allocator did not create does not shift the 4096-byte floor.
+- A JSON or text list is counted, then each element is parsed, written, and freed.
+- A list the span scan does not understand is still one tree.
 - JSON encoding stops at the nesting limit of 64.
 - The closed prefix stays in the document and decode_err is 1.
 - A pointer cycle returns no document.

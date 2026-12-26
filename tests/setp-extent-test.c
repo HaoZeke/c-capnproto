@@ -242,7 +242,7 @@ static void oneword_seg(void)
 	root = capn_root(&c);
 	big = capn_new_struct(root.seg, 4000, 0);
 	/* The next segment is larger than this struct. Fill it so the
-	 * one-word object still lands in a segment of its own. */
+	 * one-word object is still in a segment of its own. */
 	if (big.seg && big.seg != root.seg)
 		big.seg->len = big.seg->cap;
 	obj = capn_new_struct(root.seg, 8, 0);
