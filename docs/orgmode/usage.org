@@ -209,8 +209,8 @@ json={"id":7,"body":"hi"}
 #+INCLUDE: "../../examples/doc/note.capnp" src capnp
 #+INCLUDE: "../../examples/doc/reflect.c" src c
 
-The printers match =capnp decode --short= and =capnp convert binary:json=
-for the types they cover.
+The printers match =capnp decode --short= and
+=capnp convert binary:json --short= for the types they cover.
 The decoders build the same message =capnp encode= builds for those types.
 Interface and =AnyPointer= fields stay opaque.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
