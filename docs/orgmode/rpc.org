@@ -31,11 +31,17 @@ answers =Bootstrap=. A null bootstrap answers with an exception.
 =capn_rpc_send_bootstrap= returns a question id, or =(uint32_t)-1= when
 no question slot can be recorded or the send callback fails. You then
 deliver every queued frame with =capn_rpc_handle=. A return of 0 means
-the frame was handled. Any other return means a malformed frame or an
-aborted connection. A failed handler or send callback also returns
-nonzero. After that exchange, =capn_rpc_is_answered= is 1 and
-=capn_rpc_is_failed= is 0. The bootstrap capability is import 0. That
-is the =imported_cap= you pass to the first =capn_rpc_send_call=.
+the frame was handled. A dispatch that returns -1 still produces 0 when
+the exception Return is sent, and =capn_rpc_is_aborted= stays 0.
+=CAPN_RPC_PENDING= also produces 0. A return of -1 includes a frame
+that could not be read, a connection that is already aborted, a frame
+that aborted the connection, and a send of the reply that failed. That
+send failure leaves =capn_rpc_is_aborted= at 0. A =Resolve= whose
+promise id is =CAPN_RPC_MAX_IMPORTS= (4096) or more also returns -1 and
+leaves =capn_rpc_is_aborted= at 0. After a bootstrap whose frames all
+return 0, =capn_rpc_is_answered= is 1 and =capn_rpc_is_failed= is 0.
+The bootstrap capability is import 0. That is the =imported_cap= you
+pass to the first =capn_rpc_send_call=.
 
 =params_datasz= is the parameter struct's data section in bytes.
 =params_ptrs= is its pointer count. A null fill function leaves the
@@ -88,9 +94,12 @@ runs the same binary.
 You connect a =SOCK_STREAM= yourself. Pass =capn_rpc_fd_send= as the
 send function and a pointer to the =int= descriptor as the context.
 When the descriptor is readable, call =capn_rpc_fd_pump=. It reads 1
-frame, calls =capn_rpc_handle=, and frees the buffer. It returns 0
-when the frame was handled, 1 at end of stream before any byte, and
--1 on a short read, a refused frame, or a handler error.
+frame, calls =capn_rpc_handle=, and frees the buffer. It returns 1 at
+end of stream before any byte. It returns -1 when the read fails,
+including a short read and a refused frame. When the read returns 0,
+it returns 0 if =capn_rpc_handle= returns 0, and -1 for any other
+handle result. A dispatch that returns -1 still makes
+=capn_rpc_fd_pump= return 0 when the exception Return is sent.
 
 The bytes are the stream framing from the Cap'n Proto encoding spec.
 The first 4 bytes are the segment count minus 1, little-endian. Each
