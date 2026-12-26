@@ -75,16 +75,92 @@ static struct capn_segment *create_sz(size_t need) {
 	return s;
 }
 
+/* The doubling step sits in the 4 bytes between id and data.
+ * The address is the segment base plus the end of id.
+ * read_step ignores a segment whose user pointer is not itself.
+ * The tag keeps a zeroed hole from looking like step 0.
+ * Steps above 31 stay at 31. The floor stops at 2147483648 bytes.
+ * The header rounds that allocation to 2147487744 bytes. */
+#define CAPN_STEP_TAG 0xC5A90000u
+typedef char capn_step_hole_check[(
+	offsetof(struct capn_segment, data) ==
+	offsetof(struct capn_segment, id) + sizeof(uint32_t) + 4) ? 1 : -1];
+
+static struct capn_segment *create(void *u, uint32_t id, int sz);
+
+static const char *step_hole(const struct capn_segment *s) {
+	return (const char *)s + offsetof(struct capn_segment, id) + sizeof(uint32_t);
+}
+
+static int read_step(const struct capn_segment *s, uint32_t *step) {
+	uint32_t w = 0;
+
+	if (!s || s->user != (void *) s)
+		return 0;
+	memcpy(&w, step_hole(s), sizeof w);
+	if ((w & ~31u) != CAPN_STEP_TAG)
+		return 0;
+	*step = w & 31u;
+	return 1;
+}
+
+static void write_step(struct capn_segment *s, uint32_t step) {
+	uint32_t w = CAPN_STEP_TAG | (step & 31u);
+
+	memcpy((char *)step_hole(s), &w, sizeof w);
+}
+
+static struct capn *session_of(void *u) {
+	struct capn *c = (struct capn *) u;
+
+	if (!c || c->create != create)
+		return NULL;
+	return c;
+}
+
 static struct capn_segment *create(void *u, uint32_t id, int sz) {
-	(void) u;
-	(void) id;
+	size_t need, grow;
+	struct capn_segment *s;
+	uint32_t step = 0;
 	/* sz is the caller's int (the create callback). A request near
 	 * INT_MAX plus this header used to wrap the signed add and the
 	 * 4096-byte round-up, then calloc a 4096-byte segment for a
-	 * multi-gigabyte list. Count in size_t and refuse a wrap. */
+	 * multi-gigabyte list. Count in size_t and refuse a wrap.
+	 *
+	 * id 0 keeps the floor. Each later segment in this session is at
+	 * least twice the previous floor, so a run of small objects
+	 * shares one segment. A larger request still sets the size.
+	 * The step is read from this session's previous segment. A
+	 * foreign segment does not choose it. Another session does not
+	 * choose it. create_local does not write a step. */
 	if (sz < 0)
 		return NULL;
-	return create_sz((size_t) sz);
+	need = (size_t) sz;
+	grow = (size_t) CAPN_CREATE_MIN_SZ;
+	if (id > 0 && grow > 0) {
+		struct capn *c = session_of(u);
+		uint32_t prev = 0;
+		uint32_t n;
+
+		step = 1;
+		if (c && c->lastseg && c->lastseg->id + 1 == id &&
+		    read_step(c->lastseg, &prev))
+			step = prev + 1;
+		if (step > 31)
+			step = 31;
+		n = step;
+		while (n > 0 && grow <= ((size_t) 1 << 31) / 2) {
+			grow *= 2;
+			n--;
+		}
+		if (grow > need)
+			need = grow;
+	}
+	s = create_sz(need);
+	if (!s)
+		return NULL;
+	write_step(s, step);
+	return s;
 }
 
 int capn_using_malloc(const struct capn *c) {
@@ -96,7 +172,12 @@ struct capn_segment *capn_malloc_segment(size_t sz) {
 }
 
 static struct capn_segment *create_local(void *u, int sz) {
-	return create(u, 0, sz);
+	(void) u;
+	/* Copy-tree nodes stay at the request. They are not builder
+	 * segments, so they carry no doubling step. */
+	if (sz < 0)
+		return NULL;
+	return create_sz((size_t) sz);
 }
 
 void capn_init_malloc(struct capn *c) {

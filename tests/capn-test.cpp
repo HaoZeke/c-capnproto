@@ -510,6 +510,156 @@ TEST(Alignment, MallocSegmentRoundsUpTo4096) {
   capn_free(&c);
 }
 
+TEST(Alignment, ForeignSegmentCountDoesNotRequestGigabytes) {
+  /* 16 full segments are already on the message. The new object
+   * is 8 bytes. One doubling of the 4096 byte floor is 8192 bytes.
+   * The segment header rounds that allocation to 12288 bytes.
+   * The step comes from the previous segment of this session.
+   * A foreign segment has no step, so segment id 16 asks for 12288
+   * bytes. A from-scratch step of 16 asks calloc for 268439552 bytes.
+   * A from-scratch step of 19 asks for 2147487744 bytes. */
+  struct capn c;
+  struct capn_segment segs[16];
+  unsigned char bufs[16][64];
+  capn_ptr root, obj;
+  size_t alloc;
+  int i;
+
+  capn_init_malloc(&c);
+  for (i = 0; i < 16; i++) {
+    memset(&segs[i], 0, sizeof segs[i]);
+    memset(bufs[i], 0, 64);
+    segs[i].data = (char *) bufs[i];
+    segs[i].cap = 64;
+    segs[i].len = 64;
+    capn_append_segment(&c, &segs[i]);
+  }
+  root = capn_root(&c);
+  ASSERT_TRUE(root.seg != NULL);
+  obj = capn_new_struct(root.seg, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, obj.type);
+  ASSERT_TRUE(obj.data != NULL);
+  ASSERT_TRUE(obj.seg != NULL);
+  ASSERT_NE(obj.seg, root.seg);
+  alloc = obj.seg->cap + sizeof(struct capn_segment);
+  EXPECT_EQ(size_t{12288}, alloc);
+  capn_free(&c);
+}
+
+static size_t segment_alloc(const struct capn_segment *s) {
+  return s->cap + sizeof(*s);
+}
+
+static void fill_segment(struct capn_segment *s) {
+  s->len = s->cap;
+}
+
+/* From-scratch totals on this ABI: 4096, 12288, 20480, 36864, 69632.
+ * The allocation after 8 segments is 1052672 bytes. */
+static const size_t kFloorCurve[] = {
+  4096, 12288, 20480, 36864, 69632
+};
+
+TEST(Alignment, AnotherSessionDoesNotRaiseTheFloor) {
+  /* 8 segments built on one session store step 7 on the last
+   * segment. A second session with 19 foreign segments asks for
+   * 12288 bytes. The first session's next segment, id 8, asks for
+   * 1052672 bytes. */
+  struct capn built, held;
+  struct capn_segment segs[19];
+  unsigned char bufs[19][64];
+  capn_ptr obj;
+  int i;
+
+  capn_init_malloc(&built);
+  obj = capn_root(&built);
+  ASSERT_TRUE(obj.seg != NULL);
+  EXPECT_EQ(kFloorCurve[0], segment_alloc(obj.seg));
+  fill_segment(obj.seg);
+  for (i = 1; i < 8; i++) {
+    obj = capn_new_struct(built.lastseg, 8, 0);
+    ASSERT_EQ(CAPN_STRUCT, obj.type);
+    ASSERT_EQ((uint32_t) i, obj.seg->id);
+    if (i < 5) {
+      EXPECT_EQ(kFloorCurve[i], segment_alloc(obj.seg));
+    }
+    fill_segment(obj.seg);
+  }
+  ASSERT_EQ(8u, built.segnum);
+
+  capn_init_malloc(&held);
+  for (i = 0; i < 19; i++) {
+    memset(&segs[i], 0, sizeof segs[i]);
+    memset(bufs[i], 0, 64);
+    segs[i].data = (char *) bufs[i];
+    segs[i].cap = 64;
+    segs[i].len = 64;
+    capn_append_segment(&held, &segs[i]);
+  }
+  obj = capn_new_struct(held.seglist, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, obj.type);
+  EXPECT_EQ(size_t{12288}, segment_alloc(obj.seg));
+
+  obj = capn_new_struct(built.lastseg, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, obj.type);
+  EXPECT_EQ(8u, obj.seg->id);
+  EXPECT_EQ(size_t{1052672}, segment_alloc(obj.seg));
+
+  capn_free(&built);
+  capn_free(&held);
+}
+
+TEST(Alignment, InterleavedSessionsDoubleOnTheirOwn) {
+  struct capn a, b;
+  capn_ptr pa, pb;
+  int i;
+
+  capn_init_malloc(&a);
+  capn_init_malloc(&b);
+  pa = capn_root(&a);
+  pb = capn_root(&b);
+  ASSERT_TRUE(pa.seg != NULL);
+  ASSERT_TRUE(pb.seg != NULL);
+  EXPECT_EQ(kFloorCurve[0], segment_alloc(pa.seg));
+  EXPECT_EQ(kFloorCurve[0], segment_alloc(pb.seg));
+  fill_segment(pa.seg);
+  fill_segment(pb.seg);
+  for (i = 1; i < 5; i++) {
+    pa = capn_new_struct(a.lastseg, 8, 0);
+    pb = capn_new_struct(b.lastseg, 8, 0);
+    ASSERT_EQ(CAPN_STRUCT, pa.type);
+    ASSERT_EQ(CAPN_STRUCT, pb.type);
+    EXPECT_EQ(kFloorCurve[i], segment_alloc(pa.seg)) << i;
+    EXPECT_EQ(kFloorCurve[i], segment_alloc(pb.seg)) << i;
+    fill_segment(pa.seg);
+    fill_segment(pb.seg);
+  }
+  capn_free(&a);
+  capn_free(&b);
+}
+
+TEST(Alignment, CopyTreeDoesNotRestartTheFloor) {
+  struct capn dst, src;
+  capn_ptr child, slot, next;
+
+  capn_init_malloc(&dst);
+  capn_init_malloc(&src);
+  child = capn_new_struct(capn_root(&src).seg, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, child.type);
+  fill_segment(capn_root(&dst).seg);
+  slot = capn_new_struct(dst.lastseg, 0, 1);
+  ASSERT_EQ(CAPN_STRUCT, slot.type);
+  EXPECT_EQ(kFloorCurve[1], segment_alloc(slot.seg));
+  ASSERT_EQ(0, capn_setp(slot, 0, child));
+  ASSERT_EQ(2u, dst.segnum);
+  fill_segment(dst.lastseg);
+  next = capn_new_struct(dst.lastseg, 8, 0);
+  ASSERT_EQ(CAPN_STRUCT, next.type);
+  EXPECT_EQ(kFloorCurve[2], segment_alloc(next.seg));
+  capn_free(&dst);
+  capn_free(&src);
+}
+
 /* 30-bit signed pointer offset is [-2^29, 2^29-1] words. */
 static const int64_t kPtrOffMinWords = -(INT64_C(1) << 29);
 static const int64_t kPtrOffMaxWords = (INT64_C(1) << 29) - 1;

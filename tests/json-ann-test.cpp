@@ -7341,8 +7341,8 @@ TEST(JsonAnn, SharedSubtreeEncodesInFull) {
 
 /* Wire diamond of 512 data words.
  * Compact form keeps the bytes written before the traversal stop.
- * Compact depth 13 is 52937 bytes, hash 3682692358.
- * Compact depth 14 is 52936 bytes, hash 94016639.
+ * Compact depth 13 is 53035 bytes, hash 523138499.
+ * Compact depth 14 is 53041 bytes, hash 2839300616.
  * Spaced form returns no document.
  * decode_err is 1.
  * A list of 131071 elements sharing one 64-word struct keeps a compact
@@ -7405,18 +7405,21 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
         EXPECT_EQ(nullptr, out) << flags;
       } else if (depth == 13) {
         ASSERT_NE(nullptr, out) << flags;
-        EXPECT_EQ(52937, (int)strlen(out)) << flags;
-        EXPECT_EQ(3682692358u, fnv1a(out)) << flags;
+        EXPECT_EQ(53035, (int)strlen(out)) << flags;
+        EXPECT_EQ(523138499u, fnv1a(out)) << flags;
       } else {
         ASSERT_NE(nullptr, out) << flags;
-        EXPECT_EQ(52936, (int)strlen(out)) << flags;
-        EXPECT_EQ(94016639u, fnv1a(out)) << flags;
+        EXPECT_EQ(53041, (int)strlen(out)) << flags;
+        EXPECT_EQ(2839300616u, fnv1a(out)) << flags;
       }
       {
-        size_t want = depth == 13 ? (size_t)67106576u : (size_t)67106592u;
+        /* A doubled segment changes the far pointer offsets.
+         * The walk that stops at the 64 MiB cap reports a different
+         * count. */
+        size_t want = depth == 13 ? (size_t)67104816u : (size_t)67108384u;
 
         if (pretty)
-          want = depth == 13 ? (size_t)67106568u : (size_t)67106584u;
+          want = depth == 13 ? (size_t)67104816u : (size_t)67108400u;
         EXPECT_EQ(want, wire.traversal_used) << flags;
       }
       free(out);
@@ -7494,8 +7497,9 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
  * Depth 14 is 106485 bytes, hash 746449624.
  * The tool's own budget is above the library default, so depth 14 still
  * writes a document there.
- * A fan stream from this builder has 524 segments. The tool rejects a
- * count of 512 or more. */
+ * A fan stream from this builder has 9 segments. 1.4.0 reads that
+ * stream. Width 131071 is 2097144 bytes, hash 2478837041. Width
+ * 131072 is 2097160 bytes, hash 105722628. */
 static std::string capnp_version_line() {
   if (!capnp_present())
     return "";
@@ -7520,49 +7524,61 @@ static CmdResult run_to_files(const std::vector<std::string> &argv, const void *
   const char *tmp_dir = std::getenv("TMPDIR");
   char in_name[512];
   char err_name[512];
+  char out_name[512];
   int in_nw;
   int err_nw;
+  int out_nw;
   int in_fd;
   int err_fd;
+  int out_fd;
 
   if (tmp_dir == nullptr || tmp_dir[0] == '\0')
     tmp_dir = ".";
   in_nw = std::snprintf(in_name, sizeof in_name, "%s/capn-oracle-in-XXXXXX", tmp_dir);
   err_nw = std::snprintf(err_name, sizeof err_name, "%s/capn-oracle-err-XXXXXX", tmp_dir);
+  out_nw = std::snprintf(out_name, sizeof out_name, "%s/capn-oracle-out-XXXXXX", tmp_dir);
   in_fd = (in_nw > 0 && (size_t)in_nw < sizeof in_name) ? mkstemp(in_name) : -1;
   err_fd = (err_nw > 0 && (size_t)err_nw < sizeof err_name) ? mkstemp(err_name) : -1;
+  out_fd = (out_nw > 0 && (size_t)out_nw < sizeof out_name) ? mkstemp(out_name) : -1;
   pid_t pid;
   int st = 0;
 
   r.status = -1;
-  if (in_fd < 0 || err_fd < 0) {
+  if (in_fd < 0 || err_fd < 0 || out_fd < 0) {
     r.err = "temp file failed";
-    if (in_fd >= 0)
+    if (in_fd >= 0) {
       close(in_fd);
-    if (err_fd >= 0)
+      unlink(in_name);
+    }
+    if (err_fd >= 0) {
       close(err_fd);
+      unlink(err_name);
+    }
+    if (out_fd >= 0) {
+      close(out_fd);
+      unlink(out_name);
+    }
     return r;
   }
   if (write(in_fd, data, len) != (ssize_t)len) {
     r.err = "temp write failed";
     close(in_fd);
     close(err_fd);
+    close(out_fd);
     unlink(in_name);
     unlink(err_name);
+    unlink(out_name);
     return r;
   }
   lseek(in_fd, 0, SEEK_SET);
   pid = fork();
   if (pid == 0) {
-    if (dup2(in_fd, STDIN_FILENO) < 0 || dup2(err_fd, STDERR_FILENO) < 0)
+    if (dup2(in_fd, STDIN_FILENO) < 0 || dup2(err_fd, STDERR_FILENO) < 0 ||
+        dup2(out_fd, STDOUT_FILENO) < 0)
       _exit(127);
     close(in_fd);
     close(err_fd);
-    int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-      dup2(devnull, STDOUT_FILENO);
-      close(devnull);
-    }
+    close(out_fd);
     std::vector<char *> cargv;
     for (size_t i = 0; i < argv.size(); i++)
       cargv.push_back(const_cast<char *>(argv[i].c_str()));
@@ -7572,11 +7588,14 @@ static CmdResult run_to_files(const std::vector<std::string> &argv, const void *
   }
   close(in_fd);
   close(err_fd);
+  close(out_fd);
   if (pid > 0 && waitpid(pid, &st, 0) > 0 && WIFEXITED(st))
     r.status = WEXITSTATUS(st);
   r.err = read_file_text(err_name);
+  r.out = read_file_text(out_name);
   unlink(in_name);
   unlink(err_name);
+  unlink(out_name);
   return r;
 }
 
@@ -7650,6 +7669,7 @@ TEST(JsonAnn, BudgetOracle140) {
       int i, wide = wides[wi];
       std::vector<std::string> argv;
       CmdResult r;
+      std::string doc;
 
       capn_init_malloc(&built);
       root = capn_new_struct(capn_root(&built).seg, 0, 1);
@@ -7662,6 +7682,7 @@ TEST(JsonAnn, BudgetOracle140) {
         ASSERT_EQ(0, capn_setp(el, 0, one));
       }
       ASSERT_EQ(0, capn_set_root(&built, root));
+      EXPECT_EQ(9u, built.segnum) << wide;
       sz = capn_size(&built);
       buf = (uint8_t *)malloc((size_t)sz);
       ASSERT_NE(nullptr, buf);
@@ -7675,8 +7696,11 @@ TEST(JsonAnn, BudgetOracle140) {
       argv.push_back("Fan");
       r = run_to_files(argv, buf, (size_t)sz);
       free(buf);
-      EXPECT_NE(0, r.status) << wide;
-      EXPECT_NE(std::string::npos, r.err.find("too many segments")) << r.err;
+      EXPECT_EQ(0, r.status) << wide << " " << r.err;
+      doc = strip_nl(r.out);
+      EXPECT_EQ(wide == 131072 ? 2097160 : 2097144, (int)doc.size()) << wide;
+      EXPECT_EQ(wide == 131072 ? 105722628u : 2478837041u, fnv1a(doc.c_str()))
+          << wide;
     }
   }
 }
@@ -10198,7 +10222,7 @@ TEST(JsonAnn, TraversalMatchesBase) {
     struct capn_dyn_struct diamond;
     const int depths[] = {10, 13, 14};
     const int words[] = {0, 512, 512};
-    const size_t used[] = {32704u, 67106576u, 67106592u};
+    const size_t used[] = {32704u, 67104816u, 67108384u};
     const int nodoc[] = {0, 2, 2};
     int row;
 

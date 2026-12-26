@@ -4350,10 +4350,11 @@ CAPN_EXPORT char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st,
 
 /* --- decoding ------------------------------------------------------------
  *
- * JSON and the text format are parsed into the same small tree, which one
- * builder then writes into a message using the descriptors. The two
- * syntaxes differ only in how leaves are spelled (an enum is a string in
- * JSON and a bare name in text), and the builder takes either.
+ * JSON and the text format share one builder. A list is a span. The
+ * builder parses an element, writes it into the segment, and frees it
+ * before the next element. The string buffer stores the decoded bytes
+ * and one extra byte for the NUL. A list the span scan rejects is still
+ * one tree. An enum is a string in JSON and a bare name in text.
  */
 
 enum { V_NULL, V_BOOL, V_NUM, V_STR, V_IDENT, V_LIST, V_OBJ };
@@ -4368,7 +4369,13 @@ struct vnode {
 	struct vnode **v;
 	char **k;
 	int count, cap;
-	struct vnode *chain;
+	/* prev is the address of the link that points at this node.
+	 * vunlink writes 2 stores when the node has a successor, and 1 store when it is the tail. */
+	struct vnode *chain, **prev;
+	/* List span. body is the offset of the first element.
+	 * lazy is 1 when that element is parsed while it is written. */
+	size_t body;
+	int lazy;
 };
 
 struct pctx {
@@ -4394,6 +4401,35 @@ static void vfree_all(struct pctx *c)
 		free(n);
 	}
 	c->all = NULL;
+}
+
+static void vunlink(struct vnode *n)
+{
+	*n->prev = n->chain;
+	if (n->chain != NULL)
+		n->chain->prev = n->prev;
+}
+
+/* Free one value and the nodes it owns. The rest of the chain stays. */
+static void vfree_tree(struct pctx *c, struct vnode *n)
+{
+	int i;
+
+	if (n == NULL)
+		return;
+	if (n->v != NULL) {
+		for (i = 0; i < n->count; i++)
+			vfree_tree(c, n->v[i]);
+	}
+	vunlink(n);
+	free(n->s);
+	free(n->v);
+	if (n->k != NULL) {
+		for (i = 0; i < n->count; i++)
+			free(n->k[i]);
+		free(n->k);
+	}
+	free(n);
 }
 
 static int vpush(struct pctx *c, struct vnode *parent, struct vnode *child, char *key)
@@ -4469,62 +4505,106 @@ static void skip_ws(struct pctx *c, int allow_comments)
 	}
 }
 
-/* A quoted string, JSON escapes when `json` else the schema language's.
- * The buffer is the unread length plus five bytes. */
+/* The buffer holds decoded bytes. The source document is unchanged. */
+struct sbuf {
+	char *p;
+	size_t n, cap;
+};
+
+static int sbuf_fit(struct sbuf *b, size_t need)
+{
+	size_t cap;
+	char *p;
+
+	if (need <= b->cap)
+		return 0;
+	cap = b->cap ? b->cap : 32;
+	while (cap < need) {
+		if (cap > SIZE_MAX / 2)
+			return -1;
+		cap *= 2;
+	}
+	p = (char *) realloc(b->p, cap);
+	if (p == NULL)
+		return -1;
+	b->p = p;
+	b->cap = cap;
+	return 0;
+}
+
+static char *sbuf_finish(struct sbuf *b)
+{
+	/* The byte at index n is the NUL. The fit asks for n + 1 bytes,
+	 * and the caller keeps that block. A shrink to the decoded length
+	 * used to return the old pointer when realloc failed, and the
+	 * decode still succeeded. A failed grow frees the bytes already
+	 * decoded. A length of SIZE_MAX is rejected before n + 1 wraps. */
+	if (b->n == SIZE_MAX || sbuf_fit(b, b->n + 1) != 0) {
+		free(b->p);
+		b->p = NULL;
+		b->cap = 0;
+		return NULL;
+	}
+	b->p[b->n] = '\0';
+	return b->p;
+}
+
+/* A quoted string. JSON escapes apply when json is 1.
+ * Schema language escapes apply when json is 0. */
 static struct vnode *parse_string(struct pctx *c, int json)
 {
 	int start = (int) c->pos;
 	struct vnode *n;
-	char *out;
+	struct sbuf buf;
 	size_t o = 0;
 
 	c->pos++; /* opening quote */
-	out = (char *) malloc(c->len - c->pos + 5);
-	if (out == NULL) {
-		perr(c, start, "out of memory");
-		return NULL;
-	}
+	memset(&buf, 0, sizeof buf);
 	while (c->pos < c->len && c->p[c->pos] != '"') {
 		unsigned char ch = (unsigned char) c->p[c->pos++];
+		char one;
 		if (ch != '\\') {
 			if (json && ch < 0x20) {
-				free(out);
+				free(buf.p);
 				perr(c, (int) c->pos - 1, "control character in string");
 				return NULL;
 			}
-			out[o++] = (char) ch;
+			if (sbuf_fit(&buf, o + 1) != 0)
+				goto oom;
+			buf.p[o++] = (char) ch;
 			continue;
 		}
 		if (c->pos >= c->len)
 			break;
 		ch = (unsigned char) c->p[c->pos++];
+		one = 0;
 		switch (ch) {
-		case '"': out[o++] = '"'; break;
-		case '\\': out[o++] = '\\'; break;
-		case 'b': out[o++] = '\b'; break;
-		case 'f': out[o++] = '\f'; break;
-		case 'n': out[o++] = '\n'; break;
-		case 'r': out[o++] = '\r'; break;
-		case 't': out[o++] = '\t'; break;
+		case '"': one = '"'; break;
+		case '\\': one = '\\'; break;
+		case 'b': one = '\b'; break;
+		case 'f': one = '\f'; break;
+		case 'n': one = '\n'; break;
+		case 'r': one = '\r'; break;
+		case 't': one = '\t'; break;
 		case '/':
 			if (!json)
 				goto bad;
-			out[o++] = '/';
+			one = '/';
 			break;
 		case '\'':
 			if (json)
 				goto bad;
-			out[o++] = '\'';
+			one = '\'';
 			break;
 		case 'a':
 			if (json)
 				goto bad;
-			out[o++] = '\a';
+			one = '\a';
 			break;
 		case 'v':
 			if (json)
 				goto bad;
-			out[o++] = '\v';
+			one = '\v';
 			break;
 		case 'u': {
 			unsigned long cp = 0;
@@ -4541,8 +4621,10 @@ static struct vnode *parse_string(struct pctx *c, int json)
 				cp = cp * 16 + (unsigned long) hv;
 				c->pos++;
 			}
-			append_utf8(out, &o, cp);
-			break;
+			if (sbuf_fit(&buf, o + 4) != 0)
+				goto oom;
+			append_utf8(buf.p, &o, cp);
+			continue;
 		}
 		case 'x': {
 			int hv, v = 0, k;
@@ -4554,7 +4636,7 @@ static struct vnode *parse_string(struct pctx *c, int json)
 			}
 			if (k == 0)
 				goto bad;
-			out[o++] = (char) v;
+			one = (char) v;
 			break;
 		}
 		default:
@@ -4562,30 +4644,41 @@ static struct vnode *parse_string(struct pctx *c, int json)
 				int v = ch - '0', k;
 				for (k = 0; k < 2 && c->pos < c->len && c->p[c->pos] >= '0' && c->p[c->pos] <= '7'; k++)
 					v = v * 8 + (c->p[c->pos++] - '0');
-				out[o++] = (char) v;
+				one = (char) v;
 				break;
 			}
 			goto bad;
 		}
+		if (sbuf_fit(&buf, o + 1) != 0)
+			goto oom;
+		buf.p[o++] = one;
 		continue;
 	bad:
-		free(out);
+		free(buf.p);
 		perr(c, (int) c->pos - 1, "bad escape in string");
+		return NULL;
+	oom:
+		free(buf.p);
+		perr(c, start, "out of memory");
 		return NULL;
 	}
 	if (c->pos >= c->len) {
-		free(out);
+		free(buf.p);
 		perr(c, start, "unterminated string");
 		return NULL;
 	}
 	c->pos++; /* closing quote */
+	buf.n = o;
 	n = vnew(c, V_STR, start);
 	if (n == NULL) {
-		free(out);
+		free(buf.p);
 		return NULL;
 	}
-	out[o] = '\0';
-	n->s = out;
+	n->s = sbuf_finish(&buf);
+	if (n->s == NULL) {
+		perr(c, start, "out of memory");
+		return NULL;
+	}
 	n->n = o;
 	return n;
 }
@@ -4607,6 +4700,109 @@ static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
 }
 
 #define MAX_DEPTH 64
+
+/* Count a list and record the byte after '['.
+ * Returns -1 on a trailing comma or a comma before any value.
+ * A close at the wrong depth returns -1.
+ * A depth above 64 returns -1.
+ * The end of the input returns -1.
+ * On those returns the caller builds one tree.
+ * A depth above 64 is an error there too.
+ * Position and depth are restored. */
+static int list_span(struct pctx *c, int text, int *count, size_t *body)
+{
+	size_t save = c->pos;
+	int save_depth = c->depth;
+	int base, cnt = 0, phase = 0, in_value = 0, instr = 0;
+
+	if (++c->depth > MAX_DEPTH)
+		goto fail;
+	base = c->depth;
+	c->pos++;
+	*body = c->pos;
+	while (c->pos < c->len) {
+		unsigned char ch = (unsigned char) c->p[c->pos];
+
+		if (instr) {
+			c->pos++;
+			if (ch == '\\') {
+				if (c->pos < c->len)
+					c->pos++;
+				continue;
+			}
+			if (ch == '"')
+				instr = 0;
+			continue;
+		}
+		if (text && ch == '#') {
+			if (c->depth == base && in_value)
+				in_value = 0;
+			while (c->pos < c->len && c->p[c->pos] != '\n')
+				c->pos++;
+			continue;
+		}
+		if (c->depth == base && in_value &&
+		    (ch == ',' || ch == ']' || ch == ' ' || ch == '\t' ||
+		     ch == '\n' || ch == '\r')) {
+			in_value = 0;
+			if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+				c->pos++;
+				continue;
+			}
+		}
+		if (c->depth == base && !in_value) {
+			if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+				c->pos++;
+				continue;
+			}
+			if (ch == ']') {
+				if (phase == 0 && cnt > 0)
+					goto fail;
+				c->pos++;
+				c->depth = save_depth;
+				*count = cnt;
+				return 0;
+			}
+			if (ch == ',') {
+				if (phase != 1)
+					goto fail;
+				phase = 0;
+				c->pos++;
+				continue;
+			}
+			if (phase != 0 || cnt == INT_MAX)
+				goto fail;
+			cnt++;
+			phase = 1;
+			in_value = 1;
+		}
+		if (ch == '"') {
+			instr = 1;
+			c->pos++;
+			continue;
+		}
+		if (ch == '[' || ch == '{' || (text && ch == '(')) {
+			if (++c->depth > MAX_DEPTH)
+				goto fail;
+			c->pos++;
+			continue;
+		}
+		if (ch == ']' || ch == '}' || (text && ch == ')')) {
+			if (c->depth == base && ch == ']')
+				continue;
+			if (c->depth <= base)
+				goto fail;
+			c->depth--;
+			c->pos++;
+			continue;
+		}
+		c->pos++;
+	}
+fail:
+	c->pos = save;
+	c->depth = save_depth;
+	return -1;
+}
 
 static struct vnode *parse_json(struct pctx *c)
 {
@@ -4680,6 +4876,17 @@ static struct vnode *parse_json(struct pctx *c)
 		}
 	}
 	case '[': {
+		int cnt = 0;
+		size_t body = 0;
+		if (list_span(c, 0, &cnt, &body) == 0) {
+			n = vnew(c, V_LIST, start);
+			if (n == NULL)
+				return NULL;
+			n->count = cnt;
+			n->body = body;
+			n->lazy = 1;
+			return n;
+		}
 		if (++c->depth > MAX_DEPTH) {
 			perr(c, start, "JSON nests too deeply");
 			return NULL;
@@ -4942,6 +5149,17 @@ static struct vnode *parse_text(struct pctx *c)
 		}
 	}
 	if (ch == '[') {
+		int cnt = 0;
+		size_t body = 0;
+		if (list_span(c, 1, &cnt, &body) == 0) {
+			n = vnew(c, V_LIST, start);
+			if (n == NULL)
+				return NULL;
+			n->count = cnt;
+			n->body = body;
+			n->lazy = 1;
+			return n;
+		}
 		if (++c->depth > MAX_DEPTH) {
 			perr(c, start, "value nests too deeply");
 			return NULL;
@@ -4980,14 +5198,10 @@ static struct vnode *parse_text(struct pctx *c)
 	if (ch == '0' && c->pos + 2 < c->len && (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
 	    c->p[c->pos + 2] == '"') {
 		/* 0x"de ad be ef": bytes as hex pairs. */
-		char *out;
+		struct sbuf buf;
 		size_t o = 0;
 		c->pos += 3;
-		out = (char *) malloc(c->len - c->pos + 1);
-		if (out == NULL) {
-			perr(c, start, "out of memory");
-			return NULL;
-		}
+		memset(&buf, 0, sizeof buf);
 		while (c->pos < c->len && c->p[c->pos] != '"') {
 			int hi, lo;
 			if (c->p[c->pos] == ' ' || c->p[c->pos] == '\t' || c->p[c->pos] == '\n') {
@@ -4997,26 +5211,35 @@ static struct vnode *parse_text(struct pctx *c)
 			hi = hexval(c->p[c->pos]);
 			lo = c->pos + 1 < c->len ? hexval(c->p[c->pos + 1]) : -1;
 			if (hi < 0 || lo < 0) {
-				free(out);
+				free(buf.p);
 				perr(c, (int) c->pos, "bad hex data literal");
 				return NULL;
 			}
-			out[o++] = (char) (hi * 16 + lo);
+			if (sbuf_fit(&buf, o + 1) != 0) {
+				free(buf.p);
+				perr(c, start, "out of memory");
+				return NULL;
+			}
+			buf.p[o++] = (char) (hi * 16 + lo);
 			c->pos += 2;
 		}
 		if (c->pos >= c->len) {
-			free(out);
+			free(buf.p);
 			perr(c, start, "unterminated data literal");
 			return NULL;
 		}
 		c->pos++;
+		buf.n = o;
 		n = vnew(c, V_STR, start);
 		if (n == NULL) {
-			free(out);
+			free(buf.p);
 			return NULL;
 		}
-		out[o] = '\0';
-		n->s = out;
+		n->s = sbuf_finish(&buf);
+		if (n->s == NULL) {
+			perr(c, start, "out of memory");
+			return NULL;
+		}
 		n->n = o;
 		n->blob = 1;
 		return n;
@@ -5072,6 +5295,7 @@ struct bctx {
 	 * with no tag leaves that union unset. */
 	char **seen;
 	int nseen, capseen;
+	struct pctx *pc;
 };
 
 static int berr(struct bctx *b, const struct vnode *at, const char *fmt, ...)
@@ -5324,6 +5548,37 @@ static int fill_struct(struct bctx *b, const struct capn_dyn_struct *s,
                        const struct frame *fr, capn_ptr st, const struct vnode *obj,
                        int nested);
 
+/* Parse list element `index` from a span. The position stays after it. */
+static struct vnode *pull_el(struct bctx *b, struct vnode *list, int index)
+{
+	struct pctx *c = b->pc;
+	struct vnode *el;
+
+	if (c == NULL)
+		return NULL;
+	if (index == 0)
+		c->pos = list->body;
+	el = b->json ? parse_json(c) : parse_text(c);
+	if (el == NULL)
+		return NULL;
+	skip_ws(c, !b->json);
+	if (index + 1 < list->count) {
+		if (c->pos >= c->len || c->p[c->pos] != ',') {
+			perr(c, (int) c->pos, "expected ',' or ']'");
+			vfree_tree(c, el);
+			return NULL;
+		}
+		c->pos++;
+		return el;
+	}
+	if (c->pos >= c->len || c->p[c->pos] != ']') {
+		perr(c, (int) c->pos, "expected ',' or ']'");
+		vfree_tree(c, el);
+		return NULL;
+	}
+	return el;
+}
+
 static int build_data(struct bctx *b, struct capn_segment *seg, const struct vnode *n, capn_ptr *out)
 {
 	capn_list8 l;
@@ -5354,9 +5609,27 @@ static int build_data(struct bctx *b, struct capn_segment *seg, const struct vno
 		for (i = 0; i < n->count; i++) {
 			uint64_t v = 0;
 			struct capn_dyn_type t = {CAPN_DYN_UINT8, NULL, NULL, NULL, NULL, 0, 0};
-			if (parse_scalar(b, &t, n->v[i], &v) != 0)
+			const struct vnode *el;
+			struct vnode *owned = NULL;
+			size_t held = 0;
+			if (n->lazy) {
+				owned = pull_el(b, (struct vnode *) n, i);
+				if (owned == NULL)
+					return -1;
+				held = b->pc->pos;
+				el = owned;
+			} else {
+				el = n->v[i];
+			}
+			if (parse_scalar(b, &t, el, &v) != 0) {
+				vfree_tree(b->pc, owned);
 				return -1;
+			}
 			capn_set8(l, i, (uint8_t) v);
+			if (owned != NULL) {
+				b->pc->pos = held;
+				vfree_tree(b->pc, owned);
+			}
 		}
 		*out = l.p;
 		return 0;
@@ -5436,8 +5709,19 @@ static int build_list(struct bctx *b, struct capn_segment *seg, const struct cap
 		return berr(b, NULL, "duplicate JSON key");
 
 	for (i = 0; i < cnt; i++) {
-		const struct vnode *el = n->v[i];
+		const struct vnode *el;
+		struct vnode *owned = NULL;
+		size_t held = 0;
 		uint64_t bits = 0;
+		if (n->lazy) {
+			owned = pull_el(b, (struct vnode *) n, i);
+			if (owned == NULL)
+				return -1;
+			held = b->pc->pos;
+			el = owned;
+		} else {
+			el = n->v[i];
+		}
 		switch (et->kind) {
 		case CAPN_DYN_VOID:
 			break;
@@ -5507,6 +5791,10 @@ static int build_list(struct bctx *b, struct capn_segment *seg, const struct cap
 				return -1;
 			break;
 		}
+		}
+		if (owned != NULL) {
+			b->pc->pos = held;
+			vfree_tree(b->pc, owned);
 		}
 	}
 	*out = list;
@@ -6185,6 +6473,7 @@ static int decode(const struct capn_dyn_struct *s, const char *in, size_t len, i
 	memset(&c, 0, sizeof c);
 	memset(&b, 0, sizeof b);
 	b.json = json;
+	b.pc = &c;
 	c.err = err;
 	b.err = err;
 	if (err) {

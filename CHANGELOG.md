@@ -10,6 +10,14 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Changed
 
+- A packed primitive list reads and writes one element by index.
+- The element width matches the accessor, and that list has zero pointer words.
+- A far pointer or any other list uses the same path as before.
+- Each later segment is at least twice the previous floor, unless the request is larger.
+- Each malloc session keeps its own doubling step.
+- A foreign segment does not continue that step.
+- A JSON or text list is counted. Each element is parsed and written, and the node is freed before the next element.
+- A list the span scan rejects is still one tree.
 - JSON encoding stops at the nesting limit of 64.
 - The closed prefix stays in the document and decode_err is 1.
 - A pointer cycle returns no document.

@@ -8,10 +8,12 @@ __attribute__((visibility("default"))) int oom_arm;
 __attribute__((visibility("default"))) int oom_fail_at;
 __attribute__((visibility("default"))) int oom_count;
 __attribute__((visibility("default"))) int oom_tripped;
+__attribute__((visibility("default"))) int oom_live;
 
 static void *(*real_malloc)(size_t);
 static void *(*real_calloc)(size_t, size_t);
 static void *(*real_realloc)(void *, size_t);
+static void (*real_free)(void *);
 static int resolving;
 static char scratch[8192];
 static size_t scratch_at;
@@ -35,6 +37,7 @@ static void resolve(void)
 	real_malloc = (void *(*)(size_t)) dlsym(RTLD_NEXT, "malloc");
 	real_calloc = (void *(*)(size_t, size_t)) dlsym(RTLD_NEXT, "calloc");
 	real_realloc = (void *(*)(void *, size_t)) dlsym(RTLD_NEXT, "realloc");
+	real_free = (void (*)(void *)) dlsym(RTLD_NEXT, "free");
 	resolving = 0;
 }
 
@@ -65,7 +68,12 @@ void *malloc(size_t n)
 		resolve();
 	if (trip())
 		return NULL;
-	return real_malloc(n);
+	{
+		void *p = real_malloc(n);
+		if (p != NULL)
+			oom_live++;
+		return p;
+	}
 }
 
 void *calloc(size_t m, size_t n)
@@ -76,7 +84,12 @@ void *calloc(size_t m, size_t n)
 		resolve();
 	if (trip())
 		return NULL;
-	return real_calloc(m, n);
+	{
+		void *p = real_calloc(m, n);
+		if (p != NULL)
+			oom_live++;
+		return p;
+	}
 }
 
 void *realloc(void *p, size_t n)
@@ -87,5 +100,30 @@ void *realloc(void *p, size_t n)
 		resolve();
 	if (trip())
 		return NULL;
+	if (p == NULL) {
+		void *q = real_realloc(p, n);
+		if (q != NULL)
+			oom_live++;
+		return q;
+	}
 	return real_realloc(p, n);
+}
+
+static int from_scratch(const void *p)
+{
+	return p >= (const void *) scratch &&
+	       p < (const void *) (scratch + sizeof scratch);
+}
+
+void free(void *p)
+{
+	if (p == NULL || from_scratch(p))
+		return;
+	if (real_free == NULL) {
+		if (resolving)
+			return;
+		resolve();
+	}
+	oom_live--;
+	real_free(p);
 }

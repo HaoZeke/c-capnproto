@@ -113,6 +113,9 @@ static struct vnode *vnew(struct pctx *c, int kind, int off)
 	n->kind = kind;
 	n->off = off;
 	n->chain = c->all;
+	n->prev = &c->all;
+	if (c->all != NULL)
+		c->all->prev = &n->chain;
 	c->all = n;
 	return n;
 }
