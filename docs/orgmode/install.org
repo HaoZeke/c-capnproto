@@ -61,12 +61,17 @@ cmake --install build-cmake
 ctest --test-dir build-cmake
 #+end_src
 
-=capn-test= runs when GTest is found.
-CMake =ctest= also runs =rpc-schema-export-test=.
+CMake =ctest= runs =rpc-schema-export-test=, =json-stack-test=,
+=json-peak-test=, and =json-oom-test=.
 It also runs =capn-public-exports= and =capn-public-exports-comment=.
+=capn-test= runs when GTest is found.
 The default CMake library is static.
 =capn-public-exports= skips on that archive and checks a shared library.
-Autotools =make check= runs that same set.
+Autotools =make check=, when =./configure= keeps tests on and gtest
+is present, runs =capn-test=, =rpc-schema-export-test=,
+=json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
+It also runs =capn-public-exports.sh= and
+=capn-public-exports-comment.sh=.
 Meson runs the RPC programs and the codec programs.
 It also runs the =capnp= CLI interop programs.
 

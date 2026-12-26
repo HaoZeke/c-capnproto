@@ -37,7 +37,7 @@ meson test -C build --print-errorlogs
 
 The guide programs in that run are `doc-quickstart`, `doc-packed`, `doc-canonical`, `doc-empty`, `doc-defaults`, `doc-groups`, `doc-limits`, `doc-multiseg`, `doc-rpc-call`, and, when `capnp` was found, `doc-reflect`. `doc-api-names` checks that `docs/orgmode/reference.org` names every `CAPN_EXPORT` function. Meson test `cpp14-oracle` runs `tests/cpp14-oracle-check.sh`. That script compiles `tests/cpp14-oracle.cc` when pkg-config reports Cap'n Proto 1.4.0. Its stdout must match `tests/cpp14-oracle.out`. Another capnp version exits 77. A missing pkg-config exits 77.
 
-CMake `ctest` includes `capn-test` when an installed GTest is found. It also includes `rpc-schema-export-test` and the two export checks. Autotools `make check` runs that same set. The RPC programs and the codec programs are the Meson suite. The `capnp` CLI programs are too.
+CMake `ctest` includes `rpc-schema-export-test`, `json-stack-test`, `json-peak-test`, and `json-oom-test`. It includes `capn-public-exports` and `capn-public-exports-comment` when `sh` is found. It includes `capn-test` when an installed GTest is found. Autotools `make check`, when `./configure` keeps tests on and gtest is present, runs `capn-test`, `rpc-schema-export-test`, `json-stack-test`, `json-peak-test`, and `json-oom-check.sh`. It also runs `capn-public-exports.sh` and `capn-public-exports-comment.sh`. `./configure --disable-tests` leaves that list out. The RPC programs and the codec programs are the Meson suite. The `capnp` CLI programs are too.
 
 ## Generated sources
 

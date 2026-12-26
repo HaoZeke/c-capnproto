@@ -51,9 +51,18 @@ Cap'n Proto 1.4.0. Its stdout must match =tests/cpp14-oracle.out=.
 Another capnp version exits 77. A missing pkg-config exits 77.
 
 CMake and autotools build the library and run a smaller set.
-CMake runs =ctest=. That includes =capn-test= when an installed GTest is found.
-It also includes =rpc-schema-export-test= and the two export checks.
-Autotools =make check= runs that same set.
+CMake runs =ctest=.
+That includes =rpc-schema-export-test=, =json-stack-test=,
+=json-peak-test=, and =json-oom-test=.
+It includes =capn-public-exports= and =capn-public-exports-comment=
+when =sh= is found.
+It includes =capn-test= when an installed GTest is found.
+Autotools =make check=, when =./configure= keeps tests on and gtest
+is present, runs =capn-test=, =rpc-schema-export-test=,
+=json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
+It also runs =capn-public-exports.sh= and
+=capn-public-exports-comment.sh=.
+=./configure --disable-tests= leaves that list out.
 The RPC programs and the codec programs are the Meson suite.
 The =capnp= CLI programs are too.
 
