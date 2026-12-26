@@ -105,12 +105,21 @@ path. =find_package= reads the config files a CMake install writes.
 A Meson prefix installs =c-capnproto.pc=. An autotools prefix installs
 that same file.
 
-pkg-config. A Meson install puts =c-capnproto.pc= in
-=lib/<triplet>/pkgconfig=. =lib/pkgconfig= under the prefix does not hold
-that file. =lib/<triplet>= is also off the default loader path, so the
-link line records it with =-rpath=. CMake and autotools install the
-=.pc= file in =lib/pkgconfig=. The =find= below locates the file for
-any of the three.
+pkg-config. Meson writes =c-capnproto.pc= in =<libdir>/pkgconfig=.
+=meson setup= picks =libdir=.
+A cross build uses =lib=.
+A native build picks =libdir= from the first match.
+A host with the file =/etc/debian_version= uses =lib/<triplet>= when
+=dpkg-architecture -qDEB_HOST_MULTIARCH= succeeds.
+If that command fails, later matches still apply.
+FreeBSD and IRIX use =lib=.
+A host where =/usr/lib64= is a directory and not a symlink uses =lib64=.
+Any other host uses =lib=.
+=--libdir= overrides that choice.
+CMake and autotools put the =.pc= file in =lib/pkgconfig=.
+The =find= below searches =lib= and =lib64=.
+A file under =lib/<triplet>= is inside =lib=, so that search finds it.
+The link line records =libdir= with =-rpath=.
 
 =app.c=:
 
@@ -128,7 +137,7 @@ int main(void) {
 
 #+begin_src sh
 prefix=/usr/local
-pc="$(find "${prefix}/lib" -name c-capnproto.pc -print -quit)"
+pc="$(find "${prefix}/lib" "${prefix}/lib64" -name c-capnproto.pc -print -quit 2>/dev/null || true)"
 export PKG_CONFIG_PATH="$(dirname "${pc}")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --modversion c-capnproto
 pkg-config --variable=codegen c-capnproto
@@ -149,11 +158,12 @@ It also checks pkg-config and a Meson subproject.
 =bin/capnpc-c=, =include/capnp_c.h=, =include/capn-rpc.h=, and
 =include/c.capnp.h= are installed by all 3 builds.
 The other files are a different set.
+=<libdir>= is the directory =meson setup= picked, as the pkg-config section states.
 
 | Piece | Meson | CMake | Autotools |
 |-------+-------+-------+-----------|
-| Library | =lib/<triplet>/libcapnp_c.so=, =lib/<triplet>/libcapnp_c.so.2=, =lib/<triplet>/libcapnp_c.so.0.4.4= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.4.4= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
-| pkg-config | =lib/<triplet>/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= |
+| Library | =<libdir>/libcapnp_c.so=, =<libdir>/libcapnp_c.so.2=, =<libdir>/libcapnp_c.so.0.4.4= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.4.4= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
+| pkg-config | =<libdir>/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= |
 | Schema | =share/c-capnproto/c.capnp= | =share/c-capnproto/c.capnp= | =include/capnp/c.capnp= |
 | CMake package | not installed | =lib/cmake/c_capnproto/= config, version, and targets files | not installed |
 

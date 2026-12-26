@@ -54,8 +54,17 @@ meson install -C build
 `-Ddefault_library=static` builds `build/libcapnp_c.a`.
 CMake, autotools, pkg-config, prefixes, and the installed file names are
 `docs/orgmode/install.org`.
-A Meson install puts `c-capnproto.pc` in `lib/<triplet>/pkgconfig`.
-The link line on that page records the directory with `-rpath`.
+A Meson install puts `c-capnproto.pc` in `<libdir>/pkgconfig`.
+`meson setup` picks `libdir`.
+A cross build uses `lib`.
+A native build picks `libdir` from the first match.
+A host with the file `/etc/debian_version` uses `lib/<triplet>` when `dpkg-architecture -qDEB_HOST_MULTIARCH` succeeds.
+If that command fails, later matches still apply.
+FreeBSD and IRIX use `lib`.
+A host where `/usr/lib64` is a directory and not a symlink uses `lib64`.
+Any other host uses `lib`.
+`--libdir` overrides that choice.
+The link line on that page records `libdir` with `-rpath`.
 
 `scripts/check-versions.sh` reads this wrap revision:
 
