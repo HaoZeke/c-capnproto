@@ -12,9 +12,13 @@
 #define LIST_T CAT(capn_list, SZ)
 #define FLIP CAT(capn_flip, SZ)
 
-UINT_T CAT(capn_get,SZ) (LIST_T l, int off) {
+/* Packed primitive list: one SZ/8-byte element and no pointer words.
+ * Far pointers and a wider stride use the general arm. */
+#define PRIM (l.p.type == CAPN_LIST && l.p.datasz == SZ/8 && l.p.ptrs == 0)
+
+static UINT_T CAT(capn_get_rest,SZ) (const capn_ptr *pp, int off) {
 	char *d;
-	capn_ptr p = l.p;
+	capn_ptr p = *pp;
 	capn_resolve(&p);
 	if (off < 0 || off >= p.len) {
 		return 0;
@@ -38,6 +42,15 @@ UINT_T CAT(capn_get,SZ) (LIST_T l, int off) {
 	default:
 		return 0;
 	}
+}
+
+UINT_T CAT(capn_get,SZ) (LIST_T l, int off) {
+	if (PRIM) {
+		if (off < 0 || off >= l.p.len)
+			return 0;
+		return FLIP(*(UINT_T *)(l.p.data + (size_t) off * (SZ / 8)));
+	}
+	return CAT(capn_get_rest,SZ)(&l.p, off);
 }
 
 int CAT(capn_getv,SZ) (LIST_T l, int off, UINT_T *to, int sz) {
@@ -97,9 +110,9 @@ int CAT(capn_getv,SZ) (LIST_T l, int off, UINT_T *to, int sz) {
 	}
 }
 
-int CAT(capn_set,SZ) (LIST_T l, int off, UINT_T v) {
+static int CAT(capn_set_rest,SZ) (const capn_ptr *pp, int off, UINT_T v) {
 	char *d;
-	capn_ptr p = l.p;
+	capn_ptr p = *pp;
 	capn_resolve(&p);
 	if (off < 0 || off >= p.len) {
 		return -1;
@@ -124,6 +137,16 @@ int CAT(capn_set,SZ) (LIST_T l, int off, UINT_T v) {
 	default:
 		return -1;
 	}
+}
+
+int CAT(capn_set,SZ) (LIST_T l, int off, UINT_T v) {
+	if (PRIM) {
+		if (off < 0 || off >= l.p.len)
+			return -1;
+		*(UINT_T *)(l.p.data + (size_t) off * (SZ / 8)) = FLIP(v);
+		return 0;
+	}
+	return CAT(capn_set_rest,SZ)(&l.p, off, v);
 }
 
 int CAT(capn_setv,SZ) (LIST_T l, int off, const UINT_T *from, int sz) {
@@ -205,6 +228,7 @@ LIST_T CAT(capn_new_list,SZ) (struct capn_segment *seg, int sz) {
 	return l;
 }
 
+#undef PRIM
 #undef CAT2
 #undef CAT
 #undef UINT_T
