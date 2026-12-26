@@ -1014,13 +1014,16 @@ Returns 1 once the Return has arrived.
 
 =int capn_rpc_is_failed(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 when that Return carried an exception.
+Returns 1 when that question is answered and the stored Return is not =results=.
+=exception=, =canceled=, =resultsSentElsewhere=, and =acceptFromThirdParty= each sets the failed flag.
 
 =int capn_rpc_answer_content(struct capn_rpc_conn *c, uint32_t question_id, struct capn *msg_out, capn_ptr *out)=
 
 Copy an answered payload into =msg_out= and store the content pointer
 in =out=. Returns 0 on success.
-Returns nonzero while the question is open or when it failed.
+Returns nonzero when no such question is stored.
+It returns nonzero while the question is unanswered.
+It returns nonzero when the stored Return is not =results=.
 The caller releases =msg_out= with =capn_free=.
 
 =int capn_rpc_send_finish(struct capn_rpc_conn *c, uint32_t question_id)=
@@ -1214,8 +1217,8 @@ Send 1 streaming call.
 Returns 0 on success.
 When the window is full, this function finishes the oldest question first.
 The return from that Finish callback is discarded.
-If that question is unanswered or failed, this send returns -1 and marks
-the stream failed.
+If that question is unanswered, this send returns -1 and marks the stream failed.
+A stored Return other than =results= returns -1 and marks the stream failed.
 That send records 0 new question ids.
 When the send callback returns -1 on the new call, this function returns -1.
 The stream stays unmarked.
@@ -1227,9 +1230,10 @@ After the stream is marked failed, later sends return -1.
 
 Finish every question still in the window.
 It does not read the socket.
-It returns -1 when any question failed or was still open.
+It returns -1 when any question is unanswered.
+It returns -1 when a stored Return is other than =results=.
 That -1 stays after the question leaves the window.
-It returns 0 when no question failed and none was still open.
+It returns 0 when every question stores a =results= Return.
 
 * Generated schema functions
 
