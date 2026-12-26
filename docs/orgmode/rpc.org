@@ -5,8 +5,9 @@
 You feed it 1 frame at a time. It does not open a socket.
 The send callback receives each frame the vat wants the peer to read.
 On a Unix-like system the helpers =capn_rpc_fd_send= and
-=capn_rpc_fd_pump= are that transport. They block, and the header
-compiles them only when =__unix__=, =__unix=, or =__APPLE__= is set.
+=capn_rpc_fd_pump= are that transport. They block. =lib/capn-rpc.h=
+declares them on every host. =lib/capn-rpc.c= compiles their bodies
+only when =__unix__=, =__unix=, or =__APPLE__= is set.
 
 The message types come from =compiler/rpc.capnp=. The network ids come
 from =compiler/rpc-threeparty.capnp=. Both generated sources are linked
