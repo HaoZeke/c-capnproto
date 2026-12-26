@@ -83,7 +83,6 @@ static const char *capn_json_enum_name(const struct capn_dyn_enum *en, int i);
 static int capn_json_enum_pick(const struct capn_dyn_enum *en, uint64_t bits,
                                int plain, const char **name);
 static int perr(struct pctx *c, int off, const char *fmt, ...);
-static struct vnode *vnew(struct pctx *c, int kind, int off);
 static void pieces_free(struct piece *p, int n);
 static int list_elem_is_param(const struct capn_dyn_type *t);
 static int capn_json_enum_collide(const struct capn_dyn_enum *en);
@@ -4350,10 +4349,10 @@ CAPN_EXPORT char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st,
 
 /* --- decoding ------------------------------------------------------------
  *
- * JSON and the text format are parsed into the same small tree, which one
- * builder then writes into a message using the descriptors. The two
- * syntaxes differ only in how leaves are spelled (an enum is a string in
- * JSON and a bare name in text), and the builder takes either.
+ * JSON and text are written into the segment as they are parsed. A list
+ * is counted and allocated, then each element is written before the next
+ * one is read. A struct field is stored when its value ends. Scalar
+ * spellings still pass through the same leaf checks as before.
  */
 
 enum { V_NULL, V_BOOL, V_NUM, V_STR, V_IDENT, V_LIST, V_OBJ };
@@ -4368,63 +4367,15 @@ struct vnode {
 	struct vnode **v;
 	char **k;
 	int count, cap;
-	struct vnode *chain;
 };
 
 struct pctx {
 	const char *p;
 	size_t len, pos;
-	struct vnode *all;
 	struct capn_dyn_error *err;
 	int failed;
 	int depth;
 };
-
-static void vfree_all(struct pctx *c)
-{
-	struct vnode *n = c->all, *next;
-	int i;
-	for (; n != NULL; n = next) {
-		next = n->chain;
-		free(n->s);
-		free(n->v);
-		for (i = 0; i < n->count && n->k; i++)
-			free(n->k[i]);
-		free(n->k);
-		free(n);
-	}
-	c->all = NULL;
-}
-
-static int vpush(struct pctx *c, struct vnode *parent, struct vnode *child, char *key)
-{
-	if (parent->count == parent->cap) {
-		int cap;
-		struct vnode **nv;
-		char **nk;
-		if (parent->cap > INT_MAX / 2)
-			return perr(c, child->off, "out of memory");
-		cap = parent->cap ? parent->cap * 2 : 4;
-		if ((size_t) cap > SIZE_MAX / sizeof *nv)
-			return perr(c, child->off, "out of memory");
-		nv = (struct vnode **) realloc(parent->v, (size_t) cap * sizeof *nv);
-		if (nv == NULL)
-			return perr(c, child->off, "out of memory");
-		parent->v = nv;
-		if (parent->kind == V_OBJ) {
-			nk = (char **) realloc(parent->k, (size_t) cap * sizeof *nk);
-			if (nk == NULL)
-				return perr(c, child->off, "out of memory");
-			parent->k = nk;
-		}
-		parent->cap = cap;
-	}
-	parent->v[parent->count] = child;
-	if (parent->kind == V_OBJ)
-		parent->k[parent->count] = key;
-	parent->count++;
-	return 0;
-}
 
 static int append_utf8(char *out, size_t *n, unsigned long cp)
 {
@@ -4469,291 +4420,9 @@ static void skip_ws(struct pctx *c, int allow_comments)
 	}
 }
 
-/* A quoted string, JSON escapes when `json` else the schema language's.
- * The buffer is the unread length plus five bytes. */
-static struct vnode *parse_string(struct pctx *c, int json)
-{
-	int start = (int) c->pos;
-	struct vnode *n;
-	char *out;
-	size_t o = 0;
-
-	c->pos++; /* opening quote */
-	out = (char *) malloc(c->len - c->pos + 5);
-	if (out == NULL) {
-		perr(c, start, "out of memory");
-		return NULL;
-	}
-	while (c->pos < c->len && c->p[c->pos] != '"') {
-		unsigned char ch = (unsigned char) c->p[c->pos++];
-		if (ch != '\\') {
-			if (json && ch < 0x20) {
-				free(out);
-				perr(c, (int) c->pos - 1, "control character in string");
-				return NULL;
-			}
-			out[o++] = (char) ch;
-			continue;
-		}
-		if (c->pos >= c->len)
-			break;
-		ch = (unsigned char) c->p[c->pos++];
-		switch (ch) {
-		case '"': out[o++] = '"'; break;
-		case '\\': out[o++] = '\\'; break;
-		case 'b': out[o++] = '\b'; break;
-		case 'f': out[o++] = '\f'; break;
-		case 'n': out[o++] = '\n'; break;
-		case 'r': out[o++] = '\r'; break;
-		case 't': out[o++] = '\t'; break;
-		case '/':
-			if (!json)
-				goto bad;
-			out[o++] = '/';
-			break;
-		case '\'':
-			if (json)
-				goto bad;
-			out[o++] = '\'';
-			break;
-		case 'a':
-			if (json)
-				goto bad;
-			out[o++] = '\a';
-			break;
-		case 'v':
-			if (json)
-				goto bad;
-			out[o++] = '\v';
-			break;
-		case 'u': {
-			unsigned long cp = 0;
-			int k;
-			/* Each \uXXXX is its own UTF-8 sequence, including a surrogate.
-			 * A pair is two 3-byte sequences (ed a0 bd ed b8 80 for
-			 * \uD83D\uDE00), the same bytes JsonCodec writes. */
-			if (!json)
-				goto bad;
-			for (k = 0; k < 4; k++) {
-				int hv = c->pos < c->len ? hexval(c->p[c->pos]) : -1;
-				if (hv < 0)
-					goto bad;
-				cp = cp * 16 + (unsigned long) hv;
-				c->pos++;
-			}
-			append_utf8(out, &o, cp);
-			break;
-		}
-		case 'x': {
-			int hv, v = 0, k;
-			if (json)
-				goto bad;
-			for (k = 0; k < 2 && c->pos < c->len && (hv = hexval(c->p[c->pos])) >= 0; k++) {
-				v = v * 16 + hv;
-				c->pos++;
-			}
-			if (k == 0)
-				goto bad;
-			out[o++] = (char) v;
-			break;
-		}
-		default:
-			if (!json && ch >= '0' && ch <= '7') {
-				int v = ch - '0', k;
-				for (k = 0; k < 2 && c->pos < c->len && c->p[c->pos] >= '0' && c->p[c->pos] <= '7'; k++)
-					v = v * 8 + (c->p[c->pos++] - '0');
-				out[o++] = (char) v;
-				break;
-			}
-			goto bad;
-		}
-		continue;
-	bad:
-		free(out);
-		perr(c, (int) c->pos - 1, "bad escape in string");
-		return NULL;
-	}
-	if (c->pos >= c->len) {
-		free(out);
-		perr(c, start, "unterminated string");
-		return NULL;
-	}
-	c->pos++; /* closing quote */
-	n = vnew(c, V_STR, start);
-	if (n == NULL) {
-		free(out);
-		return NULL;
-	}
-	out[o] = '\0';
-	n->s = out;
-	n->n = o;
-	return n;
-}
-
-static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
-{
-	struct vnode *n = vnew(c, kind, start);
-	if (n == NULL)
-		return NULL;
-	n->n = end - (size_t) start;
-	n->s = (char *) malloc(n->n + 1);
-	if (n->s == NULL) {
-		perr(c, start, "out of memory");
-		return NULL;
-	}
-	memcpy(n->s, c->p + start, n->n);
-	n->s[n->n] = '\0';
-	return n;
-}
 
 #define MAX_DEPTH 64
 
-static struct vnode *parse_json(struct pctx *c)
-{
-	struct vnode *n;
-	int start;
-
-	skip_ws(c, 0);
-	if (c->pos >= c->len) {
-		perr(c, (int) c->pos, "unexpected end of JSON");
-		return NULL;
-	}
-	start = (int) c->pos;
-	switch (c->p[c->pos]) {
-	case '{': {
-		if (++c->depth > MAX_DEPTH) {
-			perr(c, start, "JSON nests too deeply");
-			return NULL;
-		}
-		n = vnew(c, V_OBJ, start);
-		if (n == NULL)
-			return NULL;
-		c->pos++;
-		skip_ws(c, 0);
-		if (c->pos < c->len && c->p[c->pos] == '}') {
-			c->pos++;
-			c->depth--;
-			return n;
-		}
-		for (;;) {
-			struct vnode *key, *val;
-			char *kcopy;
-			skip_ws(c, 0);
-			if (c->pos >= c->len || c->p[c->pos] != '"') {
-				perr(c, (int) c->pos, "expected a string key");
-				return NULL;
-			}
-			key = parse_string(c, 1);
-			if (key == NULL)
-				return NULL;
-			skip_ws(c, 0);
-			if (c->pos >= c->len || c->p[c->pos] != ':') {
-				perr(c, (int) c->pos, "expected ':'");
-				return NULL;
-			}
-			c->pos++;
-			val = parse_json(c);
-			if (val == NULL)
-				return NULL;
-			kcopy = (char *) malloc(key->n + 1);
-			if (kcopy == NULL) {
-				perr(c, key->off, "out of memory");
-				return NULL;
-			}
-			memcpy(kcopy, key->s, key->n + 1);
-			if (vpush(c, n, val, kcopy) != 0) {
-				free(kcopy);
-				return NULL;
-			}
-			skip_ws(c, 0);
-			if (c->pos < c->len && c->p[c->pos] == ',') {
-				c->pos++;
-				continue;
-			}
-			if (c->pos < c->len && c->p[c->pos] == '}') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			perr(c, (int) c->pos, "expected ',' or '}'");
-			return NULL;
-		}
-	}
-	case '[': {
-		if (++c->depth > MAX_DEPTH) {
-			perr(c, start, "JSON nests too deeply");
-			return NULL;
-		}
-		n = vnew(c, V_LIST, start);
-		if (n == NULL)
-			return NULL;
-		c->pos++;
-		skip_ws(c, 0);
-		if (c->pos < c->len && c->p[c->pos] == ']') {
-			c->pos++;
-			c->depth--;
-			return n;
-		}
-		for (;;) {
-			struct vnode *val = parse_json(c);
-			if (val == NULL || vpush(c, n, val, NULL) != 0)
-				return NULL;
-			skip_ws(c, 0);
-			if (c->pos < c->len && c->p[c->pos] == ',') {
-				c->pos++;
-				continue;
-			}
-			if (c->pos < c->len && c->p[c->pos] == ']') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			perr(c, (int) c->pos, "expected ',' or ']'");
-			return NULL;
-		}
-	}
-	case '"':
-		return parse_string(c, 1);
-	case 't':
-	case 'f':
-	case 'n': {
-		static const char *const lit[] = {"true", "false", "null"};
-		int k;
-		for (k = 0; k < 3; k++) {
-			size_t l = strlen(lit[k]);
-			if (c->p[c->pos] == lit[k][0] && c->len - c->pos >= l &&
-			    memcmp(c->p + c->pos, lit[k], l) == 0) {
-				c->pos += l;
-				n = token_node(c, k == 2 ? V_NULL : V_BOOL, start, c->pos);
-				return n;
-			}
-		}
-		perr(c, start, "bad JSON literal");
-		return NULL;
-	}
-	default:
-		if (c->p[c->pos] == '-' || (c->p[c->pos] >= '0' && c->p[c->pos] <= '9')) {
-			const char *dig;
-			while (c->pos < c->len && (strchr("+-.eE", c->p[c->pos]) ||
-			       (c->p[c->pos] >= '0' && c->p[c->pos] <= '9')))
-				c->pos++;
-			/* A second digit after a leading 0 rejects the JSON number. */
-			dig = c->p + start;
-			if (*dig == '-')
-				dig++;
-			if ((size_t) (dig - c->p) + 1 < c->pos && *dig == '0' &&
-			    dig[1] >= '0' && dig[1] <= '9') {
-				perr(c, (int) (dig - c->p), "unexpected character in JSON");
-				return NULL;
-			}
-			return token_node(c, V_NUM, start, c->pos);
-		}
-		perr(c, start, "unexpected character in JSON");
-		return NULL;
-	}
-}
-
-/* The schema language's struct literal. */
 static int is_ident_char(int ch)
 {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
@@ -4867,199 +4536,6 @@ static int text_int_mag(const char *s, int *neg, unsigned long long *mag)
 	if (end == s || *end != '\0' || errno == ERANGE)
 		return -1;
 	return 0;
-}
-
-static struct vnode *parse_text(struct pctx *c)
-{
-	struct vnode *n;
-	int start;
-	char ch;
-
-	skip_ws(c, 1);
-	if (c->pos >= c->len) {
-		perr(c, (int) c->pos, "unexpected end of input");
-		return NULL;
-	}
-	start = (int) c->pos;
-	ch = c->p[c->pos];
-	if (ch == '(') {
-		if (++c->depth > MAX_DEPTH) {
-			perr(c, start, "value nests too deeply");
-			return NULL;
-		}
-		n = vnew(c, V_OBJ, start);
-		if (n == NULL)
-			return NULL;
-		c->pos++;
-		for (;;) {
-			struct vnode *val;
-			char *key;
-			size_t ks;
-			skip_ws(c, 1);
-			if (c->pos < c->len && c->p[c->pos] == ')') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			ks = c->pos;
-			while (c->pos < c->len && is_ident_char(c->p[c->pos]))
-				c->pos++;
-			if (c->pos == ks) {
-				perr(c, (int) c->pos, "expected a field name");
-				return NULL;
-			}
-			key = (char *) malloc(c->pos - ks + 1);
-			if (key == NULL) {
-				perr(c, (int) ks, "out of memory");
-				return NULL;
-			}
-			memcpy(key, c->p + ks, c->pos - ks);
-			key[c->pos - ks] = '\0';
-			skip_ws(c, 1);
-			if (c->pos >= c->len || c->p[c->pos] != '=') {
-				free(key);
-				perr(c, (int) c->pos, "expected '='");
-				return NULL;
-			}
-			c->pos++;
-			val = parse_text(c);
-			if (val == NULL || vpush(c, n, val, key) != 0) {
-				free(key);
-				return NULL;
-			}
-			skip_ws(c, 1);
-			if (c->pos < c->len && c->p[c->pos] == ',') {
-				c->pos++;
-				continue;
-			}
-			if (c->pos < c->len && c->p[c->pos] == ')') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			perr(c, (int) c->pos, "expected ',' or ')'");
-			return NULL;
-		}
-	}
-	if (ch == '[') {
-		if (++c->depth > MAX_DEPTH) {
-			perr(c, start, "value nests too deeply");
-			return NULL;
-		}
-		n = vnew(c, V_LIST, start);
-		if (n == NULL)
-			return NULL;
-		c->pos++;
-		for (;;) {
-			struct vnode *val;
-			skip_ws(c, 1);
-			if (c->pos < c->len && c->p[c->pos] == ']') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			val = parse_text(c);
-			if (val == NULL || vpush(c, n, val, NULL) != 0)
-				return NULL;
-			skip_ws(c, 1);
-			if (c->pos < c->len && c->p[c->pos] == ',') {
-				c->pos++;
-				continue;
-			}
-			if (c->pos < c->len && c->p[c->pos] == ']') {
-				c->pos++;
-				c->depth--;
-				return n;
-			}
-			perr(c, (int) c->pos, "expected ',' or ']'");
-			return NULL;
-		}
-	}
-	if (ch == '"')
-		return parse_string(c, 0);
-	if (ch == '0' && c->pos + 2 < c->len && (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
-	    c->p[c->pos + 2] == '"') {
-		/* 0x"de ad be ef": bytes as hex pairs. */
-		char *out;
-		size_t o = 0;
-		c->pos += 3;
-		out = (char *) malloc(c->len - c->pos + 1);
-		if (out == NULL) {
-			perr(c, start, "out of memory");
-			return NULL;
-		}
-		while (c->pos < c->len && c->p[c->pos] != '"') {
-			int hi, lo;
-			if (c->p[c->pos] == ' ' || c->p[c->pos] == '\t' || c->p[c->pos] == '\n') {
-				c->pos++;
-				continue;
-			}
-			hi = hexval(c->p[c->pos]);
-			lo = c->pos + 1 < c->len ? hexval(c->p[c->pos + 1]) : -1;
-			if (hi < 0 || lo < 0) {
-				free(out);
-				perr(c, (int) c->pos, "bad hex data literal");
-				return NULL;
-			}
-			out[o++] = (char) (hi * 16 + lo);
-			c->pos += 2;
-		}
-		if (c->pos >= c->len) {
-			free(out);
-			perr(c, start, "unterminated data literal");
-			return NULL;
-		}
-		c->pos++;
-		n = vnew(c, V_STR, start);
-		if (n == NULL) {
-			free(out);
-			return NULL;
-		}
-		out[o] = '\0';
-		n->s = out;
-		n->n = o;
-		n->blob = 1;
-		return n;
-	}
-	if (ch == '-' || (ch >= '0' && ch <= '9')) {
-		size_t dig, end = 0;
-		int letter;
-
-		/* "-inf" is one name. A leading + fails. */
-		if (ch == '-') {
-			letter = c->pos + 1 < c->len &&
-			         (((c->p[c->pos + 1] >= 'a' && c->p[c->pos + 1] <= 'z') ||
-			           (c->p[c->pos + 1] >= 'A' && c->p[c->pos + 1] <= 'Z') ||
-			           c->p[c->pos + 1] == '_'));
-			if (letter) {
-				c->pos++;
-				while (c->pos < c->len && is_ident_char(c->p[c->pos]))
-					c->pos++;
-				return token_node(c, V_IDENT, start, c->pos);
-			}
-			if (c->pos + 1 >= c->len || c->p[c->pos + 1] < '0' || c->p[c->pos + 1] > '9') {
-				perr(c, start, "unexpected character");
-				return NULL;
-			}
-			dig = c->pos + 1;
-		} else {
-			dig = c->pos;
-		}
-		if (!match_integer(c->p, c->len, dig, &end) &&
-		    !match_float(c->p, c->len, dig, &end)) {
-			perr(c, start, "unexpected character");
-			return NULL;
-		}
-		c->pos = end;
-		return token_node(c, V_NUM, start, c->pos);
-	}
-	if (is_ident_char(ch)) {
-		while (c->pos < c->len && is_ident_char(c->p[c->pos]))
-			c->pos++;
-		return token_node(c, V_IDENT, start, c->pos);
-	}
-	perr(c, start, "unexpected character");
-	return NULL;
 }
 
 /* --- building a message from the tree ---------------------------------- */
@@ -6173,14 +5649,1671 @@ static int fill_struct(struct bctx *b, const struct capn_dyn_struct *s,
 	return 0;
 }
 
+/* Decode writes each value into the segment. A list's length is fixed, so
+ * the elements are counted with no allocation, the list is created, and
+ * each element is stored before the next one is read. Union values that
+ * arrive before their tag keep a byte span in the input, not a tree. */
+
+struct sbuf {
+	char *p;
+	size_t n;
+	size_t cap;
+	char stk[128];
+	int heap;
+};
+
+struct leaf {
+	struct vnode v;
+	struct sbuf buf;
+};
+
+struct jhold {
+	char *key;
+	size_t begin;
+	size_t end;
+};
+
+static int berr_off(struct bctx *b, int off, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (b->failed)
+		return -1;
+	b->failed = 1;
+	if (b->err) {
+		va_start(ap, fmt);
+		vsnprintf(b->err->message, sizeof b->err->message, fmt, ap);
+		va_end(ap);
+		b->err->offset = off;
+	}
+	return -1;
+}
+
+static int peek_ch(struct pctx *c, int comments, int *off)
+{
+	skip_ws(c, comments);
+	if (off)
+		*off = (int) c->pos;
+	if (c->pos >= c->len)
+		return -1;
+	return (unsigned char) c->p[c->pos];
+}
+
+static void sbuf_init(struct sbuf *b)
+{
+	b->p = b->stk;
+	b->n = 0;
+	b->cap = sizeof b->stk;
+	b->heap = 0;
+	b->stk[0] = '\0';
+}
+
+static void sbuf_free(struct sbuf *b)
+{
+	if (b->heap)
+		free(b->p);
+	b->p = b->stk;
+	b->n = 0;
+	b->cap = sizeof b->stk;
+	b->heap = 0;
+}
+
+static int sbuf_room(struct sbuf *b, size_t n)
+{
+	char *p;
+
+	if (n <= b->cap)
+		return 0;
+	p = (char *) malloc(n);
+	if (p == NULL)
+		return -1;
+	if (b->n)
+		memcpy(p, b->p, b->n);
+	if (b->heap)
+		free(b->p);
+	b->p = p;
+	b->cap = n;
+	b->heap = 1;
+	return 0;
+}
+
+static int sbuf_copy(struct sbuf *b, const char *s, size_t n)
+{
+	if (sbuf_room(b, n + 1))
+		return -1;
+	if (n)
+		memcpy(b->p, s, n);
+	b->p[n] = '\0';
+	b->n = n;
+	return 0;
+}
+
+static char lit_empty[] = "";
+static char lit_true[] = "true";
+static char lit_false[] = "false";
+static char lit_null[] = "null";
+
+static void leaf_init(struct leaf *L)
+{
+	memset(L, 0, sizeof *L);
+	sbuf_init(&L->buf);
+	L->v.s = lit_empty;
+}
+
+static void leaf_bind(struct leaf *L)
+{
+	L->v.s = L->buf.p;
+	L->v.n = L->buf.n;
+}
+
+static void leaf_free(struct leaf *L)
+{
+	sbuf_free(&L->buf);
+}
+
+static int put_byte(char *dest, size_t *o, int ch)
+{
+	if (dest)
+		dest[*o] = (char) ch;
+	(*o)++;
+	return 0;
+}
+
+/* Quoted string. dest NULL counts decoded bytes. A non-NULL dest receives
+ * those bytes and, when term is set, a trailing NUL. */
+static int scan_string(struct pctx *c, int json, char *dest, size_t *nout, int term)
+{
+	int start = (int) c->pos;
+	size_t o = 0;
+
+	if (c->pos >= c->len || c->p[c->pos] != '"')
+		return perr(c, start, "unterminated string");
+	c->pos++;
+	while (c->pos < c->len && c->p[c->pos] != '"') {
+		unsigned char ch = (unsigned char) c->p[c->pos++];
+		char tmp[4];
+		size_t tn;
+		unsigned long cp;
+		int k;
+
+		if (ch != '\\') {
+			if (json && ch < 0x20)
+				return perr(c, (int) c->pos - 1, "control character in string");
+			put_byte(dest, &o, ch);
+			continue;
+		}
+		if (c->pos >= c->len)
+			break;
+		ch = (unsigned char) c->p[c->pos++];
+		switch (ch) {
+		case '"': put_byte(dest, &o, '"'); break;
+		case '\\': put_byte(dest, &o, '\\'); break;
+		case 'b': put_byte(dest, &o, '\b'); break;
+		case 'f': put_byte(dest, &o, '\f'); break;
+		case 'n': put_byte(dest, &o, '\n'); break;
+		case 'r': put_byte(dest, &o, '\r'); break;
+		case 't': put_byte(dest, &o, '\t'); break;
+		case '/':
+			if (!json)
+				goto bad;
+			put_byte(dest, &o, '/');
+			break;
+		case '\'':
+			if (json)
+				goto bad;
+			put_byte(dest, &o, '\'');
+			break;
+		case 'a':
+			if (json)
+				goto bad;
+			put_byte(dest, &o, '\a');
+			break;
+		case 'v':
+			if (json)
+				goto bad;
+			put_byte(dest, &o, '\v');
+			break;
+		case 'u':
+			if (!json)
+				goto bad;
+			cp = 0;
+			for (k = 0; k < 4; k++) {
+				int hv = c->pos < c->len ? hexval(c->p[c->pos]) : -1;
+				if (hv < 0)
+					goto bad;
+				cp = cp * 16 + (unsigned long) hv;
+				c->pos++;
+			}
+			tn = 0;
+			append_utf8(tmp, &tn, cp);
+			if (dest)
+				memcpy(dest + o, tmp, tn);
+			o += tn;
+			break;
+		case 'x': {
+			int hv, v = 0;
+			if (json)
+				goto bad;
+			for (k = 0; k < 2 && c->pos < c->len && (hv = hexval(c->p[c->pos])) >= 0; k++) {
+				v = v * 16 + hv;
+				c->pos++;
+			}
+			if (k == 0)
+				goto bad;
+			put_byte(dest, &o, v);
+			break;
+		}
+		default:
+			if (!json && ch >= '0' && ch <= '7') {
+				int v = ch - '0';
+				for (k = 0; k < 2 && c->pos < c->len && c->p[c->pos] >= '0' && c->p[c->pos] <= '7'; k++)
+					v = v * 8 + (c->p[c->pos++] - '0');
+				put_byte(dest, &o, v);
+				break;
+			}
+			goto bad;
+		}
+		continue;
+	bad:
+		return perr(c, (int) c->pos - 1, "bad escape in string");
+	}
+	if (c->pos >= c->len)
+		return perr(c, start, "unterminated string");
+	c->pos++;
+	if (dest && term)
+		dest[o] = '\0';
+	if (nout)
+		*nout = o;
+	return 0;
+}
+
+static int scan_hex_blob(struct pctx *c, uint8_t *dest, size_t *nout)
+{
+	int start = (int) c->pos;
+	size_t o = 0;
+
+	if (!(c->pos + 2 < c->len && c->p[c->pos] == '0' &&
+	      (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
+	      c->p[c->pos + 2] == '"'))
+		return perr(c, start, "bad hex data literal");
+	c->pos += 3;
+	while (c->pos < c->len && c->p[c->pos] != '"') {
+		int hi, lo;
+		if (c->p[c->pos] == ' ' || c->p[c->pos] == '\t' || c->p[c->pos] == '\n') {
+			c->pos++;
+			continue;
+		}
+		hi = hexval(c->p[c->pos]);
+		lo = c->pos + 1 < c->len ? hexval(c->p[c->pos + 1]) : -1;
+		if (hi < 0 || lo < 0)
+			return perr(c, (int) c->pos, "bad hex data literal");
+		if (dest)
+			dest[o] = (uint8_t) (hi * 16 + lo);
+		o++;
+		c->pos += 2;
+	}
+	if (c->pos >= c->len)
+		return perr(c, start, "unterminated data literal");
+	c->pos++;
+	if (nout)
+		*nout = o;
+	return 0;
+}
+
+static int json_scan_number(struct pctx *c)
+{
+	int start = (int) c->pos;
+	const char *dig;
+
+	while (c->pos < c->len && (strchr("+-.eE", c->p[c->pos]) ||
+	       (c->p[c->pos] >= '0' && c->p[c->pos] <= '9')))
+		c->pos++;
+	dig = c->p + start;
+	if (*dig == '-')
+		dig++;
+	if ((size_t) (dig - c->p) + 1 < c->pos && *dig == '0' &&
+	    dig[1] >= '0' && dig[1] <= '9')
+		return perr(c, (int) (dig - c->p), "unexpected character in JSON");
+	return 0;
+}
+
+/* 0 is a number, 1 is an identifier. The slice is the input spelling. */
+static int scan_text_word(struct pctx *c, int *kind, size_t *from, size_t *to)
+{
+	int start = (int) c->pos;
+	char ch;
+	size_t dig, end = 0;
+
+	if (c->pos >= c->len)
+		return perr(c, (int) c->pos, "unexpected end of input");
+	ch = c->p[c->pos];
+	if (ch == '-' || (ch >= '0' && ch <= '9')) {
+		int letter;
+		if (ch == '-') {
+			letter = c->pos + 1 < c->len &&
+			         (((c->p[c->pos + 1] >= 'a' && c->p[c->pos + 1] <= 'z') ||
+			           (c->p[c->pos + 1] >= 'A' && c->p[c->pos + 1] <= 'Z') ||
+			           c->p[c->pos + 1] == '_'));
+			if (letter) {
+				c->pos++;
+				while (c->pos < c->len && is_ident_char(c->p[c->pos]))
+					c->pos++;
+				*kind = 1;
+				*from = (size_t) start;
+				*to = c->pos;
+				return 0;
+			}
+			if (c->pos + 1 >= c->len || c->p[c->pos + 1] < '0' || c->p[c->pos + 1] > '9')
+				return perr(c, start, "unexpected character");
+			dig = c->pos + 1;
+		} else {
+			dig = c->pos;
+		}
+		if (!match_integer(c->p, c->len, dig, &end) &&
+		    !match_float(c->p, c->len, dig, &end))
+			return perr(c, start, "unexpected character");
+		c->pos = end;
+		*kind = 0;
+		*from = (size_t) start;
+		*to = c->pos;
+		return 0;
+	}
+	if (is_ident_char(ch)) {
+		while (c->pos < c->len && is_ident_char(c->p[c->pos]))
+			c->pos++;
+		*kind = 1;
+		*from = (size_t) start;
+		*to = c->pos;
+		return 0;
+	}
+	return perr(c, start, "unexpected character");
+}
+
+static int skip_json_value(struct pctx *c);
+static int skip_text_value(struct pctx *c);
+
+static int skip_json_value(struct pctx *c)
+{
+	int start, ch;
+
+	skip_ws(c, 0);
+	if (c->pos >= c->len)
+		return perr(c, (int) c->pos, "unexpected end of JSON");
+	start = (int) c->pos;
+	ch = (unsigned char) c->p[c->pos];
+	if (ch == '{') {
+		if (++c->depth > MAX_DEPTH)
+			return perr(c, start, "JSON nests too deeply");
+		c->pos++;
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == '}') {
+			c->pos++;
+			c->depth--;
+			return 0;
+		}
+		for (;;) {
+			skip_ws(c, 0);
+			if (c->pos >= c->len || c->p[c->pos] != '"')
+				return perr(c, (int) c->pos, "expected a string key");
+			if (scan_string(c, 1, NULL, NULL, 0))
+				return -1;
+			skip_ws(c, 0);
+			if (c->pos >= c->len || c->p[c->pos] != ':')
+				return perr(c, (int) c->pos, "expected ':'");
+			c->pos++;
+			if (skip_json_value(c))
+				return -1;
+			skip_ws(c, 0);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == '}') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			return perr(c, (int) c->pos, "expected ',' or '}'");
+		}
+	}
+	if (ch == '[') {
+		if (++c->depth > MAX_DEPTH)
+			return perr(c, start, "JSON nests too deeply");
+		c->pos++;
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			c->depth--;
+			return 0;
+		}
+		for (;;) {
+			if (skip_json_value(c))
+				return -1;
+			skip_ws(c, 0);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	}
+	if (ch == '"')
+		return scan_string(c, 1, NULL, NULL, 0);
+	if (ch == 't' || ch == 'f' || ch == 'n') {
+		static const char *const lit[] = {"true", "false", "null"};
+		int k;
+		for (k = 0; k < 3; k++) {
+			size_t l = strlen(lit[k]);
+			if (c->p[c->pos] == lit[k][0] && c->len - c->pos >= l &&
+			    memcmp(c->p + c->pos, lit[k], l) == 0) {
+				c->pos += l;
+				return 0;
+			}
+		}
+		return perr(c, start, "bad JSON literal");
+	}
+	if (ch == '-' || (ch >= '0' && ch <= '9'))
+		return json_scan_number(c);
+	return perr(c, start, "unexpected character in JSON");
+}
+
+static int text_blob_at(const struct pctx *c)
+{
+	return c->pos + 2 < c->len && c->p[c->pos] == '0' &&
+	       (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
+	       c->p[c->pos + 2] == '"';
+}
+
+static int skip_text_value(struct pctx *c)
+{
+	int start, ch;
+
+	skip_ws(c, 1);
+	if (c->pos >= c->len)
+		return perr(c, (int) c->pos, "unexpected end of input");
+	start = (int) c->pos;
+	ch = (unsigned char) c->p[c->pos];
+	if (ch == '(') {
+		if (++c->depth > MAX_DEPTH)
+			return perr(c, start, "value nests too deeply");
+		c->pos++;
+		for (;;) {
+			size_t ks;
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ')') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			ks = c->pos;
+			while (c->pos < c->len && is_ident_char(c->p[c->pos]))
+				c->pos++;
+			if (c->pos == ks)
+				return perr(c, (int) c->pos, "expected a field name");
+			skip_ws(c, 1);
+			if (c->pos >= c->len || c->p[c->pos] != '=')
+				return perr(c, (int) c->pos, "expected '='");
+			c->pos++;
+			if (skip_text_value(c))
+				return -1;
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ')') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ')'");
+		}
+	}
+	if (ch == '[') {
+		if (++c->depth > MAX_DEPTH)
+			return perr(c, start, "value nests too deeply");
+		c->pos++;
+		for (;;) {
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			if (skip_text_value(c))
+				return -1;
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				c->depth--;
+				return 0;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	}
+	if (ch == '"')
+		return scan_string(c, 0, NULL, NULL, 0);
+	if (text_blob_at(c))
+		return scan_hex_blob(c, NULL, NULL);
+	{
+		int kind;
+		size_t a, b;
+		return scan_text_word(c, &kind, &a, &b);
+	}
+}
+
+static int syntax_scan(struct pctx *c, int json)
+{
+	size_t save = c->pos;
+	int depth = c->depth;
+	int rc = json ? skip_json_value(c) : skip_text_value(c);
+
+	if (rc == 0) {
+		skip_ws(c, !json);
+		if (c->pos != c->len)
+			rc = perr(c, (int) c->pos, "trailing characters after the value");
+	}
+	if (rc == 0) {
+		c->pos = save;
+		c->depth = depth;
+	}
+	return rc;
+}
+
+static int json_lit(struct pctx *c, int *which)
+{
+	static const char *const lit[] = {"true", "false", "null"};
+	int start = (int) c->pos;
+	int k;
+
+	for (k = 0; k < 3; k++) {
+		size_t l = strlen(lit[k]);
+		if (c->p[c->pos] == lit[k][0] && c->len - c->pos >= l &&
+		    memcmp(c->p + c->pos, lit[k], l) == 0) {
+			c->pos += l;
+			*which = k;
+			return 0;
+		}
+	}
+	return perr(c, start, "bad JSON literal");
+}
+
+static int read_atom(struct bctx *b, struct pctx *c, struct leaf *L)
+{
+	int start, ch, kind, which = 0;
+	size_t a, z, n = 0;
+
+	leaf_init(L);
+	skip_ws(c, !b->json);
+	if (c->pos >= c->len) {
+		if (b->json)
+			return perr(c, (int) c->pos, "unexpected end of JSON");
+		return perr(c, (int) c->pos, "unexpected end of input");
+	}
+	start = (int) c->pos;
+	ch = (unsigned char) c->p[c->pos];
+	L->v.off = start;
+	if (b->json) {
+		if (ch == '"') {
+			size_t save = c->pos;
+			if (scan_string(c, 1, NULL, &n, 0))
+				goto fail;
+			if (sbuf_room(&L->buf, n + 1)) {
+				perr(c, start, "out of memory");
+				goto fail;
+			}
+			c->pos = save;
+			if (scan_string(c, 1, L->buf.p, &n, 1))
+				goto fail;
+			L->buf.n = n;
+			L->v.kind = V_STR;
+			leaf_bind(L);
+			return 0;
+		}
+		if (ch == 't' || ch == 'f' || ch == 'n') {
+			if (json_lit(c, &which))
+				goto fail;
+			L->v.kind = which == 2 ? V_NULL : V_BOOL;
+			L->v.s = which == 0 ? lit_true : which == 1 ? lit_false : lit_null;
+			L->v.n = strlen(L->v.s);
+			return 0;
+		}
+		if (ch == '-' || (ch >= '0' && ch <= '9')) {
+			size_t save = c->pos;
+			if (json_scan_number(c))
+				goto fail;
+			if (sbuf_copy(&L->buf, c->p + save, c->pos - save)) {
+				perr(c, start, "out of memory");
+				goto fail;
+			}
+			L->v.kind = V_NUM;
+			leaf_bind(L);
+			return 0;
+		}
+		perr(c, start, "unexpected character in JSON");
+		goto fail;
+	}
+	if (ch == '"') {
+		size_t save = c->pos;
+		if (scan_string(c, 0, NULL, &n, 0))
+			goto fail;
+		if (sbuf_room(&L->buf, n + 1)) {
+			perr(c, start, "out of memory");
+			goto fail;
+		}
+		c->pos = save;
+		if (scan_string(c, 0, L->buf.p, &n, 1))
+			goto fail;
+		L->buf.n = n;
+		L->v.kind = V_STR;
+		leaf_bind(L);
+		return 0;
+	}
+	if (text_blob_at(c)) {
+		size_t save = c->pos;
+		if (scan_hex_blob(c, NULL, &n))
+			goto fail;
+		if (sbuf_room(&L->buf, n + 1)) {
+			perr(c, start, "out of memory");
+			goto fail;
+		}
+		c->pos = save;
+		if (scan_hex_blob(c, (uint8_t *) L->buf.p, &n))
+			goto fail;
+		L->buf.n = n;
+		if (n < L->buf.cap)
+			L->buf.p[n] = '\0';
+		L->v.kind = V_STR;
+		L->v.blob = 1;
+		leaf_bind(L);
+		return 0;
+	}
+	if (scan_text_word(c, &kind, &a, &z))
+		goto fail;
+	if (sbuf_copy(&L->buf, c->p + a, z - a)) {
+		perr(c, start, "out of memory");
+		goto fail;
+	}
+	L->v.kind = kind ? V_IDENT : V_NUM;
+	leaf_bind(L);
+	return 0;
+fail:
+	leaf_free(L);
+	return -1;
+}
+
+static int container_ch(int json, int ch)
+{
+	if (ch < 0)
+		return 0;
+	if (json)
+		return ch == '{' || ch == '[';
+	return ch == '(' || ch == '[';
+}
+
+static int take_json_null(struct pctx *c)
+{
+	skip_ws(c, 0);
+	if (c->len - c->pos >= 4 && memcmp(c->p + c->pos, "null", 4) == 0) {
+		c->pos += 4;
+		return 1;
+	}
+	return 0;
+}
+
+static const char *scalar_what(int kind)
+{
+	switch (kind) {
+	case CAPN_DYN_BOOL:
+		return "expected true or false";
+	case CAPN_DYN_FLOAT32:
+	case CAPN_DYN_FLOAT64:
+		return "expected a number";
+	case CAPN_DYN_ENUM:
+		return "expected an enumerant name";
+	default:
+		return "expected an integer";
+	}
+}
+
+static int skip_current(struct pctx *c, int json)
+{
+	return json ? skip_json_value(c) : skip_text_value(c);
+}
+
+/* Text or data bytes land in the segment. A text value keeps the NUL. */
+static int store_decoded(struct bctx *b, struct pctx *c, int json, int blob,
+                         struct capn_segment *seg, int with_nul, capn_ptr *out,
+                         int off, const char *oom_msg)
+{
+	size_t save, n = 0;
+	capn_list8 l;
+	int rc;
+
+	save = c->pos;
+	if (blob)
+		rc = scan_hex_blob(c, NULL, &n);
+	else
+		rc = scan_string(c, json, NULL, &n, 0);
+	if (rc)
+		return -1;
+	if (with_nul) {
+		if (n > (size_t) INT_MAX)
+			return berr_off(b, off, "text too long");
+	} else if (n > 0x1fffffffu) {
+		return berr_off(b, off, "data too long");
+	}
+	l = capn_new_list8(seg, (int) n + (with_nul ? 1 : 0));
+	if (l.p.type == CAPN_NULL || ((n + (with_nul ? 1 : 0)) > 0 && l.p.data == NULL))
+		return berr_off(b, off, "%s", oom_msg);
+	c->pos = save;
+	if (blob)
+		rc = scan_hex_blob(c, (uint8_t *) l.p.data, &n);
+	else if (n || !with_nul)
+		rc = scan_string(c, json, n ? l.p.data : NULL, &n, 0);
+	else
+		rc = scan_string(c, json, NULL, &n, 0);
+	if (rc)
+		return -1;
+	if (with_nul)
+		l.p.data[n] = '\0';
+	*out = l.p;
+	return 0;
+}
+
+static int store_text_slot(struct bctx *b, struct pctx *c, capn_ptr container, int slot)
+{
+	int ch, off;
+	capn_ptr p;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (ch == '"') {
+		if (store_decoded(b, c, b->json, 0, container.seg, 1, &p, off,
+		                  "could not store text"))
+			return -1;
+		if (capn_setp(container, slot, p))
+			return berr_off(b, off, "could not store text");
+		return 0;
+	}
+	if (b->json && take_json_null(c))
+		return berr_off(b, off, "expected text");
+	if (skip_current(c, b->json))
+		return -1;
+	return berr_off(b, off, "expected text");
+}
+
+static int stream_list(struct bctx *b, struct pctx *c, struct capn_segment *seg,
+                       const struct capn_dyn_type *lt, const struct frame *fr,
+                       capn_ptr *out);
+static int stream_one(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                      const struct frame *fr, capn_ptr st, int nested);
+
+static int stream_data_array(struct bctx *b, struct pctx *c, struct capn_segment *seg,
+                             capn_ptr *out, int off)
+{
+	size_t save;
+	int cnt = 0, i, start_depth;
+	capn_list8 l;
+	struct capn_dyn_type t;
+
+	if (++c->depth > MAX_DEPTH)
+		return perr(c, off, "JSON nests too deeply");
+	c->pos++;
+	save = c->pos;
+	start_depth = c->depth;
+	c->pos = save;
+	{
+		int n = 0;
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			cnt = 0;
+		} else {
+			for (;;) {
+				if (skip_json_value(c))
+					return -1;
+				if (n == INT_MAX)
+					return perr(c, off, "out of memory");
+				n++;
+				skip_ws(c, 0);
+				if (c->pos < c->len && c->p[c->pos] == ',') {
+					c->pos++;
+					continue;
+				}
+				if (c->pos < c->len && c->p[c->pos] == ']') {
+					c->pos++;
+					cnt = n;
+					break;
+				}
+				return perr(c, (int) c->pos, "expected ',' or ']'");
+			}
+		}
+	}
+	c->pos = save;
+	c->depth = start_depth;
+	l = capn_new_list8(seg, cnt);
+	if (l.p.type == CAPN_NULL || (cnt > 0 && l.p.data == NULL)) {
+		c->depth--;
+		return berr_off(b, off, "out of memory");
+	}
+	memset(&t, 0, sizeof t);
+	t.kind = CAPN_DYN_UINT8;
+	i = 0;
+	skip_ws(c, 0);
+	if (c->pos < c->len && c->p[c->pos] == ']') {
+		c->pos++;
+	} else {
+		for (;;) {
+			struct leaf L;
+			uint64_t bits = 0;
+			int ch = peek_ch(c, 0, NULL);
+			if (container_ch(1, ch)) {
+				if (skip_json_value(c))
+					return -1;
+				return berr_off(b, off, "expected an integer");
+			}
+			if (read_atom(b, c, &L))
+				return -1;
+			if (parse_scalar(b, &t, &L.v, &bits)) {
+				leaf_free(&L);
+				return -1;
+			}
+			leaf_free(&L);
+			capn_set8(l, i, (uint8_t) bits);
+			i++;
+			skip_ws(c, 0);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				break;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	}
+	c->depth--;
+	*out = l.p;
+	(void) i;
+	(void) cnt;
+	return 0;
+}
+
+static int stream_data_value(struct bctx *b, struct pctx *c, const struct capn_dyn_field *f,
+                             struct capn_segment *seg, capn_ptr *out)
+{
+	int ch, off;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (b->json && take_json_null(c))
+		return berr_off(b, off, "expected data");
+	if (b->json && f != NULL && f->json_data != 0) {
+		struct leaf L;
+		int rc;
+		if (ch != '"') {
+			if (skip_current(c, 1))
+				return -1;
+			return berr_off(b, off, "expected a string for %s", f->name);
+		}
+		if (read_atom(b, c, &L))
+			return -1;
+		rc = 0;
+		{
+			uint8_t *raw = NULL;
+			int rn = 0;
+			capn_list8 l;
+			if (f->json_data == 1) {
+				if (decode_base64(L.v.s, L.v.n, &raw, &rn) != 0)
+					rc = berr_off(b, off, "invalid base64");
+			} else if (decode_hex(L.v.s, L.v.n, &raw, &rn) != 0) {
+				rc = berr_off(b, off, "invalid hex");
+			}
+			if (rc == 0) {
+				l = capn_new_list8(seg, rn);
+				if (l.p.type == CAPN_NULL || (rn > 0 && l.p.data == NULL)) {
+					free(raw);
+					rc = berr_off(b, off, "out of memory");
+				} else {
+					if (rn)
+						memcpy(l.p.data, raw, (size_t) rn);
+					free(raw);
+					*out = l.p;
+				}
+			} else {
+				free(raw);
+			}
+		}
+		leaf_free(&L);
+		return rc;
+	}
+	if (!b->json && (ch == '"' || text_blob_at(c)))
+		return store_decoded(b, c, 0, text_blob_at(c), seg, 0, out, off, "out of memory");
+	if (b->json && ch == '[')
+		return stream_data_array(b, c, seg, out, off);
+	if (skip_current(c, b->json))
+		return -1;
+	return berr_off(b, off, "expected data");
+}
+
+static int read_scalar_bits(struct bctx *b, struct pctx *c, const struct capn_dyn_type *t,
+                            uint64_t *bits)
+{
+	int ch, off;
+	struct leaf L;
+	int rc;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (t->kind == CAPN_DYN_ENUM && enum_bad(t->en))
+		return berr_off(b, off, "malformed enum descriptor");
+	if (container_ch(b->json, ch)) {
+		if (skip_current(c, b->json))
+			return -1;
+		return berr_off(b, off, "%s", scalar_what(t->kind));
+	}
+	if (read_atom(b, c, &L))
+		return -1;
+	rc = parse_scalar(b, t, &L.v, bits);
+	leaf_free(&L);
+	return rc;
+}
+
+static int stream_elem(struct bctx *b, struct pctx *c, const struct capn_dyn_type *et,
+                       const struct frame *efr, struct capn_segment *seg, capn_ptr list, int i)
+{
+	uint64_t bits = 0;
+
+	switch (et->kind) {
+	case CAPN_DYN_VOID:
+		return skip_current(c, b->json);
+	case CAPN_DYN_BOOL: {
+		capn_list1 l;
+		l.p = list;
+		if (read_scalar_bits(b, c, et, &bits))
+			return -1;
+		capn_set1(l, i, (int) bits);
+		return 0;
+	}
+	case CAPN_DYN_INT8:
+	case CAPN_DYN_UINT8: {
+		capn_list8 l;
+		l.p = list;
+		if (read_scalar_bits(b, c, et, &bits))
+			return -1;
+		capn_set8(l, i, (uint8_t) bits);
+		return 0;
+	}
+	case CAPN_DYN_INT16:
+	case CAPN_DYN_UINT16:
+	case CAPN_DYN_ENUM: {
+		capn_list16 l;
+		l.p = list;
+		if (read_scalar_bits(b, c, et, &bits))
+			return -1;
+		capn_set16(l, i, (uint16_t) bits);
+		return 0;
+	}
+	case CAPN_DYN_INT32:
+	case CAPN_DYN_UINT32:
+	case CAPN_DYN_FLOAT32: {
+		capn_list32 l;
+		l.p = list;
+		if (read_scalar_bits(b, c, et, &bits))
+			return -1;
+		capn_set32(l, i, (uint32_t) bits);
+		return 0;
+	}
+	case CAPN_DYN_INT64:
+	case CAPN_DYN_UINT64:
+	case CAPN_DYN_FLOAT64: {
+		capn_list64 l;
+		l.p = list;
+		if (read_scalar_bits(b, c, et, &bits))
+			return -1;
+		capn_set64(l, i, bits);
+		return 0;
+	}
+	case CAPN_DYN_TEXT:
+		return store_text_slot(b, c, list, i);
+	case CAPN_DYN_DATA: {
+		capn_ptr d;
+		if (stream_data_value(b, c, NULL, seg, &d))
+			return -1;
+		return capn_setp(list, i, d) ? berr_off(b, (int) c->pos, "could not store data") : 0;
+	}
+	case CAPN_DYN_LIST: {
+		capn_ptr sub;
+		if (stream_list(b, c, seg, et, efr, &sub))
+			return -1;
+		return capn_setp(list, i, sub) ? berr_off(b, (int) c->pos, "could not store list") : 0;
+	}
+	case CAPN_DYN_STRUCT: {
+		struct frame nf;
+		capn_ptr elt;
+		if (et->st == NULL)
+			return berr_off(b, (int) c->pos, "list of a type without a descriptor");
+		elt = capn_getp(list, i, 0);
+		enter_struct(&nf, et, efr);
+		return stream_one(b, c, et->st, &nf, elt, 1);
+	}
+	default:
+		if (skip_current(c, b->json))
+			return -1;
+		return berr_off(b, (int) c->pos, "cannot build a list of this type");
+	}
+}
+
+static int count_list(struct pctx *c, int json, int *cnt)
+{
+	int n = 0;
+
+	if (json) {
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			*cnt = 0;
+			return 0;
+		}
+		for (;;) {
+			if (skip_json_value(c))
+				return -1;
+			if (n == INT_MAX)
+				return perr(c, (int) c->pos, "out of memory");
+			n++;
+			skip_ws(c, 0);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				*cnt = n;
+				return 0;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	}
+	for (;;) {
+		skip_ws(c, 1);
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			*cnt = n;
+			return 0;
+		}
+		if (skip_text_value(c))
+			return -1;
+		if (n == INT_MAX)
+			return perr(c, (int) c->pos, "out of memory");
+		n++;
+		skip_ws(c, 1);
+		if (c->pos < c->len && c->p[c->pos] == ',') {
+			c->pos++;
+			continue;
+		}
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			*cnt = n;
+			return 0;
+		}
+		return perr(c, (int) c->pos, "expected ',' or ']'");
+	}
+}
+
+static int fill_list(struct bctx *b, struct pctx *c, const struct capn_dyn_type *et,
+                     const struct frame *efr, struct capn_segment *seg, capn_ptr list, int cnt)
+{
+	int i = 0;
+	int json = b->json;
+
+	if (json) {
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == ']') {
+			c->pos++;
+			return i == cnt ? 0 : perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+		for (;;) {
+			if (i >= cnt)
+				return perr(c, (int) c->pos, "expected ',' or ']'");
+			if (stream_elem(b, c, et, efr, seg, list, i))
+				return -1;
+			i++;
+			skip_ws(c, 0);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				break;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	} else {
+		for (;;) {
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				break;
+			}
+			if (i >= cnt)
+				return perr(c, (int) c->pos, "expected ',' or ']'");
+			if (stream_elem(b, c, et, efr, seg, list, i))
+				return -1;
+			i++;
+			skip_ws(c, 1);
+			if (c->pos < c->len && c->p[c->pos] == ',') {
+				c->pos++;
+				continue;
+			}
+			if (c->pos < c->len && c->p[c->pos] == ']') {
+				c->pos++;
+				break;
+			}
+			return perr(c, (int) c->pos, "expected ',' or ']'");
+		}
+	}
+	if (i != cnt)
+		return perr(c, (int) c->pos, "expected ',' or ']'");
+	return 0;
+}
+
+static int stream_list(struct bctx *b, struct pctx *c, struct capn_segment *seg,
+                       const struct capn_dyn_type *lt, const struct frame *fr,
+                       capn_ptr *out)
+{
+	const struct frame *efr = fr;
+	const struct capn_dyn_type *et;
+	int ch, off, cnt = 0, depth_at;
+	size_t save;
+	capn_ptr list;
+	const char *deep = b->json ? "JSON nests too deeply" : "value nests too deeply";
+
+	ch = peek_ch(c, !b->json, &off);
+	if (b->json && take_json_null(c))
+		return berr_off(b, off, "expected a list");
+	if (ch != '[') {
+		if (skip_current(c, b->json))
+			return -1;
+		return berr_off(b, off, "expected a list");
+	}
+	if (++c->depth > MAX_DEPTH)
+		return perr(c, off, "%s", deep);
+	c->pos++;
+	save = c->pos;
+	depth_at = c->depth;
+	if (count_list(c, b->json, &cnt))
+		return -1;
+	c->pos = save;
+	c->depth = depth_at;
+	et = resolve(lt->elem, &efr);
+	switch (et->kind) {
+	case CAPN_DYN_VOID:
+		list = capn_new_list(seg, cnt, 0, 0);
+		break;
+	case CAPN_DYN_BOOL: {
+		capn_list1 l = capn_new_list1(seg, cnt);
+		list = l.p;
+		break;
+	}
+	case CAPN_DYN_INT8:
+	case CAPN_DYN_UINT8: {
+		capn_list8 l = capn_new_list8(seg, cnt);
+		list = l.p;
+		break;
+	}
+	case CAPN_DYN_INT16:
+	case CAPN_DYN_UINT16:
+	case CAPN_DYN_ENUM: {
+		capn_list16 l = capn_new_list16(seg, cnt);
+		list = l.p;
+		break;
+	}
+	case CAPN_DYN_INT32:
+	case CAPN_DYN_UINT32:
+	case CAPN_DYN_FLOAT32: {
+		capn_list32 l = capn_new_list32(seg, cnt);
+		list = l.p;
+		break;
+	}
+	case CAPN_DYN_INT64:
+	case CAPN_DYN_UINT64:
+	case CAPN_DYN_FLOAT64: {
+		capn_list64 l = capn_new_list64(seg, cnt);
+		list = l.p;
+		break;
+	}
+	case CAPN_DYN_STRUCT:
+		if (et->st == NULL)
+			return berr_off(b, off, "list of a type without a descriptor");
+		list = capn_new_struct_list(seg, cnt, et->st->data_words * 8, et->st->pointers);
+		break;
+	case CAPN_DYN_TEXT:
+	case CAPN_DYN_DATA:
+	case CAPN_DYN_LIST:
+		list = capn_new_ptr_list(seg, cnt);
+		break;
+	default:
+		return berr_off(b, off, "cannot build a list of this type");
+	}
+	if (list.type == CAPN_NULL)
+		return berr_off(b, off, "could not allocate the list");
+	if (b->json && cnt > 0 && jtype_dup(et))
+		return berr_off(b, -1, "duplicate JSON key");
+	if (fill_list(b, c, et, efr, seg, list, cnt))
+		return -1;
+	c->depth--;
+	*out = list;
+	return 0;
+}
+
+static int stream_json_body(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                            const struct frame *fr, capn_ptr st);
+static int stream_text_body(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                            const struct frame *fr, capn_ptr st);
+
+static int stream_one(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                      const struct frame *fr, capn_ptr st, int nested)
+{
+	int ch, off;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (b->json) {
+		if (ch != '{')
+			return berr_off(b, off, "expected an object for %s", s->name ? s->name : "");
+		return stream_json_body(b, c, s, fr, st);
+	}
+	if (ch == '(')
+		return stream_text_body(b, c, s, fr, st);
+	if (!nested)
+		return berr_off(b, off, "expected an object for %s", s->name ? s->name : "");
+	if (ch == '[') {
+		if (skip_text_value(c))
+			return -1;
+		return berr_off(b, off, "expected an object for %s", s->name ? s->name : "");
+	}
+	{
+		struct leaf L;
+		int rc;
+		if (read_atom(b, c, &L))
+			return -1;
+		rc = fill_first_field(b, s, fr, st, &L.v);
+		leaf_free(&L);
+		return rc;
+	}
+}
+
+static int stream_struct_slot(struct bctx *b, struct pctx *c, const struct capn_dyn_field *f,
+                              const struct capn_dyn_type *rt, const struct frame *ffr,
+                              capn_ptr st)
+{
+	int ch, off;
+	struct frame nf;
+	capn_ptr sub;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (b->json && take_json_null(c))
+		return berr_off(b, off, "expected an object");
+	if (rt->st == NULL)
+		return berr_off(b, off, "field %s has no descriptor", f->name);
+	sub = capn_new_struct(st.seg, rt->st->data_words * 8, rt->st->pointers);
+	if (sub.type == CAPN_NULL)
+		return berr_off(b, off, "could not allocate the struct");
+	enter_struct(&nf, rt, ffr);
+	if (stream_one(b, c, rt->st, &nf, sub, 1))
+		return -1;
+	if (capn_setp(st, (int) f->offset, sub))
+		return berr_off(b, off, "could not store struct");
+	(void) ch;
+	return 0;
+}
+
+static int stream_field_value(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                              const struct frame *fr, capn_ptr st, const struct capn_dyn_field *f)
+{
+	const struct frame *ffr = fr;
+	const struct capn_dyn_type *rt = resolve(&f->type, &ffr);
+	int ch, off;
+
+	ch = peek_ch(c, !b->json, &off);
+	if (f->discriminant != CAPN_DYN_NO_DISCRIMINANT &&
+	    capn_dyn_set_which(s, st, f) != 0)
+		return berr_off(b, off, "cannot select %s", f->name);
+	if (f->is_group) {
+		if (rt->st == NULL)
+			return berr_off(b, off, "group %s has no descriptor", f->name);
+		return stream_one(b, c, rt->st, fr, st, 1);
+	}
+	switch (rt->kind) {
+	case CAPN_DYN_VOID:
+		return skip_current(c, b->json);
+	case CAPN_DYN_TEXT:
+		if (b->json && take_json_null(c))
+			return berr_off(b, off, "expected text");
+		return store_text_slot(b, c, st, (int) f->offset);
+	case CAPN_DYN_DATA: {
+		capn_ptr d;
+		memset(&d, 0, sizeof d);
+		if (stream_data_value(b, c, f, st.seg, &d))
+			return -1;
+		if (d.type == CAPN_NULL && !b->json)
+			return 0;
+		return capn_setp(st, (int) f->offset, d) ? berr_off(b, off, "could not store data") : 0;
+	}
+	case CAPN_DYN_LIST: {
+		capn_ptr l;
+		if (stream_list(b, c, st.seg, rt, ffr, &l))
+			return -1;
+		return capn_setp(st, (int) f->offset, l) ? berr_off(b, off, "could not store list") : 0;
+	}
+	case CAPN_DYN_STRUCT:
+		return stream_struct_slot(b, c, f, rt, ffr, st);
+	case CAPN_DYN_INTERFACE:
+	case CAPN_DYN_ANYPOINTER:
+	case CAPN_DYN_PARAM:
+		if (skip_current(c, b->json))
+			return -1;
+		return berr_off(b, off, "field %s cannot be set from text or JSON", f->name);
+	default: {
+		struct leaf L;
+		int rc;
+		if (b->json && jparam_dup(f, rt))
+			return berr_off(b, -1, "duplicate JSON key");
+		if (container_ch(b->json, ch)) {
+			if (rt->kind == CAPN_DYN_ENUM && enum_bad(rt->en))
+				return berr_off(b, off, "malformed enum descriptor");
+			if (skip_current(c, b->json))
+				return -1;
+			return berr_off(b, off, "%s", scalar_what(rt->kind));
+		}
+		if (read_atom(b, c, &L))
+			return -1;
+		rc = assign_field(b, s, fr, st, f, rt, ffr, &L.v);
+		leaf_free(&L);
+		return rc;
+	}
+	}
+}
+
+static int stream_json_tag(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                           capn_ptr st)
+{
+	int ch, off, i;
+	struct leaf L;
+	const struct capn_dyn_field *mem = NULL;
+	int rc = 0;
+
+	ch = peek_ch(c, 0, &off);
+	if (ch != '"') {
+		if (skip_json_value(c))
+			return -1;
+		return berr_off(b, off, "discriminator must be a string");
+	}
+	if (read_atom(b, c, &L))
+		return -1;
+	for (i = 0; i < s->nfields; i++) {
+		if (s->fields[i].discriminant != CAPN_DYN_NO_DISCRIMINANT &&
+		    strcmp(json_key(&s->fields[i]), L.v.s) == 0) {
+			mem = &s->fields[i];
+			break;
+		}
+	}
+	if (mem == NULL) {
+		leaf_free(&L);
+		return 0;
+	}
+	if (capn_dyn_set_which(s, st, mem) != 0)
+		rc = berr_off(b, off, "cannot select %s", mem->name);
+	else if (clear_slot(st, mem) != 0)
+		rc = berr_off(b, off, "cannot clear %s", mem->name);
+	else if (union_seen_add(b, union_disc_ptr(st, s)) != 0)
+		rc = berr_off(b, off, "out of memory");
+	leaf_free(&L);
+	return rc;
+}
+
+/* 0 applied, 1 the value is still at pos and needs its tag, -1 error. */
+static int apply_json_key(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                          const struct frame *fr, capn_ptr st, const char *key)
+{
+	struct jhit h;
+	struct frame owned[8];
+	struct vnode atv;
+	const struct capn_dyn_struct *curs;
+	const struct frame *curf;
+	capn_ptr cur;
+	int ncont, walked, off;
+
+	skip_ws(c, 0);
+	off = (int) c->pos;
+	memset(&h, 0, sizeof h);
+	memset(&atv, 0, sizeof atv);
+	atv.off = off;
+	if (!jfind(s, fr, key, &h, 0))
+		return skip_json_value(c);
+	ncont = h.kind == J_FIELD ? h.n - 1 : h.n;
+	if (h.kind == J_FIELD && h.n < 1)
+		return berr_off(b, off, "expected an object for %s", s->name ? s->name : "");
+	walked = jwalk(b, &atv, s, fr, st, &h, ncont, owned, &curs, &curf, &cur);
+	if (walked > 0)
+		return 1;
+	if (walked != 0)
+		return -1;
+	if (h.kind == J_TAG)
+		return stream_json_tag(b, c, curs, cur);
+	if (h.kind == J_VALUE) {
+		const struct capn_dyn_field *mem;
+		if (!union_seen_has(b, union_disc_ptr(cur, curs)))
+			return 1;
+		mem = active_union_field(curs, cur);
+		if (mem == NULL)
+			return berr_off(b, off, "union value without a selected member");
+		return stream_field_value(b, c, curs, curf, cur, mem);
+	}
+	return stream_field_value(b, c, h.step[h.n - 1].owner, curf, cur, h.step[h.n - 1].f);
+}
+
+static int hold_add(struct pctx *c, struct jhold **holds, int *nh, int *cap, const char *key,
+                    size_t begin, size_t end)
+{
+	struct jhold *nbuf;
+	char *copy;
+	int ncap;
+
+	if (*nh == *cap) {
+		ncap = *cap ? *cap * 2 : 4;
+		nbuf = (struct jhold *) realloc(*holds, (size_t) ncap * sizeof *nbuf);
+		if (nbuf == NULL)
+			return perr(c, (int) begin, "out of memory");
+		*holds = nbuf;
+		*cap = ncap;
+	}
+	copy = (char *) malloc(strlen(key) + 1);
+	if (copy == NULL)
+		return perr(c, (int) begin, "out of memory");
+	memcpy(copy, key, strlen(key) + 1);
+	(*holds)[*nh].key = copy;
+	(*holds)[*nh].begin = begin;
+	(*holds)[*nh].end = end;
+	(*nh)++;
+	return 0;
+}
+
+static void hold_free(struct jhold *holds, int nh)
+{
+	int i;
+	for (i = 0; i < nh; i++)
+		free(holds[i].key);
+	free(holds);
+}
+
+static int stream_json_body(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                            const struct frame *fr, capn_ptr st)
+{
+	int start = (int) c->pos;
+	int cl;
+	struct jhold *holds = NULL;
+	int nh = 0, cap = 0;
+	size_t endpos;
+
+	if (++c->depth > MAX_DEPTH)
+		return perr(c, start, "JSON nests too deeply");
+	c->pos++;
+	if (s->json_dup) {
+		c->depth--;
+		return berr_off(b, -1, "duplicate JSON key");
+	}
+	cl = field_names_clash(NULL, NULL, s, NULL);
+	if (cl < 0) {
+		c->depth--;
+		return berr_off(b, -1, "out of memory");
+	}
+	if (cl > 0) {
+		c->depth--;
+		return berr_off(b, -1, "duplicate JSON key");
+	}
+	skip_ws(c, 0);
+	if (c->pos < c->len && c->p[c->pos] == '}') {
+		c->pos++;
+		c->depth--;
+		return 0;
+	}
+	for (;;) {
+		struct sbuf key;
+		int rc;
+		sbuf_init(&key);
+		skip_ws(c, 0);
+		if (c->pos >= c->len || c->p[c->pos] != '"') {
+			hold_free(holds, nh);
+			return perr(c, (int) c->pos, "expected a string key");
+		}
+		{
+			size_t save = c->pos, n = 0;
+			int koff = (int) c->pos;
+			if (scan_string(c, 1, NULL, &n, 0)) {
+				hold_free(holds, nh);
+				return -1;
+			}
+			if (sbuf_room(&key, n + 1)) {
+				hold_free(holds, nh);
+				return perr(c, koff, "out of memory");
+			}
+			c->pos = save;
+			if (scan_string(c, 1, key.p, &n, 1)) {
+				sbuf_free(&key);
+				hold_free(holds, nh);
+				return -1;
+			}
+			key.n = n;
+		}
+		skip_ws(c, 0);
+		if (c->pos >= c->len || c->p[c->pos] != ':') {
+			sbuf_free(&key);
+			hold_free(holds, nh);
+			return perr(c, (int) c->pos, "expected ':'");
+		}
+		c->pos++;
+		rc = apply_json_key(b, c, s, fr, st, key.p);
+		if (rc < 0) {
+			sbuf_free(&key);
+			hold_free(holds, nh);
+			return -1;
+		}
+		if (rc > 0) {
+			size_t begin = c->pos;
+			if (skip_json_value(c)) {
+				sbuf_free(&key);
+				hold_free(holds, nh);
+				return -1;
+			}
+			if (hold_add(c, &holds, &nh, &cap, key.p, begin, c->pos)) {
+				sbuf_free(&key);
+				hold_free(holds, nh);
+				return -1;
+			}
+		}
+		sbuf_free(&key);
+		skip_ws(c, 0);
+		if (c->pos < c->len && c->p[c->pos] == ',') {
+			c->pos++;
+			continue;
+		}
+		if (c->pos < c->len && c->p[c->pos] == '}') {
+			c->pos++;
+			break;
+		}
+		hold_free(holds, nh);
+		return perr(c, (int) c->pos, "expected ',' or '}'");
+	}
+	endpos = c->pos;
+	while (nh > 0) {
+		int w = 0, j;
+		for (j = 0; j < nh; j++) {
+			int rc;
+			c->pos = holds[j].begin;
+			rc = apply_json_key(b, c, s, fr, st, holds[j].key);
+			if (rc < 0) {
+				hold_free(holds, nh);
+				return -1;
+			}
+			if (rc > 0)
+				holds[w++] = holds[j];
+			else
+				free(holds[j].key);
+		}
+		if (w == nh)
+			break;
+		nh = w;
+	}
+	hold_free(holds, nh);
+	c->pos = endpos;
+	c->depth--;
+	return 0;
+}
+
+static int stream_text_body(struct bctx *b, struct pctx *c, const struct capn_dyn_struct *s,
+                            const struct frame *fr, capn_ptr st)
+{
+	int start = (int) c->pos;
+
+	if (++c->depth > MAX_DEPTH)
+		return perr(c, start, "value nests too deeply");
+	c->pos++;
+	for (;;) {
+		struct sbuf key;
+		size_t ks;
+		const struct capn_dyn_field *f;
+		sbuf_init(&key);
+		skip_ws(c, 1);
+		if (c->pos < c->len && c->p[c->pos] == ')') {
+			c->pos++;
+			c->depth--;
+			sbuf_free(&key);
+			return 0;
+		}
+		ks = c->pos;
+		while (c->pos < c->len && is_ident_char(c->p[c->pos]))
+			c->pos++;
+		if (c->pos == ks) {
+			sbuf_free(&key);
+			return perr(c, (int) c->pos, "expected a field name");
+		}
+		if (sbuf_copy(&key, c->p + ks, c->pos - ks)) {
+			sbuf_free(&key);
+			return perr(c, (int) ks, "out of memory");
+		}
+		skip_ws(c, 1);
+		if (c->pos >= c->len || c->p[c->pos] != '=') {
+			sbuf_free(&key);
+			return perr(c, (int) c->pos, "expected '='");
+		}
+		c->pos++;
+		f = capn_dyn_find_field(s, key.p);
+		if (f == NULL) {
+			int off, rc;
+			const char *name = s->name != NULL ? s->name : "";
+			peek_ch(c, 1, &off);
+			if (skip_text_value(c)) {
+				sbuf_free(&key);
+				return -1;
+			}
+			rc = berr_off(b, off, "no field named %s in %s", key.p, name);
+			sbuf_free(&key);
+			return rc;
+		}
+		sbuf_free(&key);
+		if (stream_field_value(b, c, s, fr, st, f))
+			return -1;
+		skip_ws(c, 1);
+		if (c->pos < c->len && c->p[c->pos] == ',') {
+			c->pos++;
+			continue;
+		}
+		if (c->pos < c->len && c->p[c->pos] == ')') {
+			c->pos++;
+			c->depth--;
+			return 0;
+		}
+		return perr(c, (int) c->pos, "expected ',' or ')'");
+	}
+}
+
 static int decode(const struct capn_dyn_struct *s, const char *in, size_t len, int json,
                   struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)
 {
 	struct pctx c;
 	struct bctx b;
-	struct vnode *root;
 	capn_ptr st;
 	int rc = -1;
+	int off;
 
 	memset(&c, 0, sizeof c);
 	memset(&b, 0, sizeof b);
@@ -6199,30 +7332,26 @@ static int decode(const struct capn_dyn_struct *s, const char *in, size_t len, i
 		in = "";
 	c.p = in;
 	c.len = len;
-
-	root = json ? parse_json(&c) : parse_text(&c);
-	if (root != NULL) {
-		skip_ws(&c, !json);
-		if (c.pos != c.len) {
-			perr(&c, (int) c.pos, "trailing characters after the value");
-			root = NULL;
-		}
-	}
-	if (root == NULL)
-		goto done;
-
+	if (syntax_scan(&c, json))
+		return -1;
+	skip_ws(&c, !json);
+	off = (int) c.pos;
 	st = capn_new_struct(seg, s->data_words * 8, s->pointers);
 	if (st.type == CAPN_NULL) {
-		berr(&b, root, "could not allocate the struct");
+		berr_off(&b, off, "could not allocate the struct");
 		goto done;
 	}
-	if (fill_struct(&b, s, NULL, st, root, 0) != 0)
+	if (stream_one(&b, &c, s, NULL, st, 0))
 		goto done;
+	skip_ws(&c, !json);
+	if (c.pos != c.len) {
+		perr(&c, (int) c.pos, "trailing characters after the value");
+		goto done;
+	}
 	*out = st;
 	rc = 0;
 done:
 	free(b.seen);
-	vfree_all(&c);
 	return rc;
 }
 
