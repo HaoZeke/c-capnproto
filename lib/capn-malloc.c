@@ -76,15 +76,30 @@ static struct capn_segment *create_sz(size_t need) {
 }
 
 static struct capn_segment *create(void *u, uint32_t id, int sz) {
+	size_t need, grow;
 	(void) u;
-	(void) id;
 	/* sz is the caller's int (the create callback). A request near
 	 * INT_MAX plus this header used to wrap the signed add and the
 	 * 4096-byte round-up, then calloc a 4096-byte segment for a
-	 * multi-gigabyte list. Count in size_t and refuse a wrap. */
+	 * multi-gigabyte list. Count in size_t and refuse a wrap.
+	 *
+	 * id 0 keeps the floor (create_local always passes 0). Each later
+	 * segment is at least twice the previous floor, so a run of small
+	 * objects shares one segment. A larger request still sets the size. */
 	if (sz < 0)
 		return NULL;
-	return create_sz((size_t) sz);
+	need = (size_t) sz;
+	grow = (size_t) CAPN_CREATE_MIN_SZ;
+	if (id > 0 && grow > 0) {
+		uint32_t n = id;
+		while (n > 0 && grow <= ((size_t) 1 << 31) / 2) {
+			grow *= 2;
+			n--;
+		}
+		if (grow > need)
+			need = grow;
+	}
+	return create_sz(need);
 }
 
 int capn_using_malloc(const struct capn *c) {

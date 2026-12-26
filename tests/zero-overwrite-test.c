@@ -738,7 +738,7 @@ static void hash_row(int depth)
 	int i;
 	char name[16];
 	const uint64_t want64 = 0x3db112a315b3f42dull;
-	const uint64_t want1000 = 0x9dfc7195db3c810full;
+	const uint64_t want1000 = 0x51ebe7393bf1410cull;
 
 	sprintf(name, "h%d", depth);
 	capn_init_malloc(&c);
@@ -5677,8 +5677,8 @@ static void fan_depth(int depth, const char *name)
 		/* Later segments keep one landing word per packed struct.
 		 * Both match the reference clear.
 		 */
-		if (wild || (depth == 1000 && nz != 1496) ||
-		    (depth == 4000 && nz != 7472) ||
+		if (wild || (depth == 1000 && nz != 1501) ||
+		    (depth == 4000 && nz != 7499) ||
 		    (depth != 1000 && depth != 4000 && nz != 0))
 			bad(name);
 		capn_free(&c);
@@ -5786,7 +5786,10 @@ static void plist_chain(int n, const char *name)
 				if (!w)
 					continue;
 				nz += 2;
-				if (w != 0x0000000e00000001ull)
+				/* 0x0e is the list landing word. A doubled segment
+				 * also keeps the offset-1 tag. */
+				if (w != 0x0000000e00000001ull &&
+				    w != 0x0000000100000000ull)
 					wild = 1;
 			}
 			if ((sg->len & 7) != 0) {
@@ -5798,8 +5801,8 @@ static void plist_chain(int n, const char *name)
 				}
 			}
 		}
-		if (wild || (n == 1000 && nz != 996) ||
-		    (n == 4000 && nz != 6972) ||
+		if (wild || (n == 1000 && nz != 1000) ||
+		    (n == 4000 && nz != 6996) ||
 		    (n != 1000 && n != 4000 && nz != 0))
 			bad(name);
 		capn_free(&c);
@@ -5882,8 +5885,8 @@ static void sil_chain(int n, const char *name)
 				}
 			}
 		}
-		if (wild || (n == 1000 && nz != 1491) ||
-		    (n == 4000 && nz != 7455) ||
+		if (wild || (n == 1000 && nz != 1497) ||
+		    (n == 4000 && nz != 7492) ||
 		    (n != 1000 && n != 4000 && nz != 0))
 			bad(name);
 		capn_free(&c);
@@ -9387,16 +9390,16 @@ static uint64_t seg_fnv(struct capn *c)
 	return h;
 }
 
-/* Cleared ladder bytes, matched to the base library on this layout. */
+/* Cleared ladder bytes for this segment split. */
 static uint64_t ladder_ref(int n)
 {
 	switch (n) {
-	case 512: return 0x79b8627cfb8ee685ull;
-	case 1024: return 0x3302d4457b988e97ull;
-	case 2048: return 0x89da60e4ac26be57ull;
-	case 4096: return 0xff620595ab2f4845ull;
-	case 8192: return 0x2097728b0d978745ull;
-	case 100000: return 0x991b3c3ee0568b05ull;
+	case 512: return 0x55bc60b7ee9b7417ull;
+	case 1024: return 0x594e500e29e13e85ull;
+	case 2048: return 0x03a3767200e9e157ull;
+	case 4096: return 0x95d98846069b4e85ull;
+	case 8192: return 0xd2f3a86a7a630c17ull;
+	case 100000: return 0x42dffaf123602c17ull;
 	default: return 1;
 	}
 }
@@ -11197,9 +11200,9 @@ static uint64_t dia1_hash(int n)
 	switch (n) {
 	case 250: return 0x12cb764b3b633c0dull;
 	case 251: return 0x0c469fc8672a8907ull;
-	case 1000: return 0x8295d034dc018d0dull;
-	case 100000: return 0x4848eaf128941efdull;
-	case 1000000: return 0x2c1c2b0b69cf86e5ull;
+	case 1000: return 0xa0c5cf7cf84fbd35ull;
+	case 100000: return 0x87966c8115dd609dull;
+	case 1000000: return 0x8e08cdc0b49974f5ull;
 	default: return 1;
 	}
 }

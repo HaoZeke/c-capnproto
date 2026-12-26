@@ -7405,18 +7405,20 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
         EXPECT_EQ(nullptr, out) << flags;
       } else if (depth == 13) {
         ASSERT_NE(nullptr, out) << flags;
-        EXPECT_EQ(52937, (int)strlen(out)) << flags;
-        EXPECT_EQ(3682692358u, fnv1a(out)) << flags;
+        EXPECT_EQ(53035, (int)strlen(out)) << flags;
+        EXPECT_EQ(523138499u, fnv1a(out)) << flags;
       } else {
         ASSERT_NE(nullptr, out) << flags;
-        EXPECT_EQ(52936, (int)strlen(out)) << flags;
-        EXPECT_EQ(94016639u, fnv1a(out)) << flags;
+        EXPECT_EQ(53041, (int)strlen(out)) << flags;
+        EXPECT_EQ(2839300616u, fnv1a(out)) << flags;
       }
       {
-        size_t want = depth == 13 ? (size_t)67106576u : (size_t)67106592u;
+        /* Doubled segments move the far-pointer words, so the walk
+         * that stops at the 64 MiB cap stops on a different count. */
+        size_t want = depth == 13 ? (size_t)67104816u : (size_t)67108384u;
 
         if (pretty)
-          want = depth == 13 ? (size_t)67106568u : (size_t)67106584u;
+          want = depth == 13 ? (size_t)67104816u : (size_t)67108400u;
         EXPECT_EQ(want, wire.traversal_used) << flags;
       }
       free(out);
@@ -10198,7 +10200,7 @@ TEST(JsonAnn, TraversalMatchesBase) {
     struct capn_dyn_struct diamond;
     const int depths[] = {10, 13, 14};
     const int words[] = {0, 512, 512};
-    const size_t used[] = {32704u, 67106576u, 67106592u};
+    const size_t used[] = {32704u, 67104816u, 67108384u};
     const int nodoc[] = {0, 2, 2};
     int row;
 

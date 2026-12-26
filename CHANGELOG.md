@@ -11,6 +11,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 ### Changed
 
 - A packed primitive list reads and writes one element without the far-pointer frame.
+- Each segment after the first is at least twice the 4096-byte floor, unless the request is larger.
 - JSON encoding stops at the nesting limit of 64.
 - The closed prefix stays in the document and decode_err is 1.
 - A pointer cycle returns no document.
