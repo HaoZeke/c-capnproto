@@ -853,7 +853,6 @@ The nesting lift applies to the builder pass.
 A wire read keeps the session nesting limit of 64.
 Reading a 70-link chain from the wire yields 535 compact bytes, hash 128627850, with decode_err 1.
 The spaced wire text is 1559 bytes, hash 577548140.
-Develop yields 542 compact bytes, hash 1822264427, with decode_err 0, and 1629 spaced bytes, hash 2089760533.
 A builder of 70, 2000, 10000, or a million links keeps 543 compact bytes, hash 1564294405.
 decode_err is 1 on the builder prefix.
 The spaced 70-link builder is 1630 bytes, hash 3076276363.
