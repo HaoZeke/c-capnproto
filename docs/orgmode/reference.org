@@ -541,7 +541,9 @@ Returns 0 on success and -1 when the slot rejects the pointer.
 
 Allocate a struct. =datasz= is a byte count.
 =capn_new_struct(seg, 0, 0)= is an empty struct.
-The wire word is =0xFFFFFFFC=. That word is a real object.
+The call leaves the root word at 0.
+=capn_setp= stores that struct as =0xFFFFFFFC=.
+That word is a real object.
 Returns =CAPN_NULL= when the segment cannot grow.
 
 =capn_ptr capn_new_string(struct capn_segment *seg, const char *str, ssize_t sz)=

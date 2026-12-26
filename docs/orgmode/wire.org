@@ -12,8 +12,8 @@ wire. The bytes differ. Tests that claim CLI identity use schema order.
 * Empty struct
 
 A zero-size struct encodes as offset -1: =0xFFFFFFFC= (B=-1). A null
-pointer is the all-zero word. =capn_new_struct(seg, 0, 0)= writes the
-=0xFFFFFFFC= word.
+pointer is the all-zero word. =capn_new_struct(seg, 0, 0)= leaves the
+root word at 0. =capn_set_root= stores that struct as =0xFFFFFFFC=.
 
 * Canonical form
 
@@ -72,8 +72,9 @@ in another segment. =capn_resolve= follows it.
 
 * Empty struct word
 
-=examples/doc/empty.c= checks the root word of
-=capn_new_struct(seg, 0, 0)=. The little-endian bytes are
+=examples/doc/empty.c= calls =capn_new_struct(seg, 0, 0)= and then
+=capn_set_root=. The root word is 0 after =capn_new_struct=.
+After =capn_set_root= the little-endian bytes are
 =fc ff ff ff 00 00 00 00=, which is the word =0xFFFFFFFC=.
 Meson runs it as =doc-empty=.
 =./build/doc-empty= prints =empty-struct=0xFFFFFFFC=.
