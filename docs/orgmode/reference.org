@@ -1010,14 +1010,27 @@ Returns the question id or =(uint32_t)-1=.
 
 =int capn_rpc_is_answered(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 once that question stores a Return.
+Returns 1 for an answered question.
+A stored Return sets that mark.
 A =takeFromOtherQuestion= Return for an absent answer leaves
 =capn_rpc_is_answered= at 0.
+An abort sets that mark on each not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that mark on
+that not-yet-answered question.
+Those 2 paths store no Return.
+An =Unimplemented= echo of a =Finish= leaves an open =Call= unanswered.
 
 =int capn_rpc_is_failed(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 when that question is answered and the stored Return is not =results=.
-=exception=, =canceled=, =resultsSentElsewhere=, and =acceptFromThirdParty= each sets the failed flag.
+Returns 1 for an answered question with the failed flag set.
+A stored Return of =exception=, =canceled=, =resultsSentElsewhere=, or
+=acceptFromThirdParty= sets the failed flag.
+An abort sets that flag on each not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that flag on
+that not-yet-answered question.
+Those 2 paths store no Return.
+A question that already stores a =results= Return keeps the failed flag
+at 0.
 
 =int capn_rpc_answer_content(struct capn_rpc_conn *c, uint32_t question_id, struct capn *msg_out, capn_ptr *out)=
 
@@ -1025,7 +1038,7 @@ Copy an answered payload into =msg_out= and store the content pointer
 in =out=. Returns 0 on success.
 Returns nonzero when no such question is stored.
 It returns nonzero while the question is unanswered.
-It returns nonzero when the stored Return is not =results=.
+It returns nonzero when =capn_rpc_is_failed= returns 1.
 The caller releases =msg_out= with =capn_free=.
 
 =int capn_rpc_send_finish(struct capn_rpc_conn *c, uint32_t question_id)=
@@ -1131,7 +1144,9 @@ The id is the full wire value in an =int64_t=.
 
 =int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)=
 
-Send =Abort= and refuse further messages.
+Send =Abort=.
+Each not-yet-answered question on this connection becomes answered and failed.
+It stores no Return.
 Returns the send callback's result.
 
 =int capn_rpc_is_aborted(const struct capn_rpc_conn *c)=
@@ -1219,7 +1234,7 @@ Send 1 streaming call.
 Returns 0 on success.
 When the window is full, this function finishes the oldest question first.
 The return from that Finish callback is discarded.
-If that question is unanswered, or the stored Return is other than =results=,
+If that question stays unanswered, or =capn_rpc_is_failed= returns 1,
 this send returns -1 and marks the stream failed.
 That send records 0 new question ids.
 When the send callback returns -1 on the new call, this function returns -1.
@@ -1227,15 +1242,23 @@ The stream stays unmarked.
 The question id claimed by that send is cleared and is not reused.
 The next send is attempted.
 After the stream is marked failed, later sends return -1.
+After an abort, this function returns 0 while the window has room and
+the send callback returns 0.
+The stream flag stays 0.
+In a window of 2, the oldest question stays open.
+The later question stores a =results= Return.
+The next send returns -1.
+The question still in the window stores a =results= Return.
+=capn_rpc_stream_finish= then returns -1.
 
 =int capn_rpc_stream_finish(struct capn_rpc_conn *c, struct capn_rpc_stream *s)=
 
 Finish every question still in the window.
 It does not read the socket.
-It returns -1 when any question is unanswered.
-It returns -1 when a stored Return is other than =results=.
+It returns -1 for an unanswered question or when =capn_rpc_is_failed=
+returns 1.
 That -1 stays after the question leaves the window.
-It returns 0 when every question stores a =results= Return.
+It returns 0 when the stream stays unmarked.
 
 * Generated schema functions
 

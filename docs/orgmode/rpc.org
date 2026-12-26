@@ -55,8 +55,7 @@ that connection.
 =capn_rpc_answer_content= copies an answered payload into a
 =struct capn= you own. You free it with =capn_free=. It returns nonzero
 when no such question is stored. It returns nonzero while the question
-is unanswered. It returns nonzero when the stored Return is not
-=results=.
+is unanswered. It returns nonzero when =capn_rpc_is_failed= returns 1.
 =capn_rpc_handle= does not call =capn_validate=. Generated =read_*=
 functions do not call it either, and they do not check =capn_ok=.
 You call =capn_validate= on that =struct capn= before you read a field.
@@ -302,11 +301,21 @@ window above =CAPN_RPC_STREAM_MAX_WINDOW= (64) becomes 64. The wire
 messages are ordinary Call and Return pairs. The window is local
 policy.
 
+=capn_rpc_is_failed= returns 1 for an answered question with the failed
+flag set.
+A stored Return of =exception=, =canceled=, =resultsSentElsewhere=, or
+=acceptFromThirdParty= sets that flag.
+An abort sets that flag on each not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= sets that flag on
+that not-yet-answered question.
+Those 2 paths store no Return.
+A question that already stores a =results= Return keeps that flag at 0.
+An =Unimplemented= echo of a =Finish= leaves an open =Call= unanswered.
 =capn_rpc_stream_send= sends 1 call and records its question id. When
 the window is already full, it finishes the oldest question first. The
 return from that Finish callback is discarded. If that question is
-still unanswered, or the stored Return is other than =results=, this
-send returns -1 and marks the stream failed.
+still unanswered, or =capn_rpc_is_failed= returns 1, this send returns
+-1 and marks the stream failed.
 That send records 0 new question ids.
 The function does not read the socket. You pump
 frames so the Returns arrive before the window fills.
@@ -316,17 +325,29 @@ returns -1.
 The stream stays unmarked.
 The question id claimed by that send is cleared and is not reused.
 The next send is attempted.
+After an abort, =capn_rpc_stream_send= returns 0 while the window has
+room and the send callback returns 0.
+The stream flag stays 0.
+In a window of 2, the oldest question stays open.
+The later question stores a =results= Return.
+The next send returns -1.
+The question still in the window stores a =results= Return.
+=capn_rpc_stream_finish= then returns -1.
+An =Unimplemented= echo of a =Bootstrap= sets those marks on that
+question and leaves the stream window unchanged.
 =capn_rpc_stream_finish= finishes every question still in the window.
-The stream is marked failed when a question is unanswered.
-A stored Return other than =results= marks the stream failed too.
-It returns -1 for an unanswered question.
-It returns -1 for a stored Return other than =results=.
+The function marks the stream failed for an unanswered question, and
+when =capn_rpc_is_failed= returns 1.
+It returns -1 for an unanswered question or when =capn_rpc_is_failed=
+returns 1.
 That -1 stays after the question leaves the window.
-It returns 0 when every question stores a =results= Return.
+It returns 0 when the stream stays unmarked.
 =tests/rpc-client-test.cpp= drives the window.
 
-=capn_rpc_send_abort= sends =Message.abort= and refuses further
-messages on this connection. =capn_rpc_is_aborted= is 1 afterwards, on
-both sides once the peer has handled the frame. Outstanding questions
-on the receiving side become failed. =capn_rpc_handle= on an aborted
-connection returns -1.
+=capn_rpc_send_abort= sends =Message.abort=.
+=capn_rpc_is_aborted= returns 1 on the sending side at that send.
+The receiver returns 1 from =capn_rpc_is_aborted= once that side has
+handled the frame.
+A not-yet-answered question becomes answered and failed.
+It stores no Return on the sender and on the receiver.
+=capn_rpc_handle= on an aborted connection returns -1.
