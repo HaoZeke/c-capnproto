@@ -1,8 +1,8 @@
 #+title: API reference
 #+options: toc:2 num:nil
 
-This page lists every function declared with =CAPN_EXPORT= in
-=lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
+This page lists every function declared with =CAPN_EXPORT= in the 3
+headers =lib/capnp_c.h=, =lib/capn-rpc.h=, and =lib/capn-dyn.h=.
 =scripts/check-api-docs.py= reads those headers and fails when a name
 is missing here. The declarations are the ones in those headers.
 The library build compiles the headers.
@@ -69,7 +69,7 @@ The header omits both names.
 - =len= is the element count. A struct, a null, and a capability store 0.
 - =data= points at the object body. A capability has no body.
 - =seg= is the segment that stores =data=.
-- =nesting= and =nesting_valid= are the hops left on this pointer. Both 0 means unset.
+- =nesting= and =nesting_valid= are the hops left on this pointer. 0 in both fields means unset.
 - =cap_idx= is the capability table index when =type= is =CAPN_INTERFACE=.
 
 =struct capn_text= is =len=, =str=, and =seg=.
@@ -813,7 +813,7 @@ integer. The field's width selects the conversion.
 
 Malloc a single-line text form, the same shape as =capnp decode --short=.
 Returns null when allocation fails. The caller frees the string.
-An enum descriptor whose =n= is =INT_MIN= is malformed and also returns null.
+An enum descriptor whose =n= is =INT_MIN= is malformed and returns null.
 
 =char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
 
@@ -892,8 +892,8 @@ Both forms of that link also fit in 128 KiB.
 json-stack paints a 16 MiB pthread stack with the byte 0xA5 and reads the high-water mark after the thread joins.
 The shapes are a compact chain, a spaced chain, a compact group cycle, and a spaced group cycle.
 Depth is the number of structs. The marks are taken at 16, 32, and 64.
-Sixteen steps, depth 16 through depth 32, produce g16.
-g32 covers the thirty-two steps from depth 32 out to depth 64.
+16 steps, depth 16 through depth 32, produce g16.
+g32 covers the 32 steps from depth 32 out to depth 64.
 The pass condition is linear growth: ~|g32 - 2*g16| <= one page~.
 The page tolerance covers frame alignment and the group cycle's extra visit on the back edge.
 gcc and clang each pass that check at -O0, at -O2, and at -O3.
@@ -1229,7 +1229,7 @@ The header also checks =CAPN_VERSION=.
 - =void get_Foo(struct Foo *, Foo_list, int i)=, which calls =capn_resolve_struct_list= and then =capn_getp= with resolve 0
 - =void set_Foo(const struct Foo *, Foo_list, int i)=, which calls =capn_getp= with resolve 0 and then =write_Foo=
 
-None of those six functions call =capn_validate=.
+None of those 6 functions call =capn_validate=.
 =read_= and =get_= substitute schema defaults.
 Zero the C struct before =write_= so unset pointer fields stay null.
 
@@ -1247,7 +1247,7 @@ The walk under Checks and canonical form is the validation call.
 
 An unnamed union adds =enum Foo_which= and a field =which=.
 Each enumerator is =Foo_<name>=.
-A named union uses the schema name in all three places.
+A named union uses the schema name in all 3 places.
 =employment= on =Person= is =enum Person_employment_which=, the field
 =employment_which=, and enumerators =Person_employment_unemployed=
 through =Person_employment_selfEmployed=.
@@ -1279,7 +1279,7 @@ A method with a result struct passes =const struct Params *in=,
 =struct Results *out=, and =Results_ptr results=.
 A stream method passes =const struct Params *in= and =capn_ptr results=.
 The header also defines =Foo_RESULT_DATASZ= and =Foo_RESULT_PTRS=.
-You pass those two macros to =capn_rpc_set_result_size=.
+You pass those 2 macros to =capn_rpc_set_result_size=.
 The functions are:
 
 - =int Foo_dispatch(void *server, uint64_t interface_id, uint16_t method_id, capn_ptr params, capn_ptr results)=

@@ -77,7 +77,7 @@ Other CI jobs, from =.github/workflows/ci.yml=:
 - the s390x cross build with =cross/s390x.ini=
 
 Windows CI builds the library and =capnpc-c= with
-=-Denable_tests=disabled=. That job compiles those two targets.
+=-Denable_tests=disabled=. That job compiles those 2 targets.
 
 * Generated sources
 

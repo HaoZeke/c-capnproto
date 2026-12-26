@@ -92,8 +92,8 @@ You call =capn_validate= on the session before them.
 #+end_src
 
 =capn_validate= returns 0 when every landing stays in its segment,
-nesting stays within =nesting_limit= (0 means 64), the walk stays
-inside the traversal budget, and the graph has no cycle.
+nesting stays within =nesting_limit= (0 means 64), the traversal budget
+is not exceeded, and the graph has no cycle.
 It returns -1 otherwise.
 =traversal_used= stays at its previous value.
 A failed hop can set =decode_err=.

@@ -69,8 +69,8 @@ Those accessors leave untrusted input unchecked until you call
 =capn_validate=.
 You call =capn_validate= after =capn_init_mem= and before those accessors.
 =capn_validate= returns 0 when every landing stays in its segment,
-nesting stays within =nesting_limit= (0 means 64), the walk stays
-inside the traversal budget, and the graph has no cycle.
+nesting stays within =nesting_limit= (0 means 64), the traversal budget
+is not exceeded, and the graph has no cycle.
 It returns -1 otherwise.
 The call is opt-in.
 A program that skips it still compiles and still reads the bytes.
@@ -132,7 +132,7 @@ $ ./build/doc-packed
 * Canonical form
 
 =examples/doc/canonical.c= rewrites the message with =capn_canonicalize=
-and also writes the flat form.
+and writes the flat form.
 It prints =canonical=56 flat=48 id=17=.
 =capn_canonicalize= matches =capnp convert binary:canonical= on the
 AddressBook fixture.

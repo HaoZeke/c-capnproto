@@ -1,9 +1,9 @@
 #+title: Interop
 #+options: toc:2 num:nil
 
-2 checks live in this tree. The first compares bytes with the
-=capnp= CLI. The second opens a socket to Cap'n Proto C++ and exchanges
-RPC. The RPC calls themselves are the [[file:rpc.org][RPC]] page.
+The 4 checks are the capnp CLI bytes, the capnp-fortran goldens, the
+live C++ peer, and the level 3 frames.
+The RPC calls themselves are the [[file:rpc.org][RPC]] page.
 
 * Official capnp CLI
 

@@ -110,7 +110,7 @@ path. =find_package= reads the config files a CMake install writes.
 A Meson prefix installs =c-capnproto.pc=. An autotools prefix installs
 that same file.
 
-pkg-config. Meson writes =c-capnproto.pc= in =<libdir>/pkgconfig=.
+Meson writes =c-capnproto.pc= in =<libdir>/pkgconfig=.
 =meson setup= picks =libdir=.
 A cross build uses =lib=.
 A native build picks =libdir= from the first match.

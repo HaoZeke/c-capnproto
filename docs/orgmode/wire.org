@@ -40,8 +40,8 @@ Packed of the same unpacked bytes =memcmp=-equals
 =capnp convert binary:packed=.
 
 =0xFF= extra-word count is one byte (0..255). The C++ heuristic keeps a
-following word when it has fewer than two zero bytes; a run stops at
-two or more zeros. =tests/cpp14-oracle.out= records a run of one word.
+following word when it has fewer than 2 zero bytes; a run stops at
+2 or more zeros. =tests/cpp14-oracle.out= records a run of one word.
 
 * Lists
 
