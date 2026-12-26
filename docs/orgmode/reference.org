@@ -114,6 +114,7 @@ A float64 constant is =extern const union capn_conv_f64=.
 =struct capn_dyn_brand= is =nscopes= and =scopes=.
 =struct capn_dyn_field= is one field.
 =name= is the schema name.
+=type= is a =struct capn_dyn_type=.
 =offset= is bits for Bool, elements for other scalars, and a pointer index for a pointer.
 =discriminant= is the union tag, or =CAPN_DYN_NO_DISCRIMINANT= (65535).
 =is_group= is 1 when the field shares the enclosing struct.
