@@ -109,7 +109,7 @@ if (capn_validate(&rc) != 0) {
 #+end_src
 
 =examples/quickstart/main.c= is that call on a message you then read.
-=examples/doc/limits.c= calls it after a budget of 1 word has already
+=examples/doc/limits.c= calls it after a budget of 1 byte has already
 failed the read. That program expects a non-zero return.
 A return of -1 can leave =capn_ok= at 1.
 =FarIntoAnEmptySegmentIsRejected= in =tests/wire-parity-test.cpp= is
