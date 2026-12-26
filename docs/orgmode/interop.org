@@ -58,10 +58,12 @@ Provide, Accept, and =thirdPartyHosted= need a peer that reads those
 structs. C++ 1.4.0 answers =Join= with unimplemented, and this vat has
 no =capn_rpc_send_join=.
 
-Both sides use stream framing. The first word is the segment count
-minus 1, little-endian, then 1 little-endian word count per segment,
-padded to 8 bytes, then the segments. =capn_rpc_fd_send= writes that
-layout. =interop/frame_le.h= loads the header words as little-endian bytes.
+Both sides use stream framing. The first 4 bytes are the segment count
+minus 1, little-endian. Each following 4 bytes are 1 segment size in
+8-byte words, little-endian. 0 or 4 bytes of padding bring the table
+to an 8-byte boundary, then the segments follow. =capn_rpc_fd_send=
+writes that layout. =interop/frame_le.h= loads those 4-byte fields as
+little-endian bytes.
 Meson test =frame-le-test= covers those loads.
 =interop/frame_wrap_test.c= feeds =rpc_client_c= a segment count that
 wraps, and the client exits nonzero. Meson runs that program as

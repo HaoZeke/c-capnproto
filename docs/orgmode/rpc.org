@@ -89,11 +89,12 @@ when the frame was handled, 1 at end of stream before any byte, and
 -1 on a short read, a refused frame, or a handler error.
 
 The bytes are the stream framing from the Cap'n Proto encoding spec.
-The first word is the segment count minus 1, little-endian. Each
-following word is a segment size in 8-byte words, little-endian. The
-table is padded to 8 bytes, then the segments follow.
+The first 4 bytes are the segment count minus 1, little-endian. Each
+following 4 bytes are 1 segment size in 8-byte words, little-endian.
+0 or 4 bytes of padding bring the table to an 8-byte boundary, then
+the segments follow.
 =capn_write_mem= writes that layout, and the send path uses it.
-=capn_rpc_fd_read_frame= refuses a count word of 511 or more, which is
+=capn_rpc_fd_read_frame= refuses a count field of 511 or more, which is
 512 segments. It also refuses segment bodies that sum to more than
 64 MiB. That size cap is separate from the 64 MiB traversal budget
 inside =capn_validate=.
