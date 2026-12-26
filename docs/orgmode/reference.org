@@ -1216,6 +1216,7 @@ When the window is full, this function finishes the oldest question first.
 The return from that Finish callback is discarded.
 If that question is unanswered or failed, this send returns -1 and marks
 the stream failed.
+That send records 0 new question ids.
 When the send callback returns -1 on the new call, this function returns -1.
 The stream stays unmarked.
 The question id claimed by that send is cleared and is not reused.

@@ -304,7 +304,9 @@ policy.
 the window is already full, it finishes the oldest question first. The
 return from that Finish callback is discarded. If that question is
 still unanswered, or the Return failed, the stream is marked failed and
-this send returns -1. The function does not read the socket. You pump
+this send returns -1.
+That send records 0 new question ids.
+The function does not read the socket. You pump
 frames so the Returns arrive before the window fills.
 After the stream is marked failed, later sends return -1 immediately.
 When the send callback returns -1 on the new call, =capn_rpc_stream_send=
