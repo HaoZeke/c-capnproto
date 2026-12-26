@@ -7341,8 +7341,8 @@ TEST(JsonAnn, SharedSubtreeEncodesInFull) {
 
 /* Wire diamond of 512 data words.
  * Compact form keeps the bytes written before the traversal stop.
- * Compact depth 13 is 52937 bytes, hash 3682692358.
- * Compact depth 14 is 52936 bytes, hash 94016639.
+ * Compact depth 13 is 53035 bytes, hash 523138499.
+ * Compact depth 14 is 53041 bytes, hash 2839300616.
  * Spaced form returns no document.
  * decode_err is 1.
  * A list of 131071 elements sharing one 64-word struct keeps a compact
