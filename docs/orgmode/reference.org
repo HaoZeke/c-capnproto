@@ -973,13 +973,16 @@ Call it after init and before any Provide.
 =int capn_rpc_handle(struct capn_rpc_conn *c, const uint8_t *data, size_t len)=
 
 Handle one framed message.
-Returns 0 when the frame is handled, and nonzero when it is malformed.
+Returns 0 when the frame is handled.
+A malformed frame returns nonzero.
+An aborted connection returns nonzero.
+A failed handler or the send callback returns nonzero.
 Replies leave through the send callback.
 
 =uint32_t capn_rpc_send_bootstrap(struct capn_rpc_conn *c)=
 
 Ask for the peer's bootstrap capability.
-Returns the question id, or =(uint32_t)-1= when the question table is full.
+Returns the question id, or =(uint32_t)-1= when no question slot can be recorded or the send callback fails.
 
 =uint32_t capn_rpc_send_call(struct capn_rpc_conn *c, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
 
