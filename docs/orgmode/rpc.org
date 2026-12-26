@@ -336,8 +336,8 @@ The next send is attempted.
 After an abort, =capn_rpc_stream_send= returns 0 while the window has
 room and the send callback returns 0.
 The stream flag stays 0.
-An =Unimplemented= echo of a =Bootstrap= sets the answered mark on that
-not-yet-answered question.
+An =Unimplemented= echo of a =Bootstrap= sets the answered mark on the
+not-yet-answered question for the question id in that =Bootstrap=.
 That echo sets the failed flag on that question.
 The echo leaves the stream window unchanged.
 =capn_rpc_stream_finish= finishes every question still in the window.
