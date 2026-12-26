@@ -66,9 +66,13 @@ second segment, then reads both ends back. Meson runs it as
 
 #+INCLUDE: "../../examples/doc/multiseg.c" src c
 
-A double-far pointer is a far pointer whose landing pad itself lives
-in another segment. =capn_resolve= follows it.
-=tests/wire-parity-test.cpp= covers that word.
+A single-far landing pad is 1 word, a near pointer to an object in
+that segment. A double-far pointer sets bit 2. Its landing pad is 2
+words in the segment the pointer names. The first word is a far
+pointer to the object content. The second word is the tag. A nonzero
+offset in a struct tag or a list tag is ignored. =capn_resolve=
+follows that far pointer. =DoubleFarIgnoresANonzeroTagOffset= in
+=tests/wire-parity-test.cpp= checks the tag.
 
 * Empty struct word
 
