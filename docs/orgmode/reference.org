@@ -1010,7 +1010,9 @@ Returns the question id or =(uint32_t)-1=.
 
 =int capn_rpc_is_answered(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 once the Return has arrived.
+Returns 1 once that question stores a Return.
+A =takeFromOtherQuestion= Return for an absent answer leaves
+=capn_rpc_is_answered= at 0.
 
 =int capn_rpc_is_failed(struct capn_rpc_conn *c, uint32_t question_id)=
 
