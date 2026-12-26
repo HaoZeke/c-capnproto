@@ -488,6 +488,18 @@ The walk does not add to =traversal_used=.
 A failed hop may still set =decode_err=.
 Generated readers do not call this. Call it before trusting a message.
 
+#+begin_src c
+if (capn_init_mem(&c, bytes, nbytes, 0) != 0)
+    return -1;
+if (capn_validate(&c) != 0) {
+    capn_free(&c);
+    return -1;
+}
+#+end_src
+
+=read_*= and =get_*= do not call =capn_validate=.
+A return of -1 means you discard the message before those accessors.
+
 =int capn_canonicalize(struct capn *src, struct capn *dst)=
 
 Rewrite =src= into a single segment in =dst=.
@@ -664,7 +676,7 @@ The shapes are a compact chain, a spaced chain, a compact group cycle, and a spa
 Depth is the number of structs. The marks are taken at 16, 32, and 64.
 Sixteen steps, depth 16 through depth 32, produce g16.
 g32 covers the thirty-two steps from depth 32 out to depth 64.
-The pass condition is linear growth: |g32 - 2*g16| <= one page.
+The pass condition is linear growth: ~|g32 - 2*g16| <= one page~.
 The page tolerance covers frame alignment and the group cycle's extra visit on the back edge.
 gcc and clang each pass that check at -O0, at -O2, and at -O3.
 A null Hold writes {"v":4}.

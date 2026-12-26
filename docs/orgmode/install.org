@@ -16,10 +16,25 @@ meson install -C build   # optional: put capnpc-c on PATH
 The library target is =capnp_c=. Meson's default library type is
 shared, so the file is =libcapnp_c.so= with soversion 2.
 =-Ddefault_library=static= builds =libcapnp_c.a=.
-=-Denable_tests=enabled= builds the gtest suite and the guide programs.
+=enable_tests= defaults to =auto=.
+That setting builds the guide programs (=doc-quickstart= and the other
+=doc-*= tests) and skips the gtest suite when =gtest= is absent.
+=-Denable_tests=enabled= builds the gtest suite and the guide programs,
+and setup fails when =gtest= cannot be built.
+=-Denable_tests=disabled= builds the library and =capnpc-c= only.
 =-Dfuzz=true= adds the one-shot fuzz harnesses.
-CI on Linux uses both of those options. CI on Windows passes
+CI on Linux enables tests and fuzz. CI on Windows passes
 =-Denable_tests=disabled= and builds the library and =capnpc-c= only.
+
+After =meson compile -C build= with the default =auto=:
+
+#+begin_src sh
+./build/doc-quickstart
+#+end_src
+
+The program prints =id=17 name=Firstname Lastname phones=2 school=of life=.
+It calls =capn_validate= before =read_Person=. The walk-through is the
+tutorial.
 
 A sanitizer build matches the CI job:
 
@@ -49,6 +64,8 @@ ctest --test-dir build-cmake
 =capn-test= runs when GTest is found.
 CMake =ctest= also runs =rpc-schema-export-test=.
 It also runs =capn-public-exports= and =capn-public-exports-comment=.
+The default CMake library is static.
+=capn-public-exports= skips on that archive and checks a shared library.
 Autotools =make check= runs that same set.
 Meson runs the RPC programs and the codec programs.
 It also runs the =capnp= CLI interop programs.
@@ -88,17 +105,38 @@ path. =find_package= reads the config files a CMake install writes.
 A Meson prefix installs =c-capnproto.pc=. An autotools prefix installs
 that same file.
 
-pkg-config:
+pkg-config. A Meson install puts =c-capnproto.pc= in
+=lib/<triplet>/pkgconfig=. =lib/pkgconfig= under the prefix does not hold
+that file. =lib/<triplet>= is also off the default loader path, so the
+link line records it with =-rpath=. CMake and autotools install the
+=.pc= file in =lib/pkgconfig=. The =find= below locates the file for
+any of the three.
+
+=app.c=:
+
+#+begin_src c
+#include <capnp_c.h>
+int main(void) {
+    struct capn c;
+    capn_init_malloc(&c);
+    if (capn_validate(&c) != 0)
+        return 1;
+    capn_free(&c);
+    return 0;
+}
+#+end_src
 
 #+begin_src sh
+prefix=/usr/local
+pc="$(find "${prefix}/lib" -name c-capnproto.pc -print -quit)"
+export PKG_CONFIG_PATH="$(dirname "${pc}")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --modversion c-capnproto
 pkg-config --variable=codegen c-capnproto
-cc -o app app.c $(pkg-config --cflags --libs c-capnproto)
+cc -o app app.c $(pkg-config --cflags --libs c-capnproto) \
+    -Wl,-rpath,"$(pkg-config --variable=libdir c-capnproto)"
 #+end_src
 
 =codegen= expands to the installed =capnpc-c=.
-A multiarch Meson install places the =.pc= file under
-=lib/<triplet>/pkgconfig=. Add that directory to =PKG_CONFIG_PATH=.
 
 =meson.build= calls =meson.override_dependency('c-capnproto', libcapnp_dep)=.
 With no install, a wrap file builds this tree as a subproject. Tests

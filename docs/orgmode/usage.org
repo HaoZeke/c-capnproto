@@ -3,17 +3,23 @@
 
 * Generating C from a schema
 
-=capnp= searches =$PATH= for =capnpc-c=. After =meson install=:
+=capnp= searches =$PATH= for =capnpc-c=. After =meson install=, with that prefix's =bin= on =PATH=:
 
 #+begin_src sh
-capnp compile -I${prefix}/share/c-capnproto -o c schema.capnp
+capnp compile -I${prefix}/share/c-capnproto -o c tests/addressbook.capnp
 #+end_src
 
-From a source checkout, point at the plugin and =compiler/= for =c.capnp=:
+From a source checkout, after =meson compile -C build=, the plugin is
+=build/capnpc-c= and =-Icompiler= finds =c.capnp=.
+This command regenerates the checked-in addressbook sources:
 
 #+begin_src sh
-capnp compile -Icompiler -o ./capnpc-c schema.capnp
+capnp compile -Icompiler -o./build/capnpc-c tests/addressbook.capnp
 #+end_src
+
+Put your schema path in place of =tests/addressbook.capnp=.
+=-o ./capnpc-c= looks for the plugin in the current directory.
+The Meson build writes the plugin to =build/capnpc-c=.
 
 Generated headers include =<capnp_c.h>=.
 =c.capnp.h= is the generated header for the annotation schema and is
@@ -50,9 +56,11 @@ substitute schema defaults, so a null Text reads as =""= and
 
 * Typical write path
 
-=examples/quickstart/main.c= is a complete program. The calls are
+=examples/quickstart/main.c= is a complete program. The write calls are
 =capn_init_malloc= and =new_Person=, then =write_Person= and
-=capn_set_root=, then =capn_write_mem= and =capn_free=. The include
+=capn_set_root=, then =capn_write_mem= and =capn_free=.
+The read calls =capn_init_mem=, then =capn_validate=, then =read_Person=.
+The include
 path contains =lib/= and =compiler/=. The public headers are
 =lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
 
@@ -63,6 +71,28 @@ schema objects. =lib/capn.c= includes =lib/capn-dyn.c=.
 
 Make's built-in rule may try to compile =${x}.capnp= from =${x}.capnp.c=.
 Disable that with the no-op rule: =%.capnp: ;=.
+
+* Untrusted input
+
+=capn_init_mem= copies the frame. It does not walk the pointer graph.
+=read_*= and =get_*= do not call =capn_validate=, and they do not check
+=capn_ok=. You call =capn_validate= before those accessors when the
+bytes are untrusted. =examples/quickstart/main.c= does:
+
+#+begin_src c
+if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
+    return fail("read");
+if (capn_validate(&rc) != 0) {
+    capn_free(&rc);
+    return fail("validate");
+}
+#+end_src
+
+A return of 0 means every landing stayed in its segment, nesting stayed
+within limit 64, and the walk stayed within the 64MiB traversal budget.
+A return of -1 means you discard the message.
+A failed hop inside an accessor still returns =CAPN_NULL= and sets
+=decode_err=. =capn_ok= is 0 after that hop.
 
 * Lists
 

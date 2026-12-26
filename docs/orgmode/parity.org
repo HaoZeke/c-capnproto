@@ -111,5 +111,7 @@ This library returns =CAPN_NULL= from the hop and sets =decode_err=.
 =capn_ok= is 0 after that hop and 1 after a genuine null.
 =capn_validate= walks the graph and returns -1 on a bad message.
 Generated getters do not check =capn_ok=.
+They do not call =capn_validate=.
+You call =capn_validate= before you use values from untrusted bytes.
 =tests/bounds-test.cpp= covers the walk.
 The trust model is =SECURITY.md=.

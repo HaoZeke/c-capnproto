@@ -33,7 +33,7 @@ meson compile -C build
 meson test -C build --print-errorlogs
 ```
 
-`enable_tests` defaults to `auto`. Setup skips the unit tests when `gtest` is absent. `-Denable_tests=enabled` fails if `gtest` cannot be built. The `capnp` program must be on `PATH` before `meson setup`, because `find_program` bakes that path into the CLI tests.
+`enable_tests` defaults to `auto`. Setup skips the gtest suite when `gtest` is absent and still builds the guide programs. `-Denable_tests=enabled` fails if `gtest` cannot be built. `-Denable_tests=disabled` omits the guide programs. The `capnp` program must be on `PATH` before `meson setup`, because `find_program` bakes that path into `doc-reflect` and the CLI tests.
 
 The guide programs in that run are `doc-quickstart`, `doc-packed`, `doc-canonical`, `doc-empty`, `doc-defaults`, `doc-groups`, `doc-limits`, `doc-multiseg`, `doc-rpc-call`, and, when `capnp` was found, `doc-reflect`. `doc-api-names` checks that `docs/orgmode/reference.org` names every `CAPN_EXPORT` function. Meson test `cpp14-oracle` runs `tests/cpp14-oracle-check.sh`. That script compiles `tests/cpp14-oracle.cc` when pkg-config reports Cap'n Proto 1.4.0. Its stdout must match `tests/cpp14-oracle.out`. Another capnp version exits 77. A missing pkg-config exits 77.
 

@@ -1,110 +1,302 @@
 #+title: RPC
 #+options: toc:2 num:nil
 
-=lib/capn-rpc.h= is a vat for Cap'n Proto RPC levels 1 through 4.
-The vat does not open sockets. A callback sends each framed message,
-and =capn_rpc_handle= consumes one frame. On a Unix-like system,
-=capn_rpc_fd_send= and =capn_rpc_fd_pump= are a blocking transport:
-pass =capn_rpc_fd_send= as the send function and a pointer to the
-descriptor as the context.
+=lib/capn-rpc.h= is the vat for Cap'n Proto RPC levels 1 through 4.
+You feed it 1 frame at a time. It does not open a socket.
+The send callback receives each frame the vat wants the peer to read.
+On a Unix-like system the helpers =capn_rpc_fd_send= and
+=capn_rpc_fd_pump= are that transport. They block, and the header
+compiles them only when =__unix__=, =__unix=, or =__APPLE__= is set.
 
-The wire types come from =compiler/rpc.capnp= and
-=compiler/rpc-threeparty.capnp=. Those generated sources are linked
-into =libcapnp_c=. =rpc-twoparty.capnp= leaves the third-party ids
-empty, so this vat speaks =rpc-threeparty.capnp= instead. That schema
-names a vat by host and port and keys a handoff by a nonce.
+The message types come from =compiler/rpc.capnp=. The network ids come
+from =compiler/rpc-threeparty.capnp=. Both generated sources are linked
+into =libcapnp_c=. =compiler/rpc-twoparty.capnp= leaves =ProvisionId=,
+=RecipientId=, and =ThirdPartyCapId= empty, because a connection of
+exactly 2 vats has no third vat to name. This vat writes the
+three-party structs into those slots. A =VatId= is a host string and a
+=UInt16= port. A handoff is keyed by a =UInt64= nonce.
+Signatures are the [[file:reference.org][reference]]. The live peers are
+the [[file:interop.org][interop]] page.
+
+* One call in one process
+
+You build 2 =struct capn_rpc_conn= values and 2 queues. Each queue is
+the other side's inbox. =capn_rpc_init= zeros that connection and stores
+the send callback. =capn_rpc_set_bootstrap= installs the object that
+answers =Bootstrap=. A null bootstrap answers with an exception.
+
+=capn_rpc_send_bootstrap= returns a question id, or =(uint32_t)-1= when
+the question table is full. You then deliver every queued frame with
+=capn_rpc_handle=. A return of 0 means the frame was handled. Any other
+return means the frame was malformed, or the connection is already
+aborted. After that exchange, =capn_rpc_is_answered= is 1 and
+=capn_rpc_is_failed= is 0. The bootstrap capability is import 0. That
+is the =imported_cap= you pass to the first =capn_rpc_send_call=.
+
+=params_datasz= is the parameter struct's data section in bytes.
+=params_ptrs= is its pointer count. A null fill function leaves the
+parameters zero. =capn_rpc_init= sizes the results struct at 8 data
+bytes and 1 pointer. Call =capn_rpc_set_result_size= when a method you
+serve needs more. The size has to cover the largest results struct on
+that connection.
+
+=capn_rpc_answer_content= copies an answered payload into a
+=struct capn= you own. You free it with =capn_free=. It returns nonzero
+while the question is open or when the Return carried an exception.
+=capn_rpc_handle= does not call =capn_validate=. Generated =read_*=
+functions do not call it either, and they do not check =capn_ok=.
+You call =capn_validate= on that =struct capn= before you read a field.
+A return of -1, or =capn_ok= of 0, means the fields are unusable.
+=capn_init_mem= does not walk the graph. The same rule is in
+=SECURITY.md=.
+
+Inside your dispatch function the parameter pointer still points at the
+incoming message. When =params.seg= is not null, =params.seg->capn= is
+that session. You call =capn_validate= on it before you trust a word.
+Dispatch returns 0 to send the results you wrote. It returns
+=CAPN_RPC_PENDING= (-2) to answer later. Any other nonzero value sends
+an exception. The =params= pointer is invalid after dispatch returns,
+so you copy the bytes out first.
+
+=capn_rpc_send_finish= tells the peer you are done with that answer.
+Before the Return arrives, Finish cancels the call. =capn_rpc_free=
+releases frames the connection still holds. Leave the connection
+unused until another =capn_rpc_init=.
+
+The program is =examples/doc/rpc-call.c=. The interface id =0x1234= and
+method 1 are local to that file. The handler ignores both. It reads 1
+=UInt32= at offset 0 and writes the double. Meson runs it as
+=doc-rpc-call=. From a source checkout:
+
+#+begin_src console
+$ meson setup build
+$ meson compile -C build doc-rpc-call
+$ ./build/doc-rpc-call
+#+end_src
+
+The program prints =rpc=42 calls=1=. =meson test -C build doc-rpc-call=
+runs the same binary.
+
+#+INCLUDE: "../../examples/doc/rpc-call.c" src c
+
+* A connected socket
+
+You connect a =SOCK_STREAM= yourself. Pass =capn_rpc_fd_send= as the
+send function and a pointer to the =int= descriptor as the context.
+When the descriptor is readable, call =capn_rpc_fd_pump=. It reads 1
+frame, calls =capn_rpc_handle=, and frees the buffer. It returns 0
+when the frame was handled, 1 at end of stream before any byte, and
+-1 on a short read, a refused frame, or a handler error.
+
+The bytes are the stream framing from the Cap'n Proto encoding spec.
+The first word is the segment count minus 1, little-endian. Each
+following word is a segment size in 8-byte words, little-endian. The
+table is padded to 8 bytes, then the segments follow.
+=capn_write_mem= writes that layout, and the send path uses it.
+=capn_rpc_fd_read_frame= refuses a count word of 511 or more, which is
+512 segments. It also refuses segment bodies that sum to more than
+64 MiB. That size cap is separate from the 64 MiB traversal budget
+inside =capn_validate=.
+
+A server that speaks the generated Adder stubs looks like this. The
+full program, including =accept=, is =interop/rpc_server.c=.
+
+#+begin_src c
+int fd; /* connected descriptor */
+struct capn_rpc_conn conn;
+struct Adder_server server;
+
+memset(&server, 0, sizeof server);
+server.on_add = on_add;
+capn_rpc_init(&conn, capn_rpc_fd_send, &fd);
+capn_rpc_set_bootstrap(&conn, &server, Adder_dispatch);
+capn_rpc_set_result_size(&conn, Adder_RESULT_DATASZ, Adder_RESULT_PTRS);
+for (;;) {
+        if (capn_rpc_fd_pump(&conn, fd) != 0)
+                break;
+}
+capn_rpc_free(&conn);
+#+end_src
+
+=interop/rpc_client.c= is the matching client. It reads 1 frame and
+calls =capn_rpc_handle= itself, which is the same pair
+=capn_rpc_fd_pump= runs. The client passes the port in =argv[1]= and
+connects to =127.0.0.1=. The C++ peer listens on that same address.
+Meson runs both directions as =rpc_interop_cpp= when a C++ toolchain,
+=capnp-rpc=, =capnpc-c++=, and =bash= are present. The
+[[file:interop.org][interop]] page lists the other peer tests.
 
 * Level 1
 
-=capn_rpc_set_bootstrap= installs the object a peer receives from
-=Bootstrap=. =capn_rpc_send_bootstrap= asks for the peer's object.
-The answer's import id is 0 for that first capability.
-=capn_rpc_send_call= then calls a method. =params_datasz= is the
-parameter struct's data size in bytes, and =params_ptrs= is its
-pointer count. A null fill function leaves the parameters zero.
-
-Dispatch returns 0 to send the results it wrote.
-It returns =CAPN_RPC_PENDING= (-2) to answer later with =capn_rpc_return=.
-Any other nonzero value sends an exception. =params= dies when dispatch returns, so
-copy bytes out first. A =Finish= that arrives before the deferred
-return cancels the call: =capn_rpc_return= then returns -1.
-
-=capn_rpc_send_pipelined_call= calls a capability inside an answer
-that has not arrived. The path is a list of pointer indexes into the
-results.
+=capn_rpc_send_call= calls a method on an import. =capn_rpc_send_pipelined_call=
+calls a capability inside an answer that has not arrived. =path= is the
+=PromisedAnswer= transform: 1 pointer index per step into the results.
+=capn_rpc_send_pipelined_call= sends the path you pass. A resolved
+import keeps a path of 9 steps, and the next call sends those 9 steps.
+=PipelineLongerThanEightOps= in =tests/rpc-client-test.cpp= expects
+that length. An unknown pipeline op aborts the connection.
 
 An incoming =Resolve= is applied by =handle_resolve= in =lib/capn-rpc.c=.
-That function stores the resolved target on the import.
-When the promise already has calls and the target is a capability this vat hosts, it sends =Disembargo=.
-Outgoing promises use =capn_rpc_export_promise= and one of the =capn_rpc_resolve*= calls.
+That function stores the target on the import. When the promise already
+has calls and the target is a capability this vat hosts, it sends
+=Disembargo=. You export a promise with =capn_rpc_export_promise=. You
+settle it with =capn_rpc_resolve=, =capn_rpc_resolve_import=, or
+=capn_rpc_resolve_exception=. =capn_rpc_promise_state= reports whether
+a Resolve has been applied to an import.
+
+A dispatch that returns =CAPN_RPC_PENDING= keeps the results pointer.
+You record =capn_rpc_current_question= and =capn_rpc_current_generation=
+before you return. Later you fill that pointer, or the pointer from
+=capn_rpc_pending_results=, and call =capn_rpc_return=. A Finish that
+arrives first cancels the call: =capn_rpc_return= then returns -1 and
+sends nothing. Filling the results pointer is still allowed, because
+the message stays until that return. A reused question id has a new
+generation, so the old return cannot complete it.
+=capn_rpc_return_exception= answers with a reason string instead.
+
+To put a capability in a payload, call one of these from the fill
+function or from dispatch, then store the pointer with =capn_setp=:
+
+- =capn_rpc_new_export_cap= exports an object this vat hosts.
+- =capn_rpc_new_import_cap= hands back a capability the peer hosts.
+- =capn_rpc_new_promise_cap= is a =senderPromise=.
+- =capn_rpc_new_answer_cap= is a =receiverAnswer=. =path= is the transform.
+
+Each returns a null pointer when the payload already holds
+=CAPN_RPC_MAX_PENDING_CAPS= (16). =capn_rpc_param_cap= reads a
+capability pointer during dispatch. =*is_export= is 0 for a capability
+the peer hosts and 1 for one of your exports passed back. A
+=senderHosted= import you look up during dispatch is your reference.
+You release it with =capn_rpc_send_release=. The other =senderHosted=
+parameters are released when the call ends. =capn_rpc_answer_cap= and
+=capn_rpc_answer_cap_id= read an import from an answer. An import you
+read is yours. Finish releases the answer's other imports.
 
 * Level 2
 
-=Persistent.save= is an ordinary method
-(interface =0xc8cb212fcd9f5691=, method 0). The application writes
-whatever SturdyRef it wants into the results. The vat does not store
-SturdyRefs.
+=Persistent.save= is an ordinary method. The interface id is
+=0xc8cb212fcd9f5691= and the method ordinal is 0, from
+=persistent.capnp=. You write whatever SturdyRef you want into the
+results. The vat does not store SturdyRefs. =tests/rpc-client-test.cpp=
+sends that call and checks that method 1 on the same interface is not
+treated as save.
 
 * Level 3
 
-=capn_rpc_set_vat= shares handoff state across a vat's connections.
+Call =capn_rpc_set_vat= after =capn_rpc_init= and before any Provide.
+Connections that share a =struct capn_rpc_vat= share the handoff
+table. A connection with no vat uses the struct embedded in the
+connection, which is what 2 parties want. =vat= has to outlive the
+connection. The table holds =CAPN_RPC_MAX_PROVISIONS= (32) provisions.
+
 =capn_rpc_send_provide= asks the peer to hold an import for a third
-vat, keyed by a nonce. =capn_rpc_send_accept= claims it.
-A nonzero embargo flag holds the Accept until
-=capn_rpc_send_disembargo_provide= names that Provide question.
+vat. You pass the import id, the recipient host and port, and the
+nonce. The return value is the question id. A later
+=Disembargo.context.provide= names that question.
+=capn_rpc_send_accept= claims a provision by nonce. A nonzero embargo
+argument holds the Accept until =capn_rpc_send_disembargo_provide=
+names the Provide question. The Return goes to the connection that
+sent Accept, not to the connection that sent Disembargo.
+=capn_rpc_embargoed_accepts= counts Accepts still waiting.
 
 =capn_rpc_write_third_party_cap= fills a =thirdPartyHosted=
-descriptor. The fields are the host to dial and the nonce.
-The vine is the third field. The vine is an
-ordinary import through the introducer, so calls work before the
-pickup. =capn_rpc_introduction_done= releases the vine after the
-third party has handed the capability over. Opening the connection
-to that host is the caller's job.
-=tests/rpc-handoff-test.cpp= runs the flow across three vats.
-=scripts/gen-rpc-frames.sh --check= compares the level 3 frames with
-the =capnp= tool.
+=CapDescriptor=. Field =id= (=@0=) is a =ThirdPartyCapId=: the host,
+the port, and the nonce. Field =vineId= (=@1=) is the export the
+introducer keeps. Calls on that import work before the third vat
+answers. =capn_rpc_introduction_done= releases that import after the third
+vat has handed the capability over. You call it only then. It returns
+-1 when that nonce is not held. Opening the connection to the host is
+your job. The introduction table holds =CAPN_RPC_MAX_INTRODUCTIONS= (8)
+entries. =struct capn_rpc_introduction= stores the host in
+=CAPN_RPC_MAX_HOST= (64) bytes, including the terminating NUL. An
+incoming =thirdPartyHosted= host of 64 bytes or more is not recorded.
+=capn_rpc_send_provide= writes the host string you pass.
+
+=tests/rpc-handoff-test.cpp= runs this flow across 3 vats.
+=scripts/gen-rpc-frames.sh --check= compares
+=tests/fixtures/rpc-provide.bin=, =rpc-accept.bin=, and
+=rpc-introduce.bin= with =capnp encode= of
+=compiler/rpc-threeparty-frames.capnp=.
 
 * Level 4
 
-=Join= compares capabilities for reference equality.
-=tests/rpc-join-test.cpp= covers it. The C++ 1.4.0 reference answers
-=Join= with unimplemented.
-
-* Streaming and shutdown
-
-A method declared =-> stream= has no result struct.
-=capn_rpc_stream_init= sets the window.
-=capn_rpc_stream_send= sends one call.
-=capn_rpc_stream_finish= waits for the window to drain.
-The window is clamped to =CAPN_RPC_STREAM_MAX_WINDOW= (64).
-
-=capn_rpc_send_abort= ends the connection. =capn_rpc_is_aborted= is 1
-afterwards, on both sides once the peer has handled the frame.
-Outstanding questions on the receiving side become failed.
+An incoming =Join= asks whether several capabilities are the same
+object. There is no =capn_rpc_send_join=. You build the =Join= messages
+and pass them to =capn_rpc_handle=, which is what
+=tests/rpc-join-test.cpp= does. Each part carries a =JoinKeyPart= from
+=compiler/rpc-threeparty.capnp=: =joinId=, =partCount=, and =partNum=.
+A =partCount= of 0, a =partCount= above =CAPN_RPC_MAX_JOIN_PARTS= (16),
+or a =partNum= outside that count is rejected on its own. The vat holds
+=CAPN_RPC_MAX_JOINS= (8) joins. It answers every part once the last
+part arrives. The results are a =JoinResult=. On a match, exactly 1 of
+those Returns carries the capability. A part that does not name a
+capability this vat hosts fails the set, and those Returns carry no
+capability. Cap'n Proto C++ 1.4.0 answers =Join= with unimplemented, so
+a C++ peer does not complete this exchange.
 
 * Generated stubs
 
-Put =$C.rpcstubs= on the schema file. For each interface method the
-plugin emits the parameter and result structs.
-It emits a client helper =<Interface>_call_<method>= and a result reader
-=<Interface>_results_<method>=. It also emits =struct <Interface>_server=.
-=<Interface>_dispatch= routes to =on_<method>=.
-Set the connection's result size from =<Interface>_RESULT_DATASZ= and
-=<Interface>_RESULT_PTRS=.
-A handler return of =CAPN_RPC_PENDING= keeps results written through
-the results pointer. =<Interface>_return_<method>= or
-=capn_rpc_return= answers later.
-A subclass dispatch forwards a call whose interface id is a
-superclass, including a grandparent, to the server stored in
-=super_<Superclass>=.
-=tests/rpcstubs-test.cpp= and =tests/rpcstubs.capnp= are the generated
-shape.
+Put =$C.rpcstubs= on the schema file, as =compiler/adder.capnp= and
+=tests/rpcstubs.capnp= do. For each method the plugin emits the
+parameter struct, the result struct, a client helper, a result reader,
+and a return helper:
 
-* In-process call
+| You call | Role |
+|----------+------|
+| =Adder_call_add= | =capn_rpc_send_call= with =Adder_INTERFACE_ID= and ordinal 0 |
+| =Adder_results_add= | =capn_rpc_answer_content=, then =read_Adder_add_results= |
+| =Adder_return_add= | write the results, then =capn_rpc_return= |
 
-=examples/doc/rpc-call.c= builds two vats and bootstraps.
-It then calls a method that doubles a =UInt32=.
-Meson runs it as =doc-rpc-call=.
-The program prints =rpc=42 calls=1=.
+=Adder_INTERFACE_ID= is =0xea01e10cbc414411=. =struct Adder_method=
+holds =ordinal=, =params_datasz=, =params_ptrs=, =results_datasz=, and
+=results_ptrs=. =Adder_add_method= is ={0, 16, 0, 8, 0}=: ordinal 0,
+16 data bytes, 0 pointers in, 8 data bytes and 0 pointers out.
+=struct Adder_server= holds =on_add= and the other method pointers.
+=Adder_dispatch= is the function you pass to =capn_rpc_set_bootstrap=.
+You pass =Adder_RESULT_DATASZ= and =Adder_RESULT_PTRS= to
+=capn_rpc_set_result_size=. For Adder those macros are 8 and 1.
 
-#+INCLUDE: "../../examples/doc/rpc-call.c" src c
+=Adder_results_add= reads the fields before it returns. That read does
+not call =capn_validate=. When the peer is untrusted, call
+=capn_rpc_answer_content=, then =capn_validate=, and only then
+=read_Adder_add_results=. Discard the struct when validation returns
+-1 or =capn_ok= is 0.
+
+A handler return of =CAPN_RPC_PENDING= skips the generated write. You
+answer later with =Adder_return_add= or =capn_rpc_return=.
+=interop/rpc_server.c= does this in =on_borrow=. A method declared
+=-> stream= has no result struct. Its handler takes the parameter
+struct and a =capn_ptr=, and its return helper takes no result struct.
+=ticks= in =tests/rpcstubs.capnp= is that shape.
+
+A subclass dispatch forwards a call whose interface id is a superclass,
+including a grandparent, to the server stored in =super_<Superclass>=.
+You zero the server struct, then set those pointers.
+=CountLeaf= in =compiler/adder.capnp= extends =CountMid= and =Adder=.
+=CountMid= extends =CountBase=. =interop/rpc_server.c= fills
+=super_CountMid= and =super_Adder=. =tests/rpcstubs-test.cpp= checks
+the generated names.
+
+* Streaming and abort
+
+=capn_rpc_stream_init= sets the window. A window below 1 becomes 1. A
+window above =CAPN_RPC_STREAM_MAX_WINDOW= (64) becomes 64. The wire
+messages are ordinary Call and Return pairs. The window is local
+policy.
+
+=capn_rpc_stream_send= sends 1 call and records its question id. When
+the window is already full, it finishes the oldest question first. If
+that question is still unanswered, or the Return failed, the stream is
+marked failed and this send returns -1. The function does not read the
+socket. You pump frames so the Returns arrive before the window fills.
+After any failure, later sends return -1 immediately.
+=capn_rpc_stream_finish= finishes every question still in the window
+the same way. It returns 0 when every outstanding question succeeded,
+and -1 when any failed or was still open. =tests/rpc-client-test.cpp= drives
+the window.
+
+=capn_rpc_send_abort= sends =Message.abort= and refuses further
+messages on this connection. =capn_rpc_is_aborted= is 1 afterwards, on
+both sides once the peer has handled the frame. Outstanding questions
+on the receiving side become failed. =capn_rpc_handle= on an aborted
+connection returns -1.

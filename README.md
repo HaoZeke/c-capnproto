@@ -24,11 +24,14 @@ canonical pure-C Cap'n home next to
 
 > ## Security warning
 
-> Decode rejects out-of-segment pointer landings, applies a 64MiB traversal
-> budget, and walks the pointer graph (`capn_validate`, nesting limit 64).
-> Failed hops are still `CAPN_NULL`; check `capn_ok` to tell them from a
-> missing field. This is still **not** C++ `MessageReader` throw-parity.
-> Do **not** treat generated readers as untrusted-safe. See
+> Each pointer hop rejects an out-of-segment landing and counts against a
+> 64MiB traversal budget (nesting limit 64). A failed hop returns
+> `CAPN_NULL`, the same value as a missing field. `capn_ok` is 0 after
+> that hop. Generated accessors such as `read_Person` do not call
+> `capn_validate` and do not check `capn_ok`. You call `capn_validate`
+> after `capn_init_mem` and before those accessors. It returns -1 when
+> the graph is out of bounds, over the nesting limit, over the budget,
+> or cyclic. This is not C++ `MessageReader` throw-parity. See
 > [SECURITY.md](SECURITY.md).
 
 ## Building (Meson, recommended)
@@ -43,7 +46,29 @@ meson compile -C build
 meson install -C build   # optional: put capnpc-c on PATH
 ```
 
-`enable_tests` defaults to `auto`: setup skips the unit tests when `gtest` is absent. `-Denable_tests=enabled` fails if `gtest` cannot be built.
+`enable_tests` defaults to `auto`. Setup skips the gtest suite when `gtest` is absent, and still builds the guide programs (`doc-quickstart` and the other `doc-*` tests). `-Denable_tests=enabled` fails if `gtest` cannot be built. `-Denable_tests=disabled` builds the library and `capnpc-c` only.
+
+## One example
+
+[`examples/quickstart/main.c`](examples/quickstart/main.c) writes one `Person` and reads it back. `read_Person` does not validate the bytes. The program calls `capn_validate` first:
+
+```c
+if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
+    return fail("read");
+if (capn_validate(&rc) != 0) {
+    capn_free(&rc);
+    return fail("validate");
+}
+rp.p = capn_getp(capn_root(&rc), 0, 1);
+read_Person(&out, rp);
+```
+
+```sh
+meson compile -C build
+./build/doc-quickstart
+```
+
+The program prints `id=17 name=Firstname Lastname phones=2 school=of life`.
 
 ## Building (CMake, optional)
 
@@ -61,6 +86,8 @@ ctest --test-dir build-cmake
 `capn-test` runs when GTest is found.
 `ctest` also runs `rpc-schema-export-test`.
 It also runs `capn-public-exports` and `capn-public-exports-comment`.
+The default CMake library is static.
+`capn-public-exports` skips on that archive and checks a shared library.
 `make check` runs that same set.
 Meson runs the RPC programs and the codec programs.
 It also runs the `capnp` CLI interop programs.
@@ -124,16 +151,37 @@ make install
 autotools each substitute `@PACKAGE_VERSION@`, `@prefix@`, `@exec_prefix@`,
 `@libdir@`, `@bindir@`, and `@includedir@`.
 
-```sh
-export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-pkg-config --modversion c-capnproto
-pkg-config --variable=codegen c-capnproto
-cc -o app app.c $(pkg-config --cflags --libs c-capnproto)
+A Meson install puts `c-capnproto.pc` in `lib/<triplet>/pkgconfig`.
+`lib/pkgconfig` under the prefix does not hold that file. `lib/<triplet>` is
+also off the default loader path, so the link line records it with
+`-rpath`. CMake and autotools install the `.pc` file in `lib/pkgconfig`.
+The `find` below locates the file for any of the three.
+
+`app.c`:
+
+```c
+#include <capnp_c.h>
+int main(void) {
+    struct capn c;
+    capn_init_malloc(&c);
+    if (capn_validate(&c) != 0)
+        return 1;
+    capn_free(&c);
+    return 0;
+}
 ```
 
-A multiarch Meson install places the file under `lib/<triplet>/pkgconfig`.
-Add that directory to `PKG_CONFIG_PATH` as well. `codegen` expands to the
-installed `capnpc-c`.
+```sh
+prefix=/usr/local
+pc="$(find "${prefix}/lib" -name c-capnproto.pc -print -quit)"
+export PKG_CONFIG_PATH="$(dirname "${pc}")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+pkg-config --modversion c-capnproto
+pkg-config --variable=codegen c-capnproto
+cc -o app app.c $(pkg-config --cflags --libs c-capnproto) \
+    -Wl,-rpath,"$(pkg-config --variable=libdir c-capnproto)"
+```
+
+`codegen` expands to the installed `capnpc-c`.
 
 ### Meson wrap and subproject
 
@@ -174,15 +222,17 @@ The `compiler` directory contains the C language plugin (`capnpc-c`) for use wit
 `capnp` will by default search `$PATH` for `capnpc-c` - if it's on your PATH, you can generate code for your schema as follows:
 
 ```sh
-# after meson install; ${prefix} is /usr/local by default
-capnp compile -I${prefix}/share/c-capnproto -o c schema.capnp
+# after meson install; put ${prefix}/bin on PATH. ${prefix} is /usr/local by default
+capnp compile -I${prefix}/share/c-capnproto -o c tests/addressbook.capnp
 ```
 
-Otherwise, you can specify the path to the c plugin. From a source checkout, `-Icompiler` finds the same schema:
+Otherwise, pass the plugin path. From a source checkout, after `meson compile -C build`, `-Icompiler` finds `c.capnp` and the plugin is `build/capnpc-c`. This command regenerates the checked-in addressbook sources:
 
 ```sh
-capnp compile -Icompiler -o ./capnpc-c schema.capnp
+capnp compile -Icompiler -o./build/capnpc-c tests/addressbook.capnp
 ```
+
+Replace `tests/addressbook.capnp` with your schema. `-o ./capnpc-c` looks for the plugin in the current directory. The Meson build writes the plugin to `build/capnpc-c`.
 
 `capnp` generates a C struct that corresponds to each capn proto struct, along with read/write functions that convert to/from capn proto form. Generated headers `#include <capnp_c.h>`. `c.capnp.h` is the annotation schema header and is installed next to `capnp_c.h`.
 
@@ -226,7 +276,7 @@ unpacked bytes memcmp-equals `capnp convert binary:packed`. Allocating
 nested objects in a different order is still valid wire, but the bytes
 differ.
 
-The runnable write and read is [`examples/quickstart/main.c`](examples/quickstart/main.c). Meson runs it as `doc-quickstart`.
+The runnable write and read is [`examples/quickstart/main.c`](examples/quickstart/main.c). It calls `capn_validate` before `read_Person`. Meson runs it as `doc-quickstart`. `./build/doc-quickstart` prints `id=17 name=Firstname Lastname phones=2 school=of life`.
 
 Canonical form (`encoding.html`) is a single-segment rewrite with no far
 pointers and no holes. The layout is preorder. Trailing zero data words

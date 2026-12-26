@@ -33,10 +33,12 @@ meson compile -C build
 meson test -C build --print-errorlogs
 #+end_src
 
-=enable_tests= defaults to =auto=. Setup skips the unit tests when
-=gtest= is absent. =-Denable_tests=enabled= fails if =gtest= cannot
-be built. The =capnp= program must be on =PATH= before =meson setup=,
-because =find_program= bakes that path into the CLI tests.
+=enable_tests= defaults to =auto=. Setup skips the gtest suite when
+=gtest= is absent and still builds the guide programs.
+=-Denable_tests=enabled= fails if =gtest= cannot be built.
+=-Denable_tests=disabled= omits the guide programs.
+The =capnp= program must be on =PATH= before =meson setup=,
+because =find_program= bakes that path into =doc-reflect= and the CLI tests.
 
 The guide programs are part of that run: =doc-quickstart=,
 =doc-packed=, =doc-canonical=, =doc-empty=, =doc-defaults=,

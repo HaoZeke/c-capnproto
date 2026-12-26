@@ -1,30 +1,145 @@
 #+title: Interop
 #+options: toc:2 num:nil
 
+2 checks live in this tree. The first compares bytes with the
+=capnp= CLI. The second opens a socket to Cap'n Proto C++ and exchanges
+RPC. The RPC calls themselves are the [[file:rpc.org][RPC]] page.
+
 * Official capnp CLI
 
-=tests/capnp-cli-interop-test.cpp= memcmp-equals:
+=tests/capnp-cli-interop-test.cpp= memcmp-equals 3 encodings:
 
-- schema-order encode vs =capnp encode=
-- =capn_canonicalize= vs =capnp convert binary:canonical=
-- packed of those unpacked bytes vs =capnp convert binary:packed=
+- schema-order encode against =capnp encode=
+- =capn_canonicalize= against =capnp convert binary:canonical=
+- packed form of those unpacked bytes against =capnp convert binary:packed=
 
-Meson registers the gtest only when =find_program('capnp')= succeeds.
-The workflow installs the distro =capnproto= package and does not pin
-a version. Reader and codec tests in the tree name Cap'n Proto C++ 1.4.0.
+Meson registers the test =capnp-cli-interop-test= only when
+=find_program('capnp')= succeeds. The CI workflow installs the distro
+=capnproto= package and does not pin a version. Reader tests and codec
+tests in this tree name Cap'n Proto C++ 1.4.0. From a source checkout,
+after =meson setup build=:
+
+#+begin_src console
+$ meson test -C build capnp-cli-interop-test
+#+end_src
+
+The same binary also runs the reflection, JSON, and brand comparisons
+that Meson compiles into it. Those comparisons use the =capnp= binary
+Meson found, passed as =CAPNP_CLI=.
 
 * capnp-fortran goldens
 
-Encode/decode against the capnp-fortran AddressBook goldens lives in
-=tests/fortran-golden-test.cpp= (=tests/fortran-golden.md=). The C
-runtime is the golden-master peer for
-[[https://capnp-fortran.rgoswami.me][capnp-fortran]] =capnp_cabi= and for
-[[https://capnp-janet.rgoswami.me][capnp-janet]] wire tests.
+Encode and decode against the capnp-fortran AddressBook goldens live in
+=tests/fortran-golden-test.cpp=. The notes are =tests/fortran-golden.md=.
+The 3 fixture files are:
+
+| File | Bytes | Role |
+|------+-------+------|
+| =tests/fixtures/addressbook.bin= | 288 | framed flat message |
+| =tests/fixtures/addressbook.packed.bin= | 151 | packed framing of that message |
+| =tests/fixtures/addressbook.canonical.bin= | 272 | canonical form, no segment table |
+
+The payload is 2 people, Alice (id 123) and Bob (id 456). A missing
+fixture fails the test. The same bytes are pinned as hex arrays, so a
+truncated file fails =CommittedBinsMatchPinnedHex=. This test is part
+of the Meson target =capn-test=. The C runtime is the golden-master
+peer for [[https://capnp-fortran.rgoswami.me][capnp-fortran]] =capnp_cabi=
+and for [[https://capnp-janet.rgoswami.me][capnp-janet]] wire tests.
+
+* Live C++ peer
+
+Level 1 messages (=Bootstrap=, =Call=, =Return=, =Finish=, =Release=,
+=Resolve=, =Disembargo=) are defined in =compiler/rpc.capnp=. Cap'n
+Proto C++ and this vat both speak that file, so those messages
+interoperate. The C++ programs use =EzRpcServer= and =EzRpcClient=,
+which speak =rpc-twoparty.capnp=. This vat writes
+=compiler/rpc-threeparty.capnp= into the network-specific slots.
+Provide, Accept, and =thirdPartyHosted= need a peer that reads those
+structs. C++ 1.4.0 answers =Join= with unimplemented, and this vat has
+no =capn_rpc_send_join=.
+
+Both sides use stream framing. The first word is the segment count
+minus 1, little-endian, then 1 little-endian word count per segment,
+padded to 8 bytes, then the segments. =capn_rpc_fd_send= writes that
+layout. =interop/frame_le.h= loads the header words as little-endian bytes.
+Meson test =frame-le-test= covers those loads.
+=interop/frame_wrap_test.c= feeds =rpc_client_c= a segment count that
+wraps, and the client exits nonzero. Meson runs that program as
+=frame-wrap=.
+
+The peer schema is =compiler/adder.capnp=. =Adder= is interface
+=0xea01e10cbc414411=. =CountLeaf= extends =CountMid= and =Adder=, and
+=CountMid= extends =CountBase=, so a call may carry any of those
+interface ids. =interop/tail.capnp= and =interop/mirror.capnp= are the
+other 2 schemas. Each program takes the port as =argv[1]=.
+=interop/rpc_peer_server.c++= also accepts =client <port>=, which
+connects instead of listening. =interop/run_rpc_interop.sh= picks a
+free port in 30000..49999, starts the server, and waits until that port
+is in the listen table. =interop/run_rpc_promise.sh= does the same, then
+runs the C++ binary as =client <port>=.
+
+Meson builds these targets only when the C++ language is available and
+=dependency('capnp-rpc')=, =capnpc-c++=, and =bash= are found. Otherwise
+setup prints =interop/rpc: skipped (needs a C++ toolchain, capnp-rpc, and the capnp tools).=
+When they are found:
+
+#+begin_src console
+$ meson test -C build rpc_interop_cpp
+$ meson test -C build rpc_interop_cpp_promise
+$ meson test -C build rpc_tail_cpp
+$ meson test -C build rpc_reflect_cpp
+$ meson test -C build rpc_release_cpp
+$ meson test -C build rpc_release_cpp_finish
+$ meson test -C build frame-wrap
+#+end_src
+
+| Test | Server | Client | Pass line |
+|------+--------+--------+-----------|
+| =rpc_interop_cpp= | =interop/rpc_peer_server.c++= then =interop/rpc_server.c= | =interop/rpc_client.c= then =interop/rpc_peer_client.c++= | =All rpc interop assertions passed.= then =All reverse rpc interop assertions passed.= |
+| =rpc_interop_cpp_promise= | =interop/rpc_promise_server.c= | =interop/rpc_peer_server.c++= as =client= | =C++ client promise interop passed.= then =C++ client embargo interop passed.= |
+| =rpc_tail_cpp= | =interop/tail_server.c++= | =interop/tail_client.c= | exit 0. The adopted relay result is 41 |
+| =rpc_reflect_cpp= | =interop/reflect_server.c= | =interop/reflect_client.c++= | =reflect ok= |
+| =rpc_release_cpp= | =interop/release_server.c++= | =interop/release_client.c= | =All rpc release interop assertions passed.= |
+| =rpc_release_cpp_finish= | =interop/release_c_server.c= | =interop/release_server.c++= as =client= | =C++ client release interop passed.= |
+
+=rpc_client.c= bootstraps =CountLeaf= and checks =add(20, 22)= is 42,
+=tag(9, "wire")= echoes both fields, =inc(7)= is 8, =twice(3)= is 6, and
+=dec(10)= is 9. It then pipelines =add(7, 8)= through =defer= and
+expects 15, checks embargo order on =seq=, and calls =add(20, 22)= on
+the capability =borrow= returns. The generated readers
+(=Adder_results_tag= and the rest) call =read_*= and do not call
+=capn_validate=. You call =capn_validate= on the =struct capn= from
+=capn_rpc_answer_content= before you use a field from the peer. The
+in-process program on the [[file:rpc.org][RPC]] page shows that call.
+
+=rpc_promise_server.c= exports a promise from =defer= and resolves it
+in =fulfill=. The C++ client pipelines =add= before that resolve.
+=tail_server.c++= answers =Hub.relay= with =tailCall= of =Echo.echo=.
+The C client returns =CAPN_RPC_PENDING= from the inner call and later
+calls =capn_rpc_return=. =reflect_server.c= serves =Mirror=
+(=0xb14a11ee00000003=) and hands a =Seq= cap back.
+=release_client.c= checks which caps a Finish or a Release drops.
+
+* Level 3 frames
+
+=scripts/gen-rpc-frames.sh --check= rebuilds 3 frames with =capnp encode=
+of =compiler/rpc-threeparty-frames.capnp= and cmp-equals them to:
+
+- =tests/fixtures/rpc-provide.bin=
+- =tests/fixtures/rpc-accept.bin=
+- =tests/fixtures/rpc-introduce.bin=
+
+The script needs =capnp= on =PATH=. It prints =ok= and the =capnp --version=
+string for each file that matches. A mismatch exits 1.
 
 * Sibling runtimes
 
 | Runtime | Role |
 |---------+------|
-| this library | Pure C + =capnpc-c= |
+| this library | C runtime and =capnpc-c= |
 | [[https://capnp-fortran.rgoswami.me][capnp-fortran]] | F2018, plugin, RPC, C ABI shim |
-| [[https://capnp-janet.rgoswami.me][capnp-janet]] | Janet module + embeddable C |
+| [[https://capnp-janet.rgoswami.me][capnp-janet]] | Janet module and embeddable C |
+
+The 4 repositories that share =rpc-threeparty.capnp= are this one,
+capnp-fortran, capnp-janet, and
+[[https://github.com/HaoZeke/capnp-ts][capnp-ts]].

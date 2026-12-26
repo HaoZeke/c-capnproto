@@ -81,7 +81,14 @@ static int doubler(void *server, uint64_t interface_id, uint16_t method_id,
 	(void)method_id;
 	calls++;
 	capn_resolve(&params);
-	in = params.type == CAPN_STRUCT ? capn_read32(params, 0) : 0;
+	if (params.type != CAPN_STRUCT)
+		in = 0;
+	else if (params.seg == NULL || params.seg->capn == NULL ||
+		 capn_validate(params.seg->capn) != 0 ||
+		 !capn_ok(params.seg->capn))
+		return -1;
+	else
+		in = capn_read32(params, 0);
 	capn_write32(results, 0, in * 2);
 	return 0;
 }
@@ -127,6 +134,12 @@ int main(void)
 		return fail("call");
 	}
 	arc = capn_rpc_answer_content(&client, call, &msg, &content);
+	if (arc == 0 && (capn_validate(&msg) != 0 || !capn_ok(&msg))) {
+		capn_free(&msg);
+		capn_rpc_free(&client);
+		capn_rpc_free(&vat);
+		return fail("validate");
+	}
 	if (!capn_rpc_is_answered(&client, call) ||
 	    capn_rpc_is_failed(&client, call) || arc != 0 ||
 	    capn_read32(content, 0) != 42 || calls != 1) {

@@ -1,9 +1,16 @@
 #+title: Tutorial
 #+options: toc:2 num:nil
 
-This is the AddressBook sample from =tests/addressbook.capnp=, the same
-schema as Cap'n C++. The runnable form is
-=tests/example-test.cpp= (=Examples.RoundTripPerson=).
+This page builds one =Person= from =tests/addressbook.capnp= and reads
+that message back. The program is =examples/quickstart/main.c=.
+Meson builds it as =doc-quickstart=.
+=tests/example-test.cpp= covers the same schema in the gtest suite
+(=Examples.RoundTripPerson=).
+
+Generated accessors do not validate untrusted bytes.
+=read_Person= does not call =capn_validate=.
+You call =capn_validate= after =capn_init_mem= and before =read_Person=.
+The quickstart does that.
 
 * Generate C
 
@@ -35,8 +42,15 @@ the checked-in =tests/addressbook.capnp.c= is what the quickstart links.
 Zero optional pointer fields before =write_*=.
 Call =capn_set_root= after =write_*=.
 Without that call the framed bytes are a legal empty message.
-The program is =examples/quickstart/main.c=, and Meson runs it as
-=doc-quickstart=.
+The program is =examples/quickstart/main.c=.
+Meson builds it as =doc-quickstart=.
+
+#+begin_src console
+$ meson compile -C build
+$ ./build/doc-quickstart
+#+end_src
+
+The program prints =id=17 name=Firstname Lastname phones=2 school=of life=.
 
 #+INCLUDE: "../../examples/quickstart/main.c" src c
 
@@ -47,8 +61,32 @@ the object order matches schema order. See [[file:wire.org][wire]].
 
 * Read
 
-=capn_init_mem= copies the frame. =capn_getp(capn_root(&rc), 0, 1)= is
-the root struct. =read_Person= fills a C struct.
+=capn_init_mem= copies the frame and does not walk the pointer graph.
+=read_Person= does not call =capn_validate=.
+The quickstart calls it before the accessor:
+
+#+begin_src c
+if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
+    return fail("read");
+if (capn_validate(&rc) != 0) {
+    capn_free(&rc);
+    return fail("validate");
+}
+rp.p = capn_getp(capn_root(&rc), 0, 1);
+memset(&out, 0, sizeof out);
+read_Person(&out, rp);
+#+end_src
+
+=capn_validate= returns 0 for this message.
+It returns -1 when a landing is outside its segment, nesting limit 64
+is exceeded, the 64MiB traversal budget is exceeded, or the graph
+contains a cycle.
+A failed hop inside =read_Person= still returns =CAPN_NULL= and sets
+=decode_err=. =capn_ok= is 0 after that hop and 1 after a genuine null.
+The quickstart checks =capn_ok= after =read_Person=.
+
+=capn_getp(capn_root(&rc), 0, 1)= is the root struct.
+=read_Person= fills a C struct.
 =Person_has_name= is 1 when the wire pointer is set.
 A wire-null text field reports =has_= 0, and the getter returns the
 schema default. A text field whose schema stores no default returns

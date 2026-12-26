@@ -68,6 +68,11 @@ int main(void)
 
 	if (capn_init_mem(&rc, buf, (size_t)sz, 0) != 0)
 		return fail("read");
+	/* read_Person does not validate. capn_validate is opt-in. */
+	if (capn_validate(&rc) != 0) {
+		capn_free(&rc);
+		return fail("validate");
+	}
 	rp.p = capn_getp(capn_root(&rc), 0, 1);
 	memset(&out, 0, sizeof out);
 	read_Person(&out, rp);

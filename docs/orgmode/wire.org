@@ -76,6 +76,7 @@ in another segment. =capn_resolve= follows it.
 =capn_new_struct(seg, 0, 0)=. The little-endian bytes are
 =fc ff ff ff 00 00 00 00=, which is the word =0xFFFFFFFC=.
 Meson runs it as =doc-empty=.
+=./build/doc-empty= prints =empty-struct=0xFFFFFFFC=.
 
 #+INCLUDE: "../../examples/doc/empty.c" src c
 
@@ -96,7 +97,20 @@ Set them after init and before a read. A failed hop returns
 =CAPN_NULL= and sets =decode_err=. =capn_ok= is then 0.
 =capn_validate= walks the graph from the root and returns -1 on a
 breach or a cycle. A broken pointer does the same. It does not add to
-=traversal_used=. Generated getters leave the flag for the caller.
+=traversal_used=. Generated getters do not call =capn_validate=.
+They leave =decode_err= for the caller. You call =capn_validate=
+after =capn_init_mem= and before =read_*=:
+
+#+begin_src c
+if (capn_validate(&rc) != 0) {
+    capn_free(&rc);
+    return 1;
+}
+#+end_src
+
+=examples/quickstart/main.c= is that call on a message you then read.
+=examples/doc/limits.c= calls it after a budget of 1 word has already
+failed the read. That program expects a non-zero return.
 
 Stream readers reject a segment count of 512 or more.
 =capn_init_mem_max= with a nonzero =max_bytes= uses that value as the
