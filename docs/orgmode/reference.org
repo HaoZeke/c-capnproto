@@ -394,7 +394,7 @@ A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
 C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.
 When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
-A 100-word far claim in an 816-byte segment clears offsets 16 through 815.
+A 100-word far claim in an 816-byte segment clears offsets 0 through 815.
 Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
