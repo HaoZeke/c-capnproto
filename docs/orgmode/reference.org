@@ -1307,9 +1307,10 @@ For a struct =Foo= the header declares:
 =encode_= copies =M= into the Cap'n Proto struct.
 =decode_= copies the other way.
 =free_= releases memory that =decode_= allocated.
-A struct with no =$C.mapname= is declared with =struct Foo= as =M=.
-The function body for that case uses =struct Foo_=.
-=tests/codec-roundtrip-test.cpp= sets =$C.mapname= on every struct it encodes.
+A struct with no =$C.mapname= is declared with the bare name =Foo= as =M=.
+The header parameter has type =Foo *=.
+The function body for that case uses =struct Foo_ *=.
+=tests/codec-roundtrip.capnp= sets =$C.mapname("item_t")= on =Item=.
 
 Constants become =extern const= objects and, when the value is an
 integer, bool, or enum, a macro in screaming snake case.
