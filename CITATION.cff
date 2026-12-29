@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "c-capnproto: pure C Cap'n Proto runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)"
+abstract: >-
+  Maintained pure-C Cap'n Proto wire runtime, capnpc-c schema compiler plugin,
+  dynamic reflection, packed and canonical codecs, and Level 1-4 RPC vat,
+  continuing the jmckaskill and opensourcerouting c-capnproto lineage.
+authors:
+  - family-names: Goswami
+    given-names: Rohit
+    email: rgoswami@ieee.org
+    orcid: "https://orcid.org/0000-0002-2393-8056"
+  - family-names: McKaskill
+    given-names: James
+license: MIT
+version: 0.4.4
+date-released: "2026-12-16"
+repository-code: "https://github.com/HaoZeke/c-capnproto"
+url: "https://c-capnproto.rgoswami.me"
+keywords:
+  - Cap'n Proto
+  - C
+  - serialization
+  - RPC
+  - schema

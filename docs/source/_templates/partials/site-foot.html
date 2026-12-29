@@ -1,5 +1,13 @@
 <footer class="sy-foot">
   <div class="sy-foot-inner sy-container mx-auto">
+    <nav aria-label="Ecosystem and citation badges" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0.5rem 0.875rem;margin:1rem auto 0.75rem;padding-inline:0.5rem;">
+      <a href="{{ 'https://ookcite.turtletech.us/shared/-ncrROvWhZuA' if pagename == 'citing' else pathto('citing') }}" style="display:inline-flex;align-items:center;min-height:44px;">
+        <img src="{{ pathto('_static/badges/ookcite-badge.svg', 1) }}" alt="Cite with OokCite" width="172" height="36" loading="lazy" referrerpolicy="no-referrer">
+      </a>
+      <a href="https://scimap.rgoswami.me/badges" style="display:inline-flex;align-items:center;min-height:44px;">
+        <img src="{{ pathto('_static/badges/scimap-badge.svg', 1) }}" alt="Mapped on SciMap" width="184" height="36" loading="lazy" referrerpolicy="no-referrer">
+      </a>
+    </nav>
     <div
       style="
         display: flex;

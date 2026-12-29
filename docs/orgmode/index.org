@@ -103,6 +103,12 @@ The walk-through (phones, union, packed, canonical) is the
 
       Layout, Meson tests, regeneration, versions.
 
+   .. grid-item-card:: Citing and badges
+      :link: citing
+      :link-type: doc
+
+      Citation metadata, self-hosted shields and pills, machine-readable guides.
+
 .. toctree::
    :maxdepth: 1
    :hidden:
@@ -116,4 +122,5 @@ The walk-through (phones, union, packed, canonical) is the
    reference
    parity
    contributing
+   citing
 #+end_export

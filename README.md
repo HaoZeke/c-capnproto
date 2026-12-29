@@ -2,6 +2,8 @@ capnpc-c (HaoZeke fork)
 =======================
 
 [![CI](https://github.com/HaoZeke/c-capnproto/actions/workflows/ci.yml/badge.svg)](https://github.com/HaoZeke/c-capnproto/actions/workflows/ci.yml)
+[![Cap'n Proto: c-capnproto](https://c-capnproto.rgoswami.me/c-capnproto-shield.svg)](https://c-capnproto.rgoswami.me/)
+[![Cite with OokCite](https://ookcite.turtletech.us/ookcite-shield.svg)](https://c-capnproto.rgoswami.me/citing.html)
 
 Pure **C** runtime + `capnpc-c` plugin for [Cap'n Proto](https://capnproto.org/).
 Docs: <https://c-capnproto.rgoswami.me/> (org-mode source in `docs/orgmode/`).
@@ -440,5 +442,22 @@ are not the same set.
 `import "/c.capnp"` needs `-I` pointed at the directory that contains
 `c.capnp`. For Meson and CMake that is `share/c-capnproto`. For autotools
 it is `include/capnp`.
+
+## Citation and badges
+
+Cite as: Rohit Goswami and James McKaskill, *c-capnproto: pure C Cap'n Proto
+runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)*, 2026. Machine-readable
+metadata is in [`CITATION.cff`](CITATION.cff), and the manual provides
+self-hosted badge snippets and machine-readable guides:
+
+- Citing and badges: <https://c-capnproto.rgoswami.me/citing.html>
+- Downstream README shield: `https://c-capnproto.rgoswami.me/uses-c-capnproto.svg`
+- Manual `llms.txt` integration guide: <https://c-capnproto.rgoswami.me/llms.txt>
+- Sibling Capnpverse bearings on SciMap: <https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts> ([badge builder](https://scimap.rgoswami.me/badges))
+- Shared OokCite bibliography record: <https://ookcite.turtletech.us/shared/-ncrROvWhZuA>
+
+```markdown
+[![Uses c-capnproto](https://c-capnproto.rgoswami.me/uses-c-capnproto.svg)](https://c-capnproto.rgoswami.me/)
+```
 
 Changelog: [CHANGELOG.md](CHANGELOG.md). Maintaining: [MAINTAINING.md](MAINTAINING.md). Security: [SECURITY.md](SECURITY.md).
