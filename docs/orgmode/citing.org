@@ -1,0 +1,78 @@
+#+title: Citing and badges
+#+options: toc:nil num:nil
+
+Cite the release version that serialized or decoded your messages.
+Machine-readable metadata lives in [[https://github.com/HaoZeke/c-capnproto/blob/main/CITATION.cff][CITATION.cff]], and the shared Capnpverse
+bibliography record lives on [[https://ookcite.turtletech.us/shared/-ncrROvWhZuA][OokCite]].
+Include the =.capnp= schema alongside archived binary frames so readers can
+decode them.
+
+#+begin_src bibtex
+@software{goswami_c_capnproto_2026,
+  author = {Goswami, Rohit and McKaskill, James},
+  title = {{c-capnproto: pure C Cap'n Proto runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)}},
+  year = {2026},
+  version = {0.4.4},
+  url = {https://c-capnproto.rgoswami.me},
+  license = {MIT},
+}
+#+end_src
+
+* Badges for downstream repositories and documentation
+
+Add a self-hosted badge to link downstream code and manuals back to
+=c-capnproto= and its citation metadata:
+
+- 20-pixel downstream README shield: =https://c-capnproto.rgoswami.me/uses-c-capnproto.svg=
+- 20-pixel project README shield: =https://c-capnproto.rgoswami.me/c-capnproto-shield.svg=
+- 36-pixel documentation footer pill: =https://c-capnproto.rgoswami.me/c-capnproto-badge.svg=
+- SciMap ecosystem badge builder: [[https://scimap.rgoswami.me/badges][scimap.rgoswami.me/badges]]
+
+#+begin_export rst
+.. raw:: html
+
+   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;margin:1rem 0;">
+     <a href="https://c-capnproto.rgoswami.me/"><img src="uses-c-capnproto.svg" height="20" alt="Uses c-capnproto" loading="lazy"></a>
+     <a href="https://c-capnproto.rgoswami.me/"><img src="c-capnproto-shield.svg" height="20" alt="Cap'n Proto: c-capnproto" loading="lazy"></a>
+     <a href="https://c-capnproto.rgoswami.me/"><img src="c-capnproto-badge.svg" height="36" alt="c-capnproto: pure C Cap'n Proto" loading="lazy"></a>
+   </div>
+#+end_export
+
+** Markdown (20-pixel README shield)
+
+#+begin_src markdown
+[![Uses c-capnproto](https://c-capnproto.rgoswami.me/uses-c-capnproto.svg)](https://c-capnproto.rgoswami.me/)
+#+end_src
+
+** HTML (36-pixel documentation pill)
+
+#+begin_src html
+<a href="https://c-capnproto.rgoswami.me/">
+  <img src="https://c-capnproto.rgoswami.me/c-capnproto-badge.svg" width="188" height="36" alt="c-capnproto: pure C Cap'n Proto" loading="lazy" referrerpolicy="no-referrer">
+</a>
+#+end_src
+
+** Org-mode
+
+#+begin_src org
+[[https://c-capnproto.rgoswami.me/][https://c-capnproto.rgoswami.me/uses-c-capnproto.svg]]
+#+end_src
+
+** reStructuredText
+
+#+begin_src rst
+.. image:: https://c-capnproto.rgoswami.me/uses-c-capnproto.svg
+   :alt: Uses c-capnproto
+   :target: https://c-capnproto.rgoswami.me/
+#+end_src
+
+* Machine-readable guides and ecosystem bearings
+
+Automated tools that integrate =c-capnproto= into downstream packages can
+read these plain-text guides for verified links and verbatim BibTeX:
+
+- Manual index and citation rules: [[https://c-capnproto.rgoswami.me/llms.txt][c-capnproto.rgoswami.me/llms.txt]]
+- Full documentation index: [[https://c-capnproto.rgoswami.me/llms-full.txt][c-capnproto.rgoswami.me/llms-full.txt]]
+- Sibling Capnpverse bearings on SciMap: [[https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts][scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts]]
+- SciMap ecosystem badge builder: [[https://scimap.rgoswami.me/badges][scimap.rgoswami.me/badges]]
+- Shared OokCite bibliography record: [[https://ookcite.turtletech.us/shared/-ncrROvWhZuA][ookcite.turtletech.us/shared/-ncrROvWhZuA]]

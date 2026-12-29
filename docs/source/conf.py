@@ -16,7 +16,15 @@ exclude_patterns = ["_build"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt"]
+html_extra_path = [
+    "llms.txt",
+    "llms-full.txt",
+    "robots.txt",
+    "_headers",
+    "c-capnproto-badge.svg",
+    "c-capnproto-shield.svg",
+    "uses-c-capnproto.svg",
+]
 html_title = "c-capnproto documentation"
 html_baseurl = "https://c-capnproto.rgoswami.me/"
 
@@ -77,8 +85,15 @@ html_theme_options = {
                     "summary": "The reference C++ implementation and the wire spec",
                     "external": True,
                 },
+                {
+                    "title": "SciMap bearings",
+                    "url": "https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts",
+                    "summary": "Capnpverse dependency map, integration guides, and badge builder",
+                    "external": True,
+                },
             ],
         },
+        {"title": "Citing", "url": "citing", "summary": "Citation metadata and self-hosted badges"},
         {"title": "GitHub", "url": "https://github.com/HaoZeke/c-capnproto", "external": True},
     ],
 }
