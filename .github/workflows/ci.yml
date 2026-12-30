@@ -56,15 +56,12 @@ jobs:
       - name: Install meson ninja
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # capnp must be on PATH before `meson setup`: find_program bakes the
-      # path into CAPNP_CLI, and the 19 CapnpCli tests GTEST_SKIP without it.
-      # `-> stream` imports /capnp/stream.capnp, which ships in libcapnp-dev
+      # path into CAPNP_CLI, and the CapnpCli tests GTEST_SKIP without it.
+      # `-> stream` imports /capnp/stream.capnp from the 1.4.0 install
       # (and is vendored under compiler/capnp for the same layout).
-      - name: Install capnproto
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev
-      - name: Install capnproto (macOS)
-        if: runner.os == 'macOS'
-        run: brew install capnp
+      - name: Install Cap'n Proto 1.4.0
+        if: runner.os != 'Windows'
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=release ${{ matrix.meson_opts }}
       - name: Build
@@ -100,9 +97,8 @@ jobs:
           # One-shot corpus replay, not unbounded AFL/libFuzzer.
           mkdir -p fuzz/in
           if [ ! -s fuzz/in/Person.bin ]; then
-            if ! command -v capnp >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo apt-get install -y capnproto
+            if ! capnp --version 2>&1 | grep -Eq 'version 1\.4\.0($|[^0-9])'; then
+              bash scripts/install-capnp-140.sh
             fi
             capnp encode -Icompiler tests/addressbook.capnp Person < fuzz/Person.txt > fuzz/in/Person.bin
           fi
@@ -163,9 +159,10 @@ jobs:
       - name: Install capnproto
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto libcapnp-dev clang
+          sudo apt-get install -y clang
           rt="libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
           sudo apt-get install -y "$rt"
+          bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Denable_tests=enabled
       - name: Unit tests are registered
@@ -209,9 +206,9 @@ jobs:
           python-version: "3.12"
       - name: Install meson ninja
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
-      # libcapnp-rpc-dev brings the C++ RPC library the peer server links.
-      - name: Install capnproto and libcapnp-rpc
-        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev
+      # 1.4.0 ships the C++ RPC library the peer server links.
+      - name: Install Cap'n Proto 1.4.0
+        run: bash scripts/install-capnp-140.sh
       # Byte equality against our own encoders says nothing about whether
       # the reference implementation will talk to us. This bootstraps a
       # real EzRpcServer and calls it.
@@ -233,7 +230,9 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Install autotools
-        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ make capnproto
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ make
+      - name: Install Cap'n Proto 1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: |
           autoreconf -fi
@@ -251,7 +250,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install CMake and GTest
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libgtest-dev capnproto
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libgtest-dev
+      - name: Install Cap'n Proto 1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build
