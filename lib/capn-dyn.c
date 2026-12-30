@@ -390,6 +390,7 @@ struct sb {
 	char *buf;
 	size_t len, cap;
 	int err;
+	int root;
 	struct capn_jstate *own;
 };
 
@@ -1345,6 +1346,7 @@ char *capn_dyn_to_text(const struct capn_dyn_struct *s, capn_ptr st)
 {
 	struct sb b;
 	memset(&b, 0, sizeof b);
+	b.root = 1;
 	text_struct(&b, s, st, NULL);
 	if (b.err) {
 		free(b.buf);
@@ -1550,6 +1552,7 @@ static struct piece pretty_struct(const struct capn_dyn_struct *s, capn_ptr st,
 	if (body.s == NULL)
 		return piece_fail();
 	memset(&b, 0, sizeof b);
+	b.root = (fr == NULL && mode == PRETTY_BARE);
 	sb_str(&b, "(");
 	sb_add(&b, body.s, body.n);
 	sb_str(&b, ")");
@@ -2447,7 +2450,8 @@ static int json_fields_at(struct jctx *j, const struct capn_dyn_struct *s,
 
 
 static struct piece json_join(struct piece *elems, int n, int child_multi, int indent,
-                              int *multiline, int has_prefix, char open_ch, char close_ch)
+                              int *multiline, int has_prefix, int root,
+                              char open_ch, char close_ch)
 {
 	size_t maxc = 0;
 	int i, brk, padn;
@@ -2461,6 +2465,7 @@ static struct piece json_join(struct piece *elems, int n, int child_multi, int i
 	}
 	brk = n > 1 && (child_multi || maxc > 50);
 	memset(&b, 0, sizeof b);
+	b.root = root;
 	sb_add(&b, &open_ch, 1);
 	if (multiline != NULL)
 		*multiline = brk || child_multi;
@@ -2962,7 +2967,7 @@ static struct piece json_pretty_list(struct capn_jstate *js, const struct capn_d
 		}
 		}
 	}
-	body = json_join(elems, filled, child, indent, multiline, has_prefix, '[', ']');
+	body = json_join(elems, filled, child, indent, multiline, has_prefix, 0, '[', ']');
 	pieces_free(elems, n);
 	if (body.s == NULL && body.n != 0 && js != NULL)
 		js->oom = 1;
@@ -3139,7 +3144,8 @@ static struct piece json_pretty_struct(const struct capn_dyn_struct *s, capn_ptr
 			goto leave;
 		}
 	}
-	body = json_join(elems, n, child, indent, multiline, has_prefix, '{', '}');
+	body = json_join(elems, n, child, indent, multiline, has_prefix,
+	                 (fr == NULL || fr->parent == NULL) && !has_prefix, '{', '}');
 	if (body.s == NULL && body.n != 0 && pjs != NULL)
 		pjs->oom = 1;
 leave:
@@ -4289,6 +4295,7 @@ capn_json_encode_body(const struct capn_dyn_struct *s, capn_ptr *st, int flags,
 	/* The walk stack names the structs entered on this walk.
 	 * A lookup reads the path set.
 	 * A shared child off the current path stays in the document. */
+	ws->b.root = 1;
 	ws->b.own = state;
 	ws->j.b = &ws->b;
 	ws->j.js = state;

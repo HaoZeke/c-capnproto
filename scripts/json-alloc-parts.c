@@ -39,6 +39,7 @@ static int armed;
 static size_t live, peak;
 static int calls;
 static size_t sizes[SIZE_CAP];
+static unsigned char grown[SIZE_CAP];
 static int nsizes;
 
 static void *scratch_alloc(size_t n)
@@ -65,13 +66,15 @@ static void resolve(void)
 	resolving = 0;
 }
 
-static void note(void *p, size_t n)
+static void note(void *p, size_t n, int by_realloc)
 {
 	if (!armed || p == NULL)
 		return;
 	calls++;
-	if (nsizes < SIZE_CAP)
+	if (nsizes < SIZE_CAP) {
+		grown[nsizes] = (unsigned char) by_realloc;
 		sizes[nsizes++] = n;
+	}
 	live += n;
 	if (live > peak)
 		peak = live;
@@ -87,7 +90,7 @@ void *malloc(size_t n)
 	if (real_malloc == NULL)
 		resolve();
 	p = real_malloc(n);
-	note(p, n);
+	note(p, n, 0);
 	return p;
 }
 
@@ -104,7 +107,7 @@ void *calloc(size_t m, size_t n)
 	bytes = m * n;
 	if (m != 0 && bytes / m != n)
 		bytes = 0;
-	note(p, bytes);
+	note(p, bytes, 0);
 	return p;
 }
 
@@ -119,7 +122,7 @@ void *realloc(void *p, size_t n)
 	q = real_realloc(p, n);
 	if (q == NULL)
 		return NULL;
-	note(q, n);
+	note(q, n, 1);
 	return q;
 }
 
@@ -156,7 +159,8 @@ static void report(const char *shape, int pretty, char *out, int err)
 	int seen_other = 0;
 
 	while (i < nsizes) {
-		if (i + 1 < nsizes && table_pair(sizes[i], sizes[i + 1])) {
+		if (i + 1 < nsizes && !grown[i] && !grown[i + 1] &&
+		    table_pair(sizes[i], sizes[i + 1])) {
 			size_t slots = sizes[i + 1];
 			/* A lookup at exactly half full grows the mark table
 			 * once more, after the name-walk object exists. That
@@ -178,8 +182,9 @@ static void report(const char *shape, int pretty, char *out, int err)
 		}
 		seen_other = 1;
 		/* The name-walk object is the single allocation between the
-		 * mark pairs and the name pairs. A document starts at 256. */
-		if (sch_n == 0 && name_n == 0 && sizes[i] < 256) {
+		 * mark pairs and the name pairs. String buffers, the document
+		 * among them, only grow through realloc. */
+		if (sch_n == 0 && name_n == 0 && !grown[i]) {
 			sch_n++;
 			sch_b += sizes[i];
 		} else {

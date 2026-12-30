@@ -31,7 +31,7 @@ static void sb_reserve(struct sb *b, size_t n)
 	need = b->len + n + 1;
 	if (need <= b->cap)
 		return;
-	cap = b->cap ? b->cap : 256;
+	cap = b->cap ? b->cap : (b->root ? 256 : 16);
 	while (need > cap) {
 		if (cap > SIZE_MAX / 2) {
 			b->err = 1;
