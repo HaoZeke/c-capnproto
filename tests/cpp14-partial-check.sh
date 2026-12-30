@@ -30,4 +30,4 @@ trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
   "$root/tests/cpp14-partial.cc" $(pkg-config --libs capnp) -pthread \
   -o "$tmpdir/partial"
 "$tmpdir/partial" > "$tmpdir/out"
-diff -q "$tmpdir/out" "$root/tests/cpp14-partial.out"
+diff -u "$root/tests/cpp14-partial.out" "$tmpdir/out"

@@ -34,4 +34,4 @@ trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
   "$root/tests/cpp14-oracle.cc" $(pkg-config --libs capnp-json) -pthread \
   -o "$tmpdir/oracle"
 "$tmpdir/oracle" > "$tmpdir/out"
-diff -q "$tmpdir/out" "$root/tests/cpp14-oracle.out"
+diff -u "$root/tests/cpp14-oracle.out" "$tmpdir/out"
