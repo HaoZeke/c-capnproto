@@ -36,7 +36,14 @@ jobs:
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       - name: Install xz and autotools
         run: sudo apt-get update && sudo apt-get install -y xz-utils autoconf automake libtool pkg-config g++ make
+      - name: Cache Cap'n Proto 1.4.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
       - name: Install Cap'n Proto 1.4.0
+        env:
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
         run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=release -Denable_tests=enabled -Dfuzz=true
@@ -162,7 +169,14 @@ jobs:
         run: bash scripts/check-versions.sh
       - name: Install autotools
         run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ make
+      - name: Cache Cap'n Proto 1.4.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
       - name: Install Cap'n Proto 1.4.0
+        env:
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
         run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: |
@@ -183,7 +197,14 @@ jobs:
         run: bash scripts/check-versions.sh
       - name: Install CMake and GTest
         run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libgtest-dev
+      - name: Cache Cap'n Proto 1.4.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
       - name: Install Cap'n Proto 1.4.0
+        env:
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
         run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -222,7 +243,14 @@ jobs:
           sudo apt-get install -y clang
           rt="libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
           sudo apt-get install -y "$rt"
+      - name: Cache Cap'n Proto 1.4.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
       - name: Install Cap'n Proto 1.4.0
+        env:
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
         run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Denable_tests=enabled
@@ -266,7 +294,14 @@ jobs:
       - name: Install meson ninja
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # 1.4.0 ships the C++ RPC library the peer server links.
+      - name: Cache Cap'n Proto 1.4.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
       - name: Install Cap'n Proto 1.4.0
+        env:
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
         run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Denable_tests=enabled

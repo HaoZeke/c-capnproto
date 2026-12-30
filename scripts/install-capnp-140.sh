@@ -30,7 +30,22 @@ pc_ok() {
   [[ "$pc" == "$want" ]]
 }
 
-if ! cli_ok "${prefix}/bin/capnp" || ! pc_ok; then
+# CAPNP_CACHE names a directory that CI keeps between runs. The build
+# installs there with DESTDIR, and a later run copies that tree into
+# the prefix instead of building again.
+stage=${CAPNP_CACHE:-}
+
+staged_ok() {
+  [[ -n "$stage" && -x "${stage}${prefix}/bin/capnp" ]] &&
+    grep -qx "Version: ${want}" "${stage}${prefix}/lib/pkgconfig/capnp.pc" 2>/dev/null
+}
+
+ready() {
+  cli_ok "${prefix}/bin/capnp" && pc_ok
+}
+
+build() {
+  local got jobs
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL -o "$tmp/src.tar.gz" "$url"
@@ -50,15 +65,41 @@ if ! cli_ok "${prefix}/bin/capnp" || ! pc_ok; then
     ./configure --prefix="$prefix"
     make -j"$jobs"
   )
-  as_root make -C "$tmp/capnproto-c++-${want}" install
+  if [[ -n "$stage" ]]; then
+    rm -rf "$stage"
+    make -C "$tmp/capnproto-c++-${want}" install DESTDIR="$stage"
+  else
+    as_root make -C "$tmp/capnproto-c++-${want}" install
+  fi
+  trap - EXIT
+  rm -rf "$tmp"
+}
+
+install_stage() {
+  as_root mkdir -p "$prefix"
+  as_root cp -R "${stage}${prefix}/." "${prefix}/"
+}
+
+refresh_ld() {
   if [[ "$(uname -s)" == Linux ]] && command -v ldconfig >/dev/null 2>&1; then
     if [[ -d /etc/ld.so.conf.d ]] && ! grep -Rqs '^/usr/local/lib$' /etc/ld.so.conf /etc/ld.so.conf.d; then
       echo /usr/local/lib | as_root tee /etc/ld.so.conf.d/usr-local.conf >/dev/null
     fi
     as_root ldconfig
   fi
-  trap - EXIT
-  rm -rf "$tmp"
+}
+
+# A restored tree that does not run on this runner image is rebuilt.
+if ! ready && staged_ok; then
+  install_stage
+  refresh_ld
+fi
+if ! ready; then
+  build
+  if [[ -n "$stage" ]]; then
+    install_stage
+  fi
+  refresh_ld
 fi
 
 if ! cli_ok "${prefix}/bin/capnp" || ! pc_ok; then
