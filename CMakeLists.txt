@@ -186,8 +186,13 @@ if(BUILD_TESTING)
   )
   add_test(NAME json-stack-test COMMAND json-stack-test)
 
-  add_executable(json-peak-test tests/json-peak-test.c)
-  target_link_libraries(json-peak-test PRIVATE capnp_c ${CMAKE_DL_LIBS})
+  # The malloc in json-peak-test has to be the one the library calls.
+  # macOS binds a shared library's malloc to libSystem, so the test
+  # compiles the library sources as a static build would.
+  get_target_property(json_peak_lib_sources capnp_c SOURCES)
+  add_executable(json-peak-test tests/json-peak-test.c ${json_peak_lib_sources})
+  target_compile_definitions(json-peak-test PRIVATE CAPNP_C_STATIC)
+  target_link_libraries(json-peak-test PRIVATE ${CMAKE_DL_LIBS})
   target_include_directories(json-peak-test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/lib"
     "${CMAKE_CURRENT_SOURCE_DIR}/compiler"
