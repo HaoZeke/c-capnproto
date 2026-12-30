@@ -14,8 +14,8 @@ The RPC calls themselves are the [[file:rpc.org][RPC]] page.
 - packed form of those unpacked bytes against =capnp convert binary:packed=
 
 Meson registers the test =capnp-cli-interop-test= only when
-=find_program('capnp')= succeeds. The CI workflow installs the distro
-=capnproto= package and does not pin a version. Reader tests and codec
+=find_program('capnp')= succeeds. The CI workflow installs Cap'n Proto
+1.4.0 with =scripts/install-capnp-140.sh=. Reader tests and codec
 tests in this tree name Cap'n Proto C++ 1.4.0. From a source checkout,
 after =meson setup build=:
 
