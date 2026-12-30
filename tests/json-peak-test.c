@@ -212,7 +212,8 @@ static int group64(void)
 	out = capn_dyn_to_json(&outer, nodes[0], 0);
 	armed = 0;
 	got = peak;
-	if (out != NULL || c.decode_err != 1 || slot_overflow ||
+	/* A peak of 0 means the library's malloc calls bypassed this file. */
+	if (out != NULL || c.decode_err != 1 || slot_overflow || got == 0 ||
 	    got > (size_t) GROUP64_SPACED_PEAK) {
 		fprintf(stderr,
 		        "group64 spaced peak %zu doc %zu err %d overflow %d ceiling %d\n",
