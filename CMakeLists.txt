@@ -203,8 +203,9 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/compiler"
   )
   add_test(NAME json-oom-test COMMAND json-oom-test)
+  # Linux reads LD_PRELOAD. macOS reads DYLD_INSERT_LIBRARIES.
   set_tests_properties(json-oom-test PROPERTIES
-    ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:json-oom-preload>"
+    ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:json-oom-preload>;DYLD_INSERT_LIBRARIES=$<TARGET_FILE:json-oom-preload>"
   )
 
   find_program(CAPNP_SH sh)

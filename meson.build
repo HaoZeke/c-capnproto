@@ -790,7 +790,12 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       test(
         'json-oom',
         json_oom_test,
-        env: {'LD_PRELOAD': json_oom_preload.full_path()},
+        # Linux reads LD_PRELOAD. macOS reads DYLD_INSERT_LIBRARIES, and
+        # the preload's __DATA,__interpose table replaces malloc there.
+        env: {
+          'LD_PRELOAD': json_oom_preload.full_path(),
+          'DYLD_INSERT_LIBRARIES': json_oom_preload.full_path(),
+        },
         depends: [json_oom_preload],
       )
       json_stack_test = executable(

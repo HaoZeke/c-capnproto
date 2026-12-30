@@ -348,9 +348,11 @@ json_stack_test_LDADD = libcapnp_c.la
 json_peak_test_SOURCES = tests/json-peak-test.c
 json_peak_test_LDADD = libcapnp_c.la
 json_peak_test_LDFLAGS = -static -ldl
+# macOS strips DYLD_INSERT_LIBRARIES when the libtool wrapper starts
+# /bin/sh, so json-oom-test is not a wrapper either.
 json_oom_test_SOURCES = tests/json-oom-test.c
 json_oom_test_LDADD = libcapnp_c.la
-json_oom_test_LDFLAGS = -ldl
+json_oom_test_LDFLAGS = -static -ldl
 
 EXTRA_DIST += tests/json-oom-preload.c
 CLEANFILES += json-oom-preload.so
@@ -360,9 +362,12 @@ json-oom-preload.so: $(srcdir)/tests/json-oom-preload.c
 json-oom-check.sh: json-oom-preload.so json-oom-test
 	@{ \
 	  printf '%s\n' '#!/bin/sh' 'set -eu'; \
-	  printf '%s\n' 'pre=./json-oom-preload.so'; \
+	  printf '%s\n' 'pre="$$PWD/json-oom-preload.so"'; \
 	  printf '%s\n' 'test -f "$$pre"'; \
-	  printf '%s\n' 'LD_PRELOAD="$$pre$${LD_PRELOAD:+:$$LD_PRELOAD}" ./json-oom-test'; \
+	  printf '%s\n' 'DYLD_INSERT_LIBRARIES="$$pre$${DYLD_INSERT_LIBRARIES:+:$$DYLD_INSERT_LIBRARIES}"'; \
+	  printf '%s\n' 'LD_PRELOAD="$$pre$${LD_PRELOAD:+:$$LD_PRELOAD}"'; \
+	  printf '%s\n' 'export DYLD_INSERT_LIBRARIES LD_PRELOAD'; \
+	  printf '%s\n' 'exec ./json-oom-test'; \
 	} > $@
 	@chmod +x $@
 endif

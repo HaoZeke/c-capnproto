@@ -1,8 +1,21 @@
-/* Test-only allocator interposer. Sanitizer builds do not load it. */
+/* Test-only allocator interposer. Sanitizer builds do not load it.
+ * Linux loads it with LD_PRELOAD and finds the next malloc with dlsym.
+ * macOS binds each image's malloc to libSystem by name, so an inserted
+ * library only replaces it through a __DATA,__interpose table. dyld
+ * leaves the interposing image itself bound to libSystem, so the hooks
+ * call malloc directly there.
+ */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+
+#if defined(__APPLE__)
+#define OOM_HOOK(name) oom_hook_##name
+#else
+#define OOM_HOOK(name) name
+#endif
 
 __attribute__((visibility("default"))) int oom_arm;
 __attribute__((visibility("default"))) int oom_fail_at;
@@ -34,10 +47,17 @@ static void *scratch_alloc(size_t n)
 static void resolve(void)
 {
 	resolving = 1;
+#if defined(__APPLE__)
+	real_malloc = malloc;
+	real_calloc = calloc;
+	real_realloc = realloc;
+	real_free = free;
+#else
 	real_malloc = (void *(*)(size_t)) dlsym(RTLD_NEXT, "malloc");
 	real_calloc = (void *(*)(size_t, size_t)) dlsym(RTLD_NEXT, "calloc");
 	real_realloc = (void *(*)(void *, size_t)) dlsym(RTLD_NEXT, "realloc");
 	real_free = (void (*)(void *)) dlsym(RTLD_NEXT, "free");
+#endif
 	resolving = 0;
 }
 
@@ -60,7 +80,7 @@ __attribute__((visibility("default"))) void oom_set(int n)
 	oom_arm = n > 0;
 }
 
-void *malloc(size_t n)
+void *OOM_HOOK(malloc)(size_t n)
 {
 	if (resolving)
 		return scratch_alloc(n);
@@ -76,7 +96,7 @@ void *malloc(size_t n)
 	}
 }
 
-void *calloc(size_t m, size_t n)
+void *OOM_HOOK(calloc)(size_t m, size_t n)
 {
 	if (resolving)
 		return scratch_alloc(m * n);
@@ -92,7 +112,7 @@ void *calloc(size_t m, size_t n)
 	}
 }
 
-void *realloc(void *p, size_t n)
+void *OOM_HOOK(realloc)(void *p, size_t n)
 {
 	if (resolving)
 		return scratch_alloc(n);
@@ -115,7 +135,7 @@ static int from_scratch(const void *p)
 	       p < (const void *) (scratch + sizeof scratch);
 }
 
-void free(void *p)
+void OOM_HOOK(free)(void *p)
 {
 	if (p == NULL || from_scratch(p))
 		return;
@@ -127,3 +147,18 @@ void free(void *p)
 	oom_live--;
 	real_free(p);
 }
+
+#if defined(__APPLE__)
+struct oom_interpose {
+	const void *hook;
+	const void *real;
+};
+
+__attribute__((used, section("__DATA,__interpose")))
+static const struct oom_interpose oom_interposers[] = {
+	{(const void *) OOM_HOOK(malloc), (const void *) malloc},
+	{(const void *) OOM_HOOK(calloc), (const void *) calloc},
+	{(const void *) OOM_HOOK(realloc), (const void *) realloc},
+	{(const void *) OOM_HOOK(free), (const void *) free},
+};
+#endif

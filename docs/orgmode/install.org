@@ -68,7 +68,8 @@ when =sh= is found.
 =capn-test= runs when GTest is found.
 A top-level build defaults to =BUILD_TESTING= on.
 A build with =BUILD_TESTING= set to =OFF= registers 0 tests.
-CMake sets =LD_PRELOAD= on the test named =json-oom-test=.
+CMake sets =LD_PRELOAD= and =DYLD_INSERT_LIBRARIES= on the test named
+=json-oom-test=.
 The default CMake library is static.
 =capn-public-exports= skips on that archive and checks a shared library.
 Autotools =make check= runs 7 checks when tests are enabled and gtest
@@ -76,7 +77,9 @@ is present.
 Those checks are =capn-test=, =rpc-schema-export-test=,
 =capn-public-exports.sh=, =capn-public-exports-comment.sh=,
 =json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
-The check =json-oom-check.sh= runs =json-oom-test= under =LD_PRELOAD=.
+The check =json-oom-check.sh= runs =json-oom-test= with =LD_PRELOAD= and
+=DYLD_INSERT_LIBRARIES= set.
+On macOS the preload replaces malloc through its =__DATA,__interpose= table.
 Passing =--disable-tests= to =./configure= leaves that list out.
 If tests stay enabled and gtest is missing, =./configure= stops with
 =tests are enabled and gtest was not found=.
