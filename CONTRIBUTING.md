@@ -47,7 +47,7 @@ CMake `ctest` runs `rpc-schema-export-test`, `json-stack-test`, `json-peak-test`
 
 ## Versions
 
-The version is the single line in `VERSION.txt`. `meson.build` and `AC_INIT` in `configure.ac` carry the same `X.Y.Z`. CMake reads `VERSION.txt`. `scripts/check-versions.sh` fails when they differ. The current line is `0.4.4`.
+The version is the single line in `VERSION.txt`. `meson.build` and `AC_INIT` in `configure.ac` carry the same `X.Y.Z`. CMake reads `VERSION.txt`. `scripts/check-versions.sh` fails when they differ. The current line is `0.5.0`.
 
 Versions follow semantic versioning. Before 1.0 a minor release may include a breaking wire or API change. `CONVENTIONS.md` records the release steps. `MAINTAINING.md` is the maintainer checklist. `CHANGELOG.md` uses Keep a Changelog. A library change adds an entry. A docs-only change does not.
 

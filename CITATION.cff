@@ -14,8 +14,8 @@ authors:
   - family-names: McKaskill
     given-names: James
 license: MIT
-version: 0.4.4
-date-released: "2026-12-16"
+version: 0.5.0
+date-released: "2026-12-30"
 repository-code: "https://github.com/HaoZeke/c-capnproto"
 url: "https://c-capnproto.rgoswami.me"
 keywords:

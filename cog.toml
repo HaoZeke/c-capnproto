@@ -9,12 +9,22 @@ branch_whitelist = ["main", "master"]
 tag_prefix = "v"
 
 pre_bump_hooks = [
+  "old=$(tr -d '[:space:]' < VERSION.txt) && sed -i \"s/libcapnp_c\\.so\\.$old=/libcapnp_c.so.{{version}}=/g\" docs/orgmode/install.org",
   "echo '{{version}}' > VERSION.txt",
   "sed -i \"0,/version: '[^']*'/s/version: '[^']*'/version: '{{version}}'/\" meson.build",
   "sed -i \"s/^AC_INIT(c-capnproto, [^,]*,/AC_INIT(c-capnproto, {{version}},/\" configure.ac",
   "sed -i \"s/^\\(#[[:space:]]*GIT_TAG[[:space:]]*\\)v[^[:space:]]*/\\1v{{version}}/\" CMakeLists.txt",
   "sed -i \"s/^revision = v.*/revision = v{{version}}/\" README.md",
+  "sed -i 's/\"version\": \"[^\"]*\"/\"version\": \"{{version}}\"/' codemeta.json",
+  "sed -i 's/^version: .*/version: {{version}}/' CITATION.cff",
+  "sed -i \"s/^date-released: .*/date-released: \\\"$(date -u +%Y-%m-%d)\\\"/\" CITATION.cff",
+  "sed -i 's/\\(version = {\\)[^}]*}/\\1{{version}}}/' docs/source/llms.txt docs/orgmode/citing.org",
+  "sed -i 's/The current line is `[^`]*`/The current line is `{{version}}`/' CONTRIBUTING.md",
+  "sed -i 's/The current line is =[^=]*=/The current line is ={{version}}=/' docs/orgmode/contributing.org",
+  "sed -i 's/The version in this tree is `[^`]*`/The version in this tree is `{{version}}`/' CONVENTIONS.md",
+  "sed -i 's/\"message\": \"c-capnproto v[^\"]*\"/\"message\": \"c-capnproto v{{version}}\"/' docs/source/badge-endpoint.json",
   "python3 scripts/release_notes.py {{version}} > /dev/null",
+  "bash scripts/check-versions.sh",
 ]
 
 post_bump_hooks = [

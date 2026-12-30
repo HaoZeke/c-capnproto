@@ -3,7 +3,7 @@
   "@type": "SoftwareSourceCode",
   "name": "c-capnproto",
   "description": "Maintained pure-C Cap'n Proto wire runtime, capnpc-c schema compiler plugin, dynamic reflection, packed and canonical codecs, and Level 1-4 RPC vat, continuing the jmckaskill and opensourcerouting c-capnproto lineage.",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "license": "https://spdx.org/licenses/MIT",
   "url": "https://c-capnproto.rgoswami.me/",
   "codeRepository": "https://github.com/HaoZeke/c-capnproto",

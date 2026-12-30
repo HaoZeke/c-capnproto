@@ -41,6 +41,38 @@ if [[ -z "$wrap_rev" || "$wrap_rev" != "$expect" ]]; then
   exit 1
 fi
 
+# CodeMeta, the citation file, the llms and citing BibTeX entries, and
+# the badge endpoint are the pins the site copies into discovery metadata.
+code_v=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' codemeta.json | head -1)
+cite_v=$(sed -n 's/^version:[[:space:]]*//p' CITATION.cff | head -1 | tr -d '[:space:]')
+llms_v=$(sed -n 's/^[[:space:]]*version = {\([^}]*\)}.*/\1/p' docs/source/llms.txt | head -1)
+cite_org_v=$(sed -n 's/^[[:space:]]*version = {\([^}]*\)}.*/\1/p' docs/orgmode/citing.org | head -1)
+badge_v=$(sed -n 's/^[[:space:]]*"message":[[:space:]]*"c-capnproto v\([^"]*\)".*/\1/p' docs/source/badge-endpoint.json | head -1)
+echo "codemeta.json=${code_v}"
+echo "CITATION.cff=${cite_v}"
+echo "docs/source/llms.txt=${llms_v}"
+echo "docs/orgmode/citing.org=${cite_org_v}"
+echo "docs/source/badge-endpoint.json=${badge_v}"
+if [[ "$code_v" != "$vt" || "$cite_v" != "$vt" || "$llms_v" != "$vt" || "$cite_org_v" != "$vt" || "$badge_v" != "$vt" ]]; then
+  echo "citation or discovery version does not match ${vt}" >&2
+  exit 1
+fi
+
+# The contributor guides state the version, and the install table
+# names the meson and CMake shared library file twice.
+contrib_v=$(sed -n 's/.*The current line is `\([^`]*\)`.*/\1/p' CONTRIBUTING.md | head -1)
+contrib_org_v=$(sed -n 's/.*The current line is =\([^=]*\)=.*/\1/p' docs/orgmode/contributing.org | head -1)
+conv_v=$(sed -n 's/.*The version in this tree is `\([^`]*\)`.*/\1/p' CONVENTIONS.md | head -1)
+so_n=$(grep -o "libcapnp_c\.so\.${vt//./\\.}=" docs/orgmode/install.org | wc -l | tr -d '[:space:]')
+echo "CONTRIBUTING.md=${contrib_v}"
+echo "docs/orgmode/contributing.org=${contrib_org_v}"
+echo "CONVENTIONS.md=${conv_v}"
+echo "docs/orgmode/install.org libcapnp_c.so.${vt} names=${so_n}"
+if [[ "$contrib_v" != "$vt" || "$contrib_org_v" != "$vt" || "$conv_v" != "$vt" || "$so_n" != 2 ]]; then
+  echo "contributor guide or install table version does not match ${vt}" >&2
+  exit 1
+fi
+
 tag=""
 if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
   tag=$GITHUB_REF_NAME

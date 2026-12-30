@@ -100,7 +100,7 @@ reStructuredText:
   author = {Goswami, Rohit and McKaskill, James},
   title = {{c-capnproto: pure C Cap'n Proto runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)}},
   year = {2026},
-  version = {0.4.4},
+  version = {0.5.0},
   url = {https://c-capnproto.rgoswami.me},
   license = {MIT},
 }
