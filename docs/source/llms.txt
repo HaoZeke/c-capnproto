@@ -4,8 +4,11 @@
 
 Docs: https://c-capnproto.rgoswami.me/
 Full docs: https://c-capnproto.rgoswami.me/llms-full.txt
+Markdown negotiation: send `Accept: text/markdown` to any manual URL for per-page Markdown mirrors
 Repo: https://github.com/HaoZeke/c-capnproto
-CITATION.cff: https://github.com/HaoZeke/c-capnproto/blob/main/CITATION.cff
+CITATION.cff: https://c-capnproto.rgoswami.me/CITATION.cff
+CodeMeta 3.0: https://c-capnproto.rgoswami.me/codemeta.json
+Agent Skills discovery: https://c-capnproto.rgoswami.me/.well-known/agent-skills/index.json
 Context7: /haozeke/c-capnproto
 Capnpverse bearings on SciMap: https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts
 SciMap badge builder: https://scimap.rgoswami.me/badges
@@ -47,11 +50,12 @@ meson test -C build
 
 ## Badges and backlinks
 
-Use self-hosted SVGs from `c-capnproto.rgoswami.me`:
+Use self-hosted SVGs from `c-capnproto.rgoswami.me` (dark and light variants):
 
-- 20-pixel downstream README shield: `https://c-capnproto.rgoswami.me/uses-c-capnproto.svg`
-- 20-pixel project README shield: `https://c-capnproto.rgoswami.me/c-capnproto-shield.svg`
-- 36-pixel documentation pill: `https://c-capnproto.rgoswami.me/c-capnproto-badge.svg`
+- 20-pixel downstream README shield (dark / light): `https://c-capnproto.rgoswami.me/uses-c-capnproto.svg` / `https://c-capnproto.rgoswami.me/uses-c-capnproto-light.svg`
+- 20-pixel project README shield (dark / light): `https://c-capnproto.rgoswami.me/c-capnproto-shield.svg` / `https://c-capnproto.rgoswami.me/c-capnproto-shield-light.svg`
+- 36-pixel documentation pill (dark / light): `https://c-capnproto.rgoswami.me/c-capnproto-badge.svg` / `https://c-capnproto.rgoswami.me/c-capnproto-badge-light.svg`
+- Shields.io JSON endpoints: `https://c-capnproto.rgoswami.me/badge-endpoint.json` and `https://c-capnproto.rgoswami.me/uses-badge-endpoint.json`
 - SciMap ecosystem badge builder: `https://scimap.rgoswami.me/badges`
 
 Markdown (20-pixel README shield):
@@ -59,9 +63,14 @@ Markdown (20-pixel README shield):
 [![Uses c-capnproto](https://c-capnproto.rgoswami.me/uses-c-capnproto.svg)](https://c-capnproto.rgoswami.me/)
 ```
 
-HTML (36-pixel footer pill):
+Markdown (Shields.io endpoint):
+```markdown
+[![Uses c-capnproto](https://img.shields.io/endpoint?url=https://c-capnproto.rgoswami.me/uses-badge-endpoint.json)](https://c-capnproto.rgoswami.me/)
+```
+
+HTML (36-pixel adaptive dark/light footer pill):
 ```html
-<a href="https://c-capnproto.rgoswami.me/"><img src="https://c-capnproto.rgoswami.me/c-capnproto-badge.svg" width="188" height="36" alt="c-capnproto: pure C Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></a>
+<a href="https://c-capnproto.rgoswami.me/"><picture><source media="(prefers-color-scheme: light)" srcset="https://c-capnproto.rgoswami.me/c-capnproto-badge-light.svg"><img src="https://c-capnproto.rgoswami.me/c-capnproto-badge.svg" width="202" height="36" alt="c-capnproto: pure C Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></picture></a>
 ```
 
 Org-mode:

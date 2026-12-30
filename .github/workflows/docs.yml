@@ -11,12 +11,18 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "functions/**"
+      - "CITATION.cff"
+      - "codemeta.json"
       - "README.md"
       - "CHANGELOG.md"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
+      - "functions/**"
+      - "CITATION.cff"
+      - "codemeta.json"
       - "README.md"
       - "CHANGELOG.md"
       - ".github/workflows/docs.yml"
