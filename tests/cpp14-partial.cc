@@ -5,15 +5,25 @@
  * Another capnp version exits 77. A missing pkg-config exits 77.
  * Each row prints the return, then every word that changed.
  * A word that stays is not printed. Rows that fit in the buffer also
- * print the canary word just past the object. overrun, far-overrun,
- * cap-nested, cap-word4, excess-09, excess-0d, comp-huge, comp-short,
- * ptrlist-past, and byte-past sit against an unmapped page. neg-off
- * has an unmapped page on each side. The segment-length rows use a builder
- * whose reported word count is not the allocation. The empty double-far
- * row builds its segments with SegmentInit. A one-word tag on a null
- * landing is a separate row. Rows past a one-word segment, and rows
- * whose offset equals that length, print each landing word that
- * changes. Two rows use a length of 0 whose pointer is not null.
+ * print the canary word just past the object.
+ * Every buffer sits in a 40 GiB reservation of PROT_NONE pages. A
+ * read-write window holds the buffer and 64 KiB of fill on each open
+ * side. A stray access lands in known words or faults inside the
+ * reservation, whatever the heap, the stack, the address layout or the
+ * memset in use. A changed fill word prints as s-N, N words before the
+ * buffer, or e+N, N words past its end. SIGSEGV and SIGBUS print the
+ * region of the fault: before start, at end, after end, or at null.
+ * macOS raises SIGBUS on a PROT_NONE page where Linux raises SIGSEGV.
+ * Any other signal prints its number.
+ * overrun, far-overrun and byte-past clear past the segment into fill.
+ * cap-nested, cap-word4, excess-09, excess-0d, comp-huge, comp-short
+ * and ptrlist-past end their segment on an unmapped page. neg-off
+ * starts its segment on an unmapped page. The segment-length rows use a
+ * builder whose reported word count is not the allocation. The empty
+ * double-far row builds its segments with SegmentInit. A one-word tag
+ * on a null landing is a separate row. Rows past a one-word segment,
+ * and rows whose offset equals that length, print each landing word
+ * that changes. Two rows use a length of 0 whose pointer is not null.
  */
 #include <capnp/any.h>
 #include <capnp/message.h>
@@ -29,9 +39,29 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+
 static sigjmp_buf jmpb;
 static volatile sig_atomic_t got_sig;
 static volatile uintptr_t fault_at;
+
+static const size_t fill_bytes = 65536;
+static const uint64_t fill_word = 0xeeeeeeeeeeeeeeeeull;
+
+enum edge { ROOM, GUARD };
+
+struct win {
+	unsigned char *lo;
+	unsigned char *base;
+	size_t bytes;
+	unsigned char *hi;
+	uint64_t fill;
+};
+
+static unsigned char *res_lo;
+static unsigned char *res_hi;
 
 static void on_sig(int sig, siginfo_t *info, void *)
 {
@@ -58,6 +88,157 @@ static void install_sigs(void)
 	sigaction(SIGABRT, &sa, 0);
 }
 
+static uint64_t load64(const void *p)
+{
+	uint64_t v;
+
+	std::memcpy(&v, p, 8);
+	return v;
+}
+
+static void store64(void *p, uint64_t v)
+{
+	std::memcpy(p, &v, 8);
+}
+
+static void reserve(void)
+{
+	size_t len = (size_t)40 << 30;
+	void *p;
+
+	if (sizeof(size_t) < 8) {
+		std::printf("reservation needs a 64-bit size_t\n");
+		std::fflush(stdout);
+		_exit(2);
+	}
+	p = mmap(0, len, PROT_NONE,
+			MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (p == MAP_FAILED) {
+		std::printf("reservation failed\n");
+		std::fflush(stdout);
+		_exit(2);
+	}
+	res_lo = (unsigned char *)p;
+	res_hi = res_lo + len;
+}
+
+/* Slot k sits 16 GiB + k * 4 MiB into the reservation, so a pointer
+ * offset of 2^29 words either way stays inside it. A GUARD edge puts an
+ * unmapped page right at the buffer. Page rounding can add fill beyond
+ * the 64 KiB on the side opposite a guard, and that fill is reported too.
+ */
+static win carve(int slot, size_t bytes, edge head, edge tail, uint64_t fill)
+{
+	uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+	unsigned char *mid = res_lo + ((size_t)16 << 30) +
+		(size_t)slot * ((size_t)4 << 20);
+	unsigned char *start;
+	uintptr_t lo, hi, a;
+	win w;
+
+	if (head == GUARD && tail == GUARD)
+		_exit(4);
+	if (head == GUARD) {
+		start = mid;
+		lo = (uintptr_t)start;
+		hi = (uintptr_t)start + bytes + fill_bytes;
+	} else {
+		start = mid - bytes;
+		lo = (uintptr_t)start - fill_bytes;
+		hi = (uintptr_t)mid + (tail == GUARD ? 0 : fill_bytes);
+	}
+	lo &= ~(page - 1);
+	hi = (hi + page - 1) & ~(page - 1);
+	if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE))
+		_exit(3);
+	for (a = lo; a < hi; a += 8)
+		store64((void *)a, fill);
+	std::memset(start, 0, bytes);
+	w.lo = (unsigned char *)lo;
+	w.base = start;
+	w.bytes = bytes;
+	w.hi = (unsigned char *)hi;
+	w.fill = fill;
+	return w;
+}
+
+static void show_side(const char *tag, const unsigned char *p, size_t n,
+		uint64_t fill, int before)
+{
+	size_t i = 0;
+
+	while (i < n) {
+		uint64_t v = load64(p + i * 8);
+		size_t j = i + 1;
+
+		if (v == fill) {
+			i++;
+			continue;
+		}
+		while (j < n && load64(p + j * 8) == v)
+			j++;
+		if (before && j - i == 1)
+			std::printf("  %ss-%zu", tag, n - i);
+		else if (before)
+			std::printf("  %ss-%zu..s-%zu", tag, n - i, n - j + 1);
+		else if (j - i == 1)
+			std::printf("  %se+%zu", tag, i);
+		else
+			std::printf("  %se+%zu..e+%zu", tag, i, j - 1);
+		std::printf(" %016llx -> %016llx\n",
+			(unsigned long long)fill, (unsigned long long)v);
+		i = j;
+	}
+}
+
+static void show_fill(const win &w, const char *tag = "")
+{
+	unsigned char *end = w.base + w.bytes;
+
+	show_side(tag, w.lo, (size_t)(w.base - w.lo) / 8, w.fill, 1);
+	show_side(tag, end, (size_t)(w.hi - end) / 8, w.fill, 0);
+}
+
+static void show_fault(const win &w)
+{
+	uintptr_t a = fault_at;
+	uintptr_t s = (uintptr_t)w.base;
+
+	if (got_sig != SIGSEGV && got_sig != SIGBUS) {
+		std::printf("  signal %d\n", (int)got_sig);
+		return;
+	}
+	if (a == 0)
+		std::printf("  fault at null\n");
+	else if (a < (uintptr_t)res_lo || a >= (uintptr_t)res_hi)
+		std::printf("  fault outside the reservation\n");
+	else if (a < s)
+		std::printf("  fault before start\n");
+	else if (a == s + w.bytes)
+		std::printf("  fault at end\n");
+	else if (a > s + w.bytes)
+		std::printf("  fault after end\n");
+	else
+		std::printf("  fault inside\n");
+}
+
+static pid_t spawn(const char *name, int *st)
+{
+	pid_t pid;
+
+	std::fflush(stdout);
+	pid = fork();
+	if (pid > 0) {
+		waitpid(pid, st, 0);
+		if (!WIFEXITED(*st) || WEXITSTATUS(*st))
+			std::printf("%s child status %d\n", name, *st);
+		return pid;
+	}
+	install_sigs();
+	reserve();
+	return 0;
+}
+
 static uint64_t sp(int off, int dw, int ptrs)
 {
 	return (uint64_t)((uint32_t)off << 2) | ((uint64_t)dw << 32) |
@@ -75,35 +256,16 @@ static uint64_t fp(int id, int off, int dbl)
 	return (dbl ? 6ull : 2ull) | (uint64_t)off | ((uint64_t)id << 32);
 }
 
-static uint64_t load64(const void *p)
-{
-	uint64_t v;
-
-	std::memcpy(&v, p, 8);
-	return v;
-}
-
-static void store64(void *p, uint64_t v)
-{
-	std::memcpy(p, &v, 8);
-}
-
 static void one(const char *name, uint64_t *in, int n)
 {
-	alignas(8) capnp::word buf[32];
 	const uint64_t a5 = 0xa5a5a5a5a5a5a5a5ull;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	install_sigs();
-	std::memset(buf, 0, sizeof buf);
+	win w = carve(0, 32 * 8, ROOM, ROOM, fill_word);
+	auto *buf = reinterpret_cast<capnp::word *>(w.base);
 	capnp::MallocMessageBuilder builder(kj::arrayPtr(buf, 32));
 	auto root = builder.getRoot<capnp::AnyPointer>();
 
@@ -123,7 +285,7 @@ static void one(const char *name, uint64_t *in, int n)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
+		show_fault(w);
 	}
 	for (i = 0; i < n; i++) {
 		uint64_t v = load64(buf + i);
@@ -135,42 +297,24 @@ static void one(const char *name, uint64_t *in, int n)
 	}
 	std::printf("  canary %016llx\n",
 		(unsigned long long)load64(buf + n));
+	show_fill(w);
 	std::fflush(stdout);
 	_exit(0);
 }
 
 static void guarded(const char *name, const uint64_t *in, int n,
 		int seglen, int which,
-		uint64_t pad = 0xababababababababull)
+		uint64_t pad = 0xababababababababull, edge tail = GUARD)
 {
-	long page = sysconf(_SC_PAGESIZE);
 	size_t bytes = (size_t)seglen * 8u;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if ((size_t)page < bytes) {
-		std::printf("%s page too small\n", name);
+	if (spawn(name, &st))
 		return;
-	}
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
-		return;
-	}
-	install_sigs();
-	void *map = mmap(0, (size_t)page * 2, PROT_READ | PROT_WRITE,
-			MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	win w = carve(0, bytes, ROOM, tail, pad ? pad : fill_word);
+	auto *base = reinterpret_cast<capnp::word *>(w.base);
 
-	if (map == MAP_FAILED)
-		_exit(2);
-	if (mprotect((char *)map + page, (size_t)page, PROT_NONE))
-		_exit(3);
-	auto *base = reinterpret_cast<capnp::word *>(
-			(char *)map + page - bytes);
-
-	std::memset(base, 0, bytes);
 	std::printf("%s\n", name);
 	got_sig = 0;
 	fault_at = 0;
@@ -196,14 +340,7 @@ static void guarded(const char *name, const uint64_t *in, int n,
 				std::printf("  threw unknown\n");
 			}
 		} else {
-			void *end = base + seglen;
-
-			std::printf("  signal %d\n", (int)got_sig);
-			if ((void *)fault_at == end)
-				std::printf("  fault at end\n");
-			else
-				std::printf("  fault %p end %p\n",
-					(void *)fault_at, end);
+			show_fault(w);
 		}
 		for (i = 0; i < seglen; i++) {
 			uint64_t v = load64(base + i);
@@ -214,6 +351,7 @@ static void guarded(const char *name, const uint64_t *in, int n,
 					(unsigned long long)was,
 					(unsigned long long)v);
 		}
+		show_fill(w);
 		std::fflush(stdout);
 		_exit(0);
 	}
@@ -221,35 +359,15 @@ static void guarded(const char *name, const uint64_t *in, int n,
 
 static void before(const char *name, const uint64_t *in, int n, int seglen)
 {
-	long page = sysconf(_SC_PAGESIZE);
 	size_t bytes = (size_t)seglen * 8u;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if ((size_t)page < bytes) {
-		std::printf("%s page too small\n", name);
+	if (spawn(name, &st))
 		return;
-	}
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
-		return;
-	}
-	install_sigs();
-	void *map = mmap(0, (size_t)page * 3, PROT_READ | PROT_WRITE,
-			MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	win w = carve(0, bytes, GUARD, ROOM, fill_word);
+	auto *base = reinterpret_cast<capnp::word *>(w.base);
 
-	if (map == MAP_FAILED)
-		_exit(2);
-	if (mprotect(map, (size_t)page, PROT_NONE))
-		_exit(3);
-	if (mprotect((char *)map + 2 * page, (size_t)page, PROT_NONE))
-		_exit(3);
-	auto *base = reinterpret_cast<capnp::word *>((char *)map + page);
-
-	std::memset(base, 0, bytes);
 	std::printf("%s\n", name);
 	got_sig = 0;
 	fault_at = 0;
@@ -270,13 +388,7 @@ static void before(const char *name, const uint64_t *in, int n, int seglen)
 				std::printf("  threw unknown\n");
 			}
 		} else {
-			std::printf("  signal %d\n", (int)got_sig);
-			if (fault_at < (uintptr_t)base)
-				std::printf("  fault before start\n");
-			else if (fault_at == (uintptr_t)(base + seglen))
-				std::printf("  fault at end\n");
-			else
-				std::printf("  fault inside\n");
+			show_fault(w);
 		}
 		for (i = 0; i < seglen; i++) {
 			uint64_t v = load64(base + i);
@@ -287,6 +399,7 @@ static void before(const char *name, const uint64_t *in, int n, int seglen)
 					(unsigned long long)was,
 					(unsigned long long)v);
 		}
+		show_fill(w);
 		std::fflush(stdout);
 		_exit(0);
 	}
@@ -305,21 +418,18 @@ public:
 
 static void dfar_init(const char *name, uint64_t tag)
 {
-	alignas(8) capnp::word seg0[4];
-	alignas(8) capnp::word seg1[4];
 	capnp::MessageBuilder::SegmentInit inits[3];
-	pid_t pid = fork();
 	int st = 0;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	install_sigs();
-	std::memset(seg0, 0x11, sizeof seg0);
-	std::memset(seg1, 0x22, sizeof seg1);
+	win w0 = carve(0, 32, ROOM, ROOM, fill_word);
+	win w1 = carve(1, 32, ROOM, ROOM, fill_word);
+	auto *seg0 = reinterpret_cast<capnp::word *>(w0.base);
+	auto *seg1 = reinterpret_cast<capnp::word *>(w1.base);
+
+	std::memset(w0.base, 0x11, 32);
+	std::memset(w1.base, 0x22, 32);
 	store64(seg0, 0x0000000100000006ull);
 	store64(seg1, 0x0000000200000002ull);
 	store64(seg1 + 1, tag);
@@ -344,9 +454,7 @@ static void dfar_init(const char *name, uint64_t tag)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
-		if (fault_at == 0)
-			std::printf("  fault at null\n");
+		show_fault(w0);
 	}
 	if (load64(seg0) != 0x0000000100000006ull)
 		std::printf("  seg0 w0 %016llx -> %016llx\n",
@@ -363,6 +471,8 @@ static void dfar_init(const char *name, uint64_t tag)
 	std::printf("  tail0 %02x tail1 %02x\n",
 		((unsigned char *)(seg0 + 1))[0],
 		((unsigned char *)(seg1 + 2))[0]);
+	show_fill(w0, "seg0 ");
+	show_fill(w1, "seg1 ");
 	std::fflush(stdout);
 	_exit(0);
 }
@@ -370,25 +480,23 @@ static void dfar_init(const char *name, uint64_t tag)
 static void dfar_past(const char *name, uint64_t far, uint64_t tag,
 		int space_n, int used, int plant_at, uint64_t plant)
 {
-	alignas(8) capnp::word seg0[4];
-	alignas(8) capnp::word seg1[4];
-	alignas(8) capnp::word seg2[8];
 	uint64_t saved[8];
 	capnp::MessageBuilder::SegmentInit inits[3];
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	install_sigs();
-	std::memset(seg0, 0x11, sizeof seg0);
-	std::memset(seg1, 0x22, sizeof seg1);
-	std::memset(seg2, 0x33, sizeof seg2);
+	win w0 = carve(0, 32, ROOM, ROOM, fill_word);
+	win w1 = carve(1, 32, ROOM, ROOM, fill_word);
+	win w2 = carve(2, 64, ROOM, ROOM, fill_word);
+	auto *seg0 = reinterpret_cast<capnp::word *>(w0.base);
+	auto *seg1 = reinterpret_cast<capnp::word *>(w1.base);
+	auto *seg2 = reinterpret_cast<capnp::word *>(w2.base);
+
+	std::memset(w0.base, 0x11, 32);
+	std::memset(w1.base, 0x22, 32);
+	std::memset(w2.base, 0x33, 64);
 	store64(seg0, 0x0000000100000006ull);
 	store64(seg1, far);
 	store64(seg1 + 1, tag);
@@ -417,9 +525,7 @@ static void dfar_past(const char *name, uint64_t far, uint64_t tag,
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
-		if (fault_at == 0)
-			std::printf("  fault at null\n");
+		show_fault(w0);
 	}
 	if (load64(seg0) != 0x0000000100000006ull)
 		std::printf("  seg0 w0 %016llx -> %016llx\n",
@@ -443,6 +549,9 @@ static void dfar_past(const char *name, uint64_t far, uint64_t tag,
 		((unsigned char *)(seg0 + 1))[0],
 		((unsigned char *)(seg1 + 2))[0],
 		((unsigned char *)(seg2 + 1))[0]);
+	show_fill(w0, "seg0 ");
+	show_fill(w1, "seg1 ");
+	show_fill(w2, "seg2 ");
 	std::fflush(stdout);
 	_exit(0);
 }
@@ -463,28 +572,14 @@ private:
 
 static void lied(const char *name, const uint64_t *in, int n, size_t lie)
 {
-	long page = sysconf(_SC_PAGESIZE);
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	install_sigs();
-	void *map = mmap(0, (size_t)page * 2, PROT_READ | PROT_WRITE,
-			MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	win w = carve(0, 64, ROOM, ROOM, fill_word);
+	auto *base = reinterpret_cast<capnp::word *>(w.base);
 
-	if (map == MAP_FAILED)
-		_exit(2);
-	if (mprotect((char *)map + page, (size_t)page, PROT_NONE))
-		_exit(3);
-	auto *base = reinterpret_cast<capnp::word *>(map);
-
-	std::memset(base, 0, 64);
 	for (i = 0; i < n; i++)
 		store64(base + i, in[i]);
 	std::printf("%s\n", name);
@@ -501,7 +596,7 @@ static void lied(const char *name, const uint64_t *in, int n, size_t lie)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
+		show_fault(w);
 	}
 	for (i = 0; i < n; i++) {
 		uint64_t v = load64(base + i);
@@ -511,6 +606,7 @@ static void lied(const char *name, const uint64_t *in, int n, size_t lie)
 				(unsigned long long)in[i],
 				(unsigned long long)v);
 	}
+	show_fill(w);
 	std::fflush(stdout);
 	_exit(0);
 }
@@ -613,12 +709,13 @@ int main(void)
 
 	std::memset(w, 0xab, sizeof w);
 	w[0] = 100ull << 32;
-	guarded("overrun", w, 1, 8, 0);
+	guarded("overrun", w, 1, 8, 0, 0xababababababababull, ROOM);
 
 	std::memset(w, 0xab, sizeof w);
 	w[0] = 0x000000000000000aull;
 	w[1] = 100ull << 32;
-	guarded("far-overrun", w, 2, 4, 0);
+	guarded("far-overrun", w, 2, 4, 0, 0xababababababababull,
+		ROOM);
 
 	w[0] = 0x0001000000000000ull;
 	w[1] = 0x0001000000000000ull;
@@ -666,7 +763,7 @@ int main(void)
 
 	std::memset(w, 0, sizeof w);
 	w[0] = lp(0, 2, 100);
-	guarded("byte-past", w, 1, 2, 0);
+	guarded("byte-past", w, 1, 2, 0, 0xababababababababull, ROOM);
 
 	std::memset(w, 0, sizeof w);
 	w[0] = sp(-2, 0, 1);
@@ -826,21 +923,15 @@ int main(void)
 static void shortseg(const char *name, uint64_t *in, int n)
 {
 	size_t bytes = (size_t)n * 8u + 8u;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	auto *buf = (unsigned char *)std::malloc(bytes);
+	win w = carve(0, bytes, ROOM, ROOM, fill_word);
+	auto *buf = w.base;
 
-	std::memset(buf, 0, bytes);
 	std::printf("%s\n", name);
-	install_sigs();
 	got_sig = 0;
 	if (sigsetjmp(jmpb, 1) == 0) {
 		capnp::MallocMessageBuilder builder(
@@ -859,7 +950,7 @@ static void shortseg(const char *name, uint64_t *in, int n)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
+		show_fault(w);
 	}
 	for (i = 0; i < n; i++) {
 		uint64_t v = load64(buf + i * 8);
@@ -871,31 +962,26 @@ static void shortseg(const char *name, uint64_t *in, int n)
 	}
 	std::printf("  canary %016llx\n",
 		(unsigned long long)load64(buf + n * 8));
+	show_fill(w);
 	std::fflush(stdout);
 	_exit(0);
 }
 
-/* The segment is 2 words. The allocation continues through the far
+/* The segment is 2 words. The buffer continues through the far
  * offset, so the read stays defined.
  */
 static void sfar_oob(uint64_t *in)
 {
 	size_t bytes = 128;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("sfar-oob child status %d\n", st);
+	if (spawn("sfar-oob", &st))
 		return;
-	}
-	auto *buf = (unsigned char *)std::malloc(bytes);
+	win w = carve(0, bytes, ROOM, ROOM, fill_word);
+	auto *buf = w.base;
 
-	std::memset(buf, 0, bytes);
 	std::printf("sfar-oob\n");
-	install_sigs();
 	got_sig = 0;
 	if (sigsetjmp(jmpb, 1) == 0) {
 		capnp::MallocMessageBuilder builder(
@@ -914,7 +1000,7 @@ static void sfar_oob(uint64_t *in)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
+		show_fault(w);
 	}
 	for (i = 0; i < 2; i++) {
 		uint64_t v = load64(buf + i * 8);
@@ -926,31 +1012,26 @@ static void sfar_oob(uint64_t *in)
 	}
 	std::printf("  canary %016llx\n",
 		(unsigned long long)load64(buf + 120));
+	show_fill(w);
 	std::fflush(stdout);
 	_exit(0);
 }
 
-/* The allocation is 512 bytes, so a body that runs past the
- * segment is still inside this buffer.
+/* The buffer is 512 bytes, so a body that runs past the
+ * segment is still inside it.
  */
 static void wide(const char *name, uint64_t *in, int n, int seglen, int fill)
 {
 	size_t bytes = 512;
-	pid_t pid = fork();
 	int st = 0;
 	int i;
 
-	if (pid > 0) {
-		waitpid(pid, &st, 0);
-		if (!WIFEXITED(st) || WEXITSTATUS(st))
-			std::printf("%s child status %d\n", name, st);
+	if (spawn(name, &st))
 		return;
-	}
-	auto *buf = (unsigned char *)std::malloc(bytes);
+	win w = carve(0, bytes, ROOM, ROOM, fill_word);
+	auto *buf = w.base;
 
-	std::memset(buf, 0, bytes);
 	std::printf("%s\n", name);
-	install_sigs();
 	got_sig = 0;
 	if (sigsetjmp(jmpb, 1) == 0) {
 		capnp::MallocMessageBuilder builder(
@@ -974,7 +1055,7 @@ static void wide(const char *name, uint64_t *in, int n, int seglen, int fill)
 			std::printf("  threw unknown\n");
 		}
 	} else {
-		std::printf("  signal %d\n", (int)got_sig);
+		show_fault(w);
 	}
 	for (i = 0; i < n; i++) {
 		uint64_t v = load64(buf + i * 8);
@@ -989,6 +1070,7 @@ static void wide(const char *name, uint64_t *in, int n, int seglen, int fill)
 	}
 	std::printf("  canary %016llx\n",
 		(unsigned long long)load64(buf + 504));
+	show_fill(w);
 	std::fflush(stdout);
 	_exit(0);
 }

@@ -29,7 +29,5 @@ trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
 "$cxx" -std=c++14 $(pkg-config --cflags capnp) -I"$root/tests" \
   "$root/tests/cpp14-partial.cc" $(pkg-config --libs capnp) -pthread \
   -o "$tmpdir/partial"
-# Drop a poisoned heap fill before the probe runs.
-unset MALLOC_PERTURB_
 "$tmpdir/partial" > "$tmpdir/out"
 diff -q "$tmpdir/out" "$root/tests/cpp14-partial.out"
