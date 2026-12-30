@@ -1,8 +1,11 @@
 {%- if "sphinxext.opengraph" not in _sphinx_extensions -%}
-  {%- set default_desc = "Pure C Cap'n Proto compiler plugin and runtime library for zero-copy serialization in C and C++." -%}
+  {%- set default_desc = "Pure C Cap'n Proto runtime, capnpc-c schema compiler plugin, packed and canonical codecs, and Level 1-4 RPC vat." -%}
   {%- set page_desc = (meta.description|replace('\n', ' ') if (meta and meta.description) else default_desc) -%}
   {%- set og_img = "https://c-capnproto.rgoswami.me/_static/og-card.png" -%}
   <meta name="description" content="{{ page_desc|e }}"/>
+  <link rel="alternate" type="text/markdown" href="https://c-capnproto.rgoswami.me/llms.txt" title="Markdown documentation index"/>
+  <link rel="describedby" type="application/ld+json" href="https://c-capnproto.rgoswami.me/codemeta.json"/>
+  <link rel="describedby" type="text/yaml" href="https://c-capnproto.rgoswami.me/CITATION.cff"/>
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="c-capnproto"/>
   {%- if pageurl %}
@@ -20,18 +23,28 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
+    "@type": "SoftwareSourceCode",
     "name": "c-capnproto",
+    "version": "{{ release|e }}",
+    "license": "https://spdx.org/licenses/MIT",
+    "programmingLanguage": "C",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Cross-platform",
     "url": "https://c-capnproto.rgoswami.me/",
     "codeRepository": "https://github.com/HaoZeke/c-capnproto",
-    "description": "Pure C Cap'n Proto compiler plugin and runtime library for zero-copy serialization in C and C++.",
-    "author": {
-      "@type": "Person",
-      "name": "Rohit Goswami",
-      "url": "https://rgoswami.me/"
-    }
+    "description": "Pure C Cap'n Proto runtime, capnpc-c schema compiler plugin, packed and canonical codecs, and Level 1-4 RPC vat.",
+    "author": [
+      {
+        "@type": "Person",
+        "@id": "https://orcid.org/0000-0002-2393-8056",
+        "name": "Rohit Goswami",
+        "url": "https://rgoswami.me/"
+      },
+      {
+        "@type": "Person",
+        "name": "James McKaskill"
+      }
+    ]
   }
   </script>
 {%- elif metatags -%}

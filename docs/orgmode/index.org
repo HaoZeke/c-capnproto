@@ -2,18 +2,35 @@
 #+options: toc:nil num:nil title:nil
 
 #+begin_export rst
-c-capnproto
-===========
+.. raw:: html
 
-Pure **C** runtime and ``capnpc-c`` for `Cap'n Proto
-<https://capnproto.org/>`_. Schema-order encode matches ``capnp encode``
-of the ``capnp`` binary found at build time. Reader tests follow
-Cap'n Proto C++ 1.4.0. Text tests and JSON tests do too. See the
-parity page.
+   <div class="cc-hero">
+     <div class="cc-hero-brand">
+       <img class="cc-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
+       <div>
+         <p class="cc-hero-name">c-capnproto</p>
+       </div>
+     </div>
+     <p class="cc-hero-tagline">Pure C runtime and <code>capnpc-c</code> schema compiler plugin for Cap&rsquo;n Proto. Schema-order encode matches <code>capnp encode</code>, with Cap&rsquo;n Proto C++ 1.4.0 reader, text, JSON, and Level 1-4 RPC coverage.</p>
+     <div class="cc-hero-pills">
+       <span>Pure C</span>
+       <span>capnpc-c</span>
+       <span>canonical</span>
+       <span>levels 1 to 4</span>
+       <span>Meson</span>
+     </div>
+     <p class="cc-hero-links">
+       <a href="install.html">Install</a>
+       <a href="tutorial.html">Tutorial</a>
+       <a href="reference.html">API reference</a>
+       <a href="https://github.com/HaoZeke/c-capnproto">GitHub</a>
+     </p>
+   </div>
 #+end_export
 
-Sibling runtimes: [[https://capnp-fortran.rgoswami.me][capnp-fortran]]
-and [[https://capnp-janet.rgoswami.me][capnp-janet]].
+Sibling runtimes: [[https://capnp-fortran.rgoswami.me][capnp-fortran]],
+[[https://capnp-janet.rgoswami.me][capnp-janet]], and
+[[https://capnp-ts.rgoswami.me][capnp-ts]].
 
 #+begin_export rst
 .. warning::
@@ -23,6 +40,35 @@ and [[https://capnp-janet.rgoswami.me][capnp-janet]].
    A failed hop returns ``CAPN_NULL``, and ``capn_ok`` is 0 after that hop.
    A return of -1 from ``capn_validate`` can leave ``capn_ok`` at 1.
    C++ ``MessageReader`` throws on a broken pointer. See ``SECURITY.md``.
+#+end_export
+
+* New here?
+
+#+begin_export rst
+.. list-table::
+   :header-rows: 1
+   :widths: 55 45
+
+   * - Goal
+     - Go to
+   * - Build with Meson, CMake, or autotools
+     - :doc:`install`
+   * - Generate C stubs and round-trip an AddressBook
+     - :doc:`tutorial`
+   * - Use ``capnpc-c``, ``capn_set_root``, and ``$C.fieldgetset``
+     - :doc:`usage`
+   * - Inspect schema-order encode, packed framing, and canonical form
+     - :doc:`wire`
+   * - Verify byte interop with ``capnp`` CLI, Fortran, and Janet
+     - :doc:`interop`
+   * - Run Level 1-4 RPC calls and stubs
+     - :doc:`rpc`
+   * - Look up every ``CAPN_EXPORT`` function and safety limit
+     - :doc:`reference`
+   * - Check Cap'n Proto 1.4.0 parity and test markers
+     - :doc:`parity`
+   * - Copy citation metadata, self-hosted badges, and machine-readable guides
+     - :doc:`citing`
 #+end_export
 
 * Install (shortest path)
@@ -112,20 +158,41 @@ The walk-through (phones, union, packed, canonical) is the
       :link: citing
       :link-type: doc
 
-      Citation metadata, self-hosted shields and pills, machine-readable guides.
+      CITATION.cff, CodeMeta 3.0, self-hosted dark/light badges, and machine-readable guides.
+#+end_export
+
+#+begin_export rst
+.. toctree::
+   :maxdepth: 1
+   :caption: Tutorials
+   :hidden:
+
+   tutorial
 
 .. toctree::
    :maxdepth: 1
+   :caption: How-to
    :hidden:
 
    install
-   tutorial
    usage
-   wire
    interop
    rpc
-   reference
-   parity
    contributing
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Explanation
+   :hidden:
+
+   wire
+   parity
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Reference
+   :hidden:
+
+   reference
    citing
 #+end_export
