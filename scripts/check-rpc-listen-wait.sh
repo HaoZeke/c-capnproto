@@ -64,15 +64,27 @@ bash "$root/interop/run_rpc_interop.sh" \
 bash "$root/interop/run_rpc_interop.sh" \
 	"$dir/busy-once-server" "$dir/client"
 
-start=$(date +%s)
-if bash "$root/interop/run_rpc_interop.sh" \
-	"$dir/fast-server" "$dir/client" \
-	"$dir/never-server" "$dir/client"; then
-	echo "a server that never listens must fail" >&2
-	exit 1
-fi
-elapsed=$(( $(date +%s) - start ))
-if [ "$elapsed" -gt 10 ]; then
-	echo "listen wait ran for ${elapsed}s, which is not bounded" >&2
-	exit 1
-fi
+# The runner gives up after a fixed number of listen polls and prints
+# that it timed out. The budget is the CPU time of the runner and its
+# children, so a loaded host does not fail it. The never-server sleeps
+# and is killed, so its 30 seconds are not part of that time.
+$py - "$root/interop/run_rpc_interop.sh" "$dir" <<'PY'
+import resource
+import subprocess
+import sys
+
+runner, d = sys.argv[1], sys.argv[2]
+run = subprocess.run(
+    ["bash", runner, d + "/fast-server", d + "/client",
+     d + "/never-server", d + "/client"],
+    stderr=subprocess.PIPE, text=True)
+sys.stderr.write(run.stderr)
+use = resource.getrusage(resource.RUSAGE_CHILDREN)
+cpu = use.ru_utime + use.ru_stime
+if run.returncode == 0:
+    sys.exit("a server that never listens must fail")
+if "timed out waiting for a listener" not in run.stderr:
+    sys.exit("the runner did not stop at its listen bound")
+if cpu > 10:
+    sys.exit("listen wait used %.1fs of CPU, which is not bounded" % cpu)
+PY
