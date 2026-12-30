@@ -9361,12 +9361,14 @@ static uint64_t qrd(const char *p)
 	uint64_t w;
 
 	memcpy(&w, p, 8);
-	return w;
+	return capn_flip64(w);
 }
 
 static void qwr(char *p, uint64_t w)
 {
-	memcpy(p, &w, 8);
+	uint64_t x = capn_flip64(w);
+
+	memcpy(p, &x, 8);
 }
 
 static capn_ptr qnul(void)
