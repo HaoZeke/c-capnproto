@@ -536,16 +536,22 @@ static int run_painted(int shape, int depth, size_t *hw)
 	return 0;
 }
 
-/* One page is 4096 bytes.
- * |g32 - 2*g16| must be at most that page.
- * A bound of 1000 pages accepts a step of 4097. This check rejects it. */
-static int growth_within_page(long g16, long g32)
+/* The self-check bound is 4096 bytes.
+ * |g32 - 2*g16| must be at most that many bytes.
+ * A bound of 1000 pages accepts a step of 4097. This check rejects it.
+ * The paint records whole pages, so a measured row allows one host page. */
+static int growth_within(long g16, long g32, long limit)
 {
 	long diff = g32 - 2L * g16;
 
 	if (diff < 0)
 		diff = -diff;
-	return diff <= 4096L;
+	return diff <= limit;
+}
+
+static int growth_within_page(long g16, long g32)
+{
+	return growth_within(g16, g32, 4096L);
 }
 
 static int check_linear(const char *name, size_t hw16, size_t hw32, size_t hw64)
@@ -553,7 +559,7 @@ static int check_linear(const char *name, size_t hw16, size_t hw32, size_t hw64)
 	size_t page = (size_t)sysconf(_SC_PAGESIZE);
 	size_t g16, g32;
 
-	if (page != 4096) {
+	if (page == 0 || (page & (page - 1)) != 0) {
 		fprintf(stderr, "%s page %zu\n", name, page);
 		return 1;
 	}
@@ -563,11 +569,11 @@ static int check_linear(const char *name, size_t hw16, size_t hw32, size_t hw64)
 	}
 	/* g16: sixteen steps, depth 16 to depth 32.
 	 * g32: thirty-two steps, depth 32 to depth 64.
-	 * The pass condition is |g32 - 2*g16| <= 4096. */
+	 * The pass condition is |g32 - 2*g16| <= one host page. */
 	g16 = hw32 - hw16;
 	g32 = hw64 - hw32;
-	if (!growth_within_page((long)g16, (long)g32)) {
-		fprintf(stderr, "%s growth %zu %zu page 4096\n", name, g16, g32);
+	if (!growth_within((long)g16, (long)g32, (long)page)) {
+		fprintf(stderr, "%s growth %zu %zu page %zu\n", name, g16, g32, page);
 		return 1;
 	}
 	return 0;
