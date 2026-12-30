@@ -16,10 +16,25 @@ meson install -C build   # optional: put capnpc-c on PATH
 The library target is =capnp_c=. Meson's default library type is
 shared, so the file is =libcapnp_c.so= with soversion 2.
 =-Ddefault_library=static= builds =libcapnp_c.a=.
-=-Denable_tests=enabled= builds the gtest suite and the guide programs.
+=enable_tests= defaults to =auto=.
+That setting builds the guide programs (=doc-quickstart= and the other
+=doc-*= tests) and skips the gtest suite when =gtest= is absent.
+=-Denable_tests=enabled= builds the gtest suite and the guide programs,
+and setup fails when =gtest= cannot be built.
+=-Denable_tests=disabled= builds the library and =capnpc-c= only.
 =-Dfuzz=true= adds the one-shot fuzz harnesses.
-CI on Linux uses both of those options. CI on Windows passes
+CI on Linux enables tests and fuzz. CI on Windows passes
 =-Denable_tests=disabled= and builds the library and =capnpc-c= only.
+
+After =meson compile -C build= with the default =auto=:
+
+#+begin_src sh
+./build/doc-quickstart
+#+end_src
+
+The program prints =id=17 name=Firstname Lastname phones=2 school=of life=.
+It calls =capn_validate= before =read_Person=. The walk-through is the
+tutorial.
 
 A sanitizer build matches the CI job:
 
@@ -46,10 +61,28 @@ cmake --install build-cmake
 ctest --test-dir build-cmake
 #+end_src
 
+CMake =ctest= runs =rpc-schema-export-test=, =json-stack-test=,
+=json-peak-test=, and =json-oom-test= when =BUILD_TESTING= is on.
+It runs =capn-public-exports= and =capn-public-exports-comment=
+when =sh= is found.
 =capn-test= runs when GTest is found.
-CMake =ctest= also runs =rpc-schema-export-test=.
-It also runs =capn-public-exports= and =capn-public-exports-comment=.
-Autotools =make check= runs that same set.
+A top-level build defaults to =BUILD_TESTING= on.
+A build with =BUILD_TESTING= set to =OFF= registers 0 tests.
+CMake sets =LD_PRELOAD= and =DYLD_INSERT_LIBRARIES= on the test named
+=json-oom-test=.
+The default CMake library is static.
+=capn-public-exports= skips on that archive and checks a shared library.
+Autotools =make check= runs 7 checks when tests are enabled and gtest
+is present.
+Those checks are =capn-test=, =rpc-schema-export-test=,
+=capn-public-exports.sh=, =capn-public-exports-comment.sh=,
+=json-stack-test=, =json-peak-test=, and =json-oom-check.sh=.
+The check =json-oom-check.sh= runs =json-oom-test= with =LD_PRELOAD= and
+=DYLD_INSERT_LIBRARIES= set.
+On macOS the preload replaces malloc through its =__DATA,__interpose= table.
+Passing =--disable-tests= to =./configure= leaves that list out.
+If tests stay enabled and gtest is missing, =./configure= stops with
+=tests are enabled and gtest was not found=.
 Meson runs the RPC programs and the codec programs.
 It also runs the =capnp= CLI interop programs.
 
@@ -70,7 +103,7 @@ Meson installs =capnpc-c= and the public headers.
 It also installs =libcapnp_c= and =c-capnproto.pc=.
 CMake installs that same set. Autotools does too.
 The schema directory and the CMake package files differ. The table is
-in the README section Install layout.
+under Install layout below.
 
 =import "/c.capnp"= needs =-I= pointed at the directory that contains
 =c.capnp=. Meson and CMake install it under =share/c-capnproto=.
@@ -88,23 +121,67 @@ path. =find_package= reads the config files a CMake install writes.
 A Meson prefix installs =c-capnproto.pc=. An autotools prefix installs
 that same file.
 
-pkg-config:
+Meson writes =c-capnproto.pc= in =<libdir>/pkgconfig=.
+=meson setup= picks =libdir=.
+A cross build uses =lib=.
+A native build picks =libdir= from the first match.
+A host with the file =/etc/debian_version= uses =lib/<triplet>= when
+=dpkg-architecture -qDEB_HOST_MULTIARCH= succeeds.
+If that command fails, later matches still apply.
+FreeBSD and IRIX use =lib=.
+A host where =/usr/lib64= is a directory and not a symlink uses =lib64=.
+Any other host uses =lib=.
+=--libdir= overrides that choice.
+CMake and autotools put the =.pc= file in =lib/pkgconfig=.
+The =find= below searches =lib= and =lib64=.
+A file under =lib/<triplet>= is inside =lib=, so that search finds it.
+The link line records =libdir= with =-rpath=.
+
+=app.c=:
+
+#+begin_src c
+#include <capnp_c.h>
+int main(void) {
+    struct capn c;
+    capn_init_malloc(&c);
+    if (capn_validate(&c) != 0)
+        return 1;
+    capn_free(&c);
+    return 0;
+}
+#+end_src
 
 #+begin_src sh
+prefix=/usr/local
+pc="$(find "${prefix}/lib" "${prefix}/lib64" -name c-capnproto.pc -print -quit 2>/dev/null || true)"
+export PKG_CONFIG_PATH="$(dirname "${pc}")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --modversion c-capnproto
 pkg-config --variable=codegen c-capnproto
-cc -o app app.c $(pkg-config --cflags --libs c-capnproto)
+cc -o app app.c $(pkg-config --cflags --libs c-capnproto) \
+    -Wl,-rpath,"$(pkg-config --variable=libdir c-capnproto)"
 #+end_src
 
 =codegen= expands to the installed =capnpc-c=.
-A multiarch Meson install places the =.pc= file under
-=lib/<triplet>/pkgconfig=. Add that directory to =PKG_CONFIG_PATH=.
 
 =meson.build= calls =meson.override_dependency('c-capnproto', libcapnp_dep)=.
 With no install, a wrap file builds this tree as a subproject. Tests
 stay off in that subproject build. =scripts/packaging-smoke.sh= builds
 a consumer with CMake =find_package=.
 It also checks pkg-config and a Meson subproject.
+
+* Install layout
+
+=bin/capnpc-c=, =include/capnp_c.h=, =include/capn-rpc.h=, and
+=include/c.capnp.h= are installed by all 3 builds.
+The other files are a different set.
+=<libdir>= is the directory =meson setup= picked, as the pkg-config section states.
+
+| Piece | Meson | CMake | Autotools |
+|-------+-------+-------+-----------|
+| Library | =<libdir>/libcapnp_c.so=, =<libdir>/libcapnp_c.so.2=, =<libdir>/libcapnp_c.so.0.5.0= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.5.0= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
+| pkg-config | =<libdir>/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= |
+| Schema | =share/c-capnproto/c.capnp= | =share/c-capnproto/c.capnp= | =include/capnp/c.capnp= |
+| CMake package | not installed | =lib/cmake/c_capnproto/= config, version, and targets files | not installed |
 
 * Kernel module
 

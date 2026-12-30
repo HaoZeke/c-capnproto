@@ -437,7 +437,8 @@ done:
  * set when any node reached through a flattened field, a group or an
  * enum repeats a key, in every declaration order. A node in a flatten
  * cycle, or one that reaches such a cycle, is tainted, and its parents
- * take none of its keys. A key set is released when its last flatten
+ * take none of its keys.
+ * A key set is released when its last flatten
  * parent has merged it, or at once when no parent will. */
 struct json_disc {
 	int has;
@@ -1116,7 +1117,12 @@ static void emit_struct(struct str *src, struct node *n, int group) {
 		}
 		if (find_anno(f->f.annotations, JSON_FLATTEN_ID, &ann)) {
 			int set = 0;
+
 			jflatten = 1;
+			/* The flatten bit stays set when the target can reach itself.
+			 * A schema cycle leaves the field flat.
+			 * Encode cuts a pointer that returns to a struct already
+			 * on the message path, and an acyclic message stays flat. */
 			if (anno_field_text(&ann, 0, &jt, &set) && set && jt.len > 0) {
 				add_cstr(&jpbuf, jt.str, jt.len);
 				jprefix = jpbuf.str;

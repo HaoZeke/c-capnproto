@@ -15,13 +15,17 @@ DOC = ROOT / "docs" / "orgmode" / "reference.org"
 PARITY = ROOT / "docs" / "orgmode" / "parity.org"
 MULTISEG = ROOT / "examples" / "doc" / "multiseg.c"
 SENTENCES = (
-    "A near pointer whose claimed extent runs past the segment clears that pointer word.",
-    "A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.",
+    "A primitive list whose rounded body does not fit clears the pointer.",
+    "The bytes already in that segment stay, and the overwrite returns 0.",
+    "A struct, pointer-list or composite claim that runs past the end of its segment keeps that body.",
+    "A null replacement of that claim returns -1 and leaves the pointer.",
+    "A non-null replacement of an old body that starts outside the segment is stored.",
+    "A same-segment far claim past the end returns -1 and the bytes stay.",
     "The claimed body keeps the bytes it held.",
-    "That overrun result is the C result.",
-    "C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.",
-    "That is 784 bytes past a 32-byte segment.",
-    "Offset 816 stays =0xCD=.",
+    "C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.",
+    "When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.",
+    "A 100-word far claim in an 816-byte segment clears offsets 0 through 815.",
+    "Offset 816 stays the fill byte.",
     "A same-segment far pointer whose struct fits clears the far word and the landing pad.",
     "The following word keeps the bytes it held.",
     "C++ 1.4.0 =clear= zeros that fitting body.",
@@ -86,8 +90,10 @@ SENTENCES = (
 )
 PARITY_SENTENCES = (
     "C++ 1.4.0 =Msg.setOne= writes =0x0000000100000008= for the 8-byte layout and =0x000000020000000c= for the 16-byte layout.",
-    "That is 784 bytes past the segment.",
-    "Offset 816 stays =0xCD=",
+    "C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.",
+    "When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.",
+    "A 100-word far claim in an 816-byte segment clears offsets 0 through 815.",
+    "Offset 816 stays the fill byte",
     "leaves =0x0000000100000012=.",
     "A 1-word first segment writes =0x0000000200000002=.",
     "The self-set of that struct writes =0x0000000200000012=.",

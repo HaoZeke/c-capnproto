@@ -4,7 +4,7 @@
 project(
   'c-capnproto',
   'c',
-  version: '0.4.4',
+  version: '0.5.0',
   # c_shared_args / c_static_args below arrived in 1.3.0.
   meson_version: '>=1.3.0',
   default_options: ['c_std=c99', 'cpp_std=c++14', 'warning_level=1'],
@@ -21,7 +21,6 @@ libcapnp_src = [
   'lib' / 'capn-stream.c',
   'lib' / 'capn.c',
   'lib' / 'capn-rpc.c',
-  'lib' / 'capn-dyn.c',
   # RPC needs the rpc.capnp / rpc-threeparty.capnp accessors; the wrappers
   # push default visibility so generated accessors stay exported under
   # hidden builds.
@@ -44,9 +43,15 @@ lib_override = []
 if get_option('b_sanitize') != 'none'
   lib_override += 'b_lundef=false'
 endif
+# The library's link dependencies. The objects linked into the malloc
+# tests below take the same list.
+libcapnp_c_link_deps = []
 libcapnp_c = library(
   'capnp_c',
   libcapnp_src,
+  dependencies: libcapnp_c_link_deps,
+  # capn.c includes capn-dyn.c. capn-dyn.c includes the plain encoder.
+  extra_files: ['lib' / 'capn-dyn.c', 'lib' / 'capn-json-plain.inc'],
   c_args: common_c_args + libcapnp_c_args + capnp_c_consumer_args,
   c_shared_args: ['-DCAPNP_C_BUILDING'],
   c_static_args: ['-DCAPNP_C_STATIC'],
@@ -75,6 +80,18 @@ libcapnp_dep = declare_dependency(
   # compiler/ carries c.capnp.h, which every generated header includes.
   include_directories: include_directories(['lib', 'compiler']),
   compile_args: capnp_c_consumer_args,
+)
+
+# Tests that define malloc have to be the allocator the library calls.
+# macOS binds a shared library's malloc to libSystem, so the counters
+# stay at 0 and an injected failure never trips. These objects resolve
+# the calls to the definition in the test. The test links them like a
+# static archive, so its headers must not ask for dllimport on Windows.
+libcapnp_in_test = declare_dependency(
+  objects: libcapnp_c.extract_all_objects(recursive: true),
+  dependencies: libcapnp_c_link_deps,
+  include_directories: include_directories(['lib', 'compiler']),
+  compile_args: ['-DCAPNP_C_STATIC'],
 )
 
 # Consumers reach this through `dependency('c-capnproto')`, which falls back
@@ -189,6 +206,14 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     test_dependencies += cc.find_library('ubsan', required: false)
   endif
 
+  malloc_test_dependencies = [libcapnp_in_test, gtest_dep, gmock_dep, thread_dep]
+  if get_option('b_sanitize').contains('address')
+    malloc_test_dependencies += cc.find_library('asan', required: false)
+  endif
+  if get_option('b_sanitize').contains('undefined')
+    malloc_test_dependencies += cc.find_library('ubsan', required: false)
+  endif
+
   capn_test_src = [
     'tests' / 'capn-test.cpp',
     'tests' / 'capn-stream-test.cpp',
@@ -239,9 +264,10 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     exe,
     env: {
       'CAPNP_SOURCE_ROOT': meson.project_source_root(),
-      # A huge list is refused with NULL. ASan aborts that allocation
-      # unless it is allowed to return NULL.
+      # A huge list is refused with NULL. ASan and TSan abort that
+      # allocation unless they are allowed to return NULL.
       'ASAN_OPTIONS': 'halt_on_error=1:abort_on_error=1:print_summary=1:allocator_may_return_null=1',
+      'TSAN_OPTIONS': 'halt_on_error=1:abort_on_error=1:allocator_may_return_null=1',
     },
   )
 
@@ -296,6 +322,14 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       ],
       timeout: 120,
     )
+    test(
+      'cpp14-partial',
+      export_sh,
+      args: [
+        export_tests / 'cpp14-partial-check.sh',
+        meson.project_source_root(),
+      ],
+    )
   endif
 
   null_ptr_write_test = executable(
@@ -313,12 +347,72 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'zero-overwrite-test',
     'tests' / 'zero-overwrite-test.c',
     include_directories: include_directories(['lib', 'compiler']),
-    dependencies: test_dependencies,
-    c_args: common_c_args,
+    dependencies: malloc_test_dependencies,
+    c_args: common_c_args + [
+      '-DOV_EXPECT_PATH="' + meson.current_source_dir() + '/tests/overlap-expect.bin"',
+    ],
     install: false,
     implicit_include_directories: false,
   )
-  test('zero-overwrite-test', zero_overwrite_test)
+  # Plain zero-overwrite-test runs past Meson's 30 second default.
+  # The gcc and clang thread-sanitizer runs of that test do the same.
+  # The limit is 900 seconds so those runs finish. No row is dropped.
+  # A cross build that runs its tests runs them under an emulator such
+  # as qemu-user. ZERO_TIME_SCALE multiplies the row time budgets there.
+  # qemu-user on x86_64 spent 1.71 s of thread CPU time on the s390x
+  # seg1-1000000 row, against 0.21 s natively, both at -O0.
+  zero_overwrite_env = {}
+  if meson.is_cross_build() and meson.can_run_host_binaries()
+    zero_overwrite_env = {'ZERO_TIME_SCALE': '10'}
+  endif
+  test(
+    'zero-overwrite-test',
+    zero_overwrite_test,
+    env: zero_overwrite_env,
+    timeout: 900,
+  )
+  # The long walks are a second native test.
+  # The cross build keeps the short cases in zero-overwrite-test.
+  if not meson.is_cross_build()
+    test(
+      'zero-overwrite-deep-test',
+      zero_overwrite_test,
+      env: {'ZERO_HEAVY': '1'},
+    )
+    # The long multi-segment diamonds and the far offsets are separate tests.
+    test(
+      'zero-overwrite-dia100k-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '100000'},
+    )
+    # These rows finish inside 30 seconds alone and run past that
+    # when the sanitizer suite shares the machine.
+    test(
+      'zero-overwrite-dia1m-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '1000000'},
+      timeout: 120,
+    )
+    test(
+      'zero-overwrite-dia1m64-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': '1000000-64k'},
+      timeout: 120,
+    )
+    test(
+      'zero-overwrite-off-test',
+      zero_overwrite_test,
+      env: {'ZERO_DIA': 'off'},
+    )
+    # Counts 1 through 4, every fan-out, depths 4000 and 12000.
+    # Native only.
+    # The cross job keeps zero-overwrite-test.
+    test(
+      'zero-overwrite-list-test',
+      zero_overwrite_test,
+      env: {'ZERO_LISTS': '1'},
+    )
+  endif
 
   setp_extent_test = executable(
     'setp-extent-test',
@@ -352,7 +446,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     ],
     include_directories: include_directories(['lib']),
     dependencies: [gtest_dep, gtest_main_dep, thread_dep],
-    c_args: common_c_args + ['-DCAPN_CREATE_MIN_SZ=512'],
+    c_args: common_c_args + ['-DCAPN_CREATE_MIN_SZ=512', '-DCAPN_TEST_INCLUDE'],
     cpp_args: common_cpp_args,
     install: false,
     implicit_include_directories: false,
@@ -669,7 +763,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         reflect_gen,
       ],
       include_directories: include_directories(['.', 'lib', 'tests', 'compiler']),
-      dependencies: [libcapnp_dep, gtest_dep, gtest_main_dep, thread_dep],
+      dependencies: [libcapnp_in_test, gtest_dep, gtest_main_dep, thread_dep],
       cpp_args: common_cpp_args + [
         '-DCAPNP_CLI="' + capnp_host.full_path() + '"',
         '-DCAPNP_SOURCE_ROOT="' + meson.project_source_root() + '"',
@@ -677,6 +771,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       install: false,
       implicit_include_directories: false,
     )
+    # Address and undefined sanitizers take 34 seconds for this binary.
     test(
       'capnp-cli-interop-test',
       cli_interop_test,
@@ -684,7 +779,60 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'CAPNP_CLI': capnp_host.full_path(),
         'CAPNP_SOURCE_ROOT': meson.project_source_root(),
       },
+      timeout: 120,
     )
+    if get_option('b_sanitize') == 'none'
+      json_oom_preload = shared_library(
+        'json-oom-preload',
+        'tests' / 'json-oom-preload.c',
+        c_args: ['-fPIC'],
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      json_oom_test = executable(
+        'json-oom-test',
+        'tests' / 'json-oom-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_dep],
+        c_args: common_c_args,
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      test(
+        'json-oom',
+        json_oom_test,
+        # Linux reads LD_PRELOAD. macOS reads DYLD_INSERT_LIBRARIES, and
+        # the preload's __DATA,__interpose table replaces malloc there.
+        env: {
+          'LD_PRELOAD': json_oom_preload.full_path(),
+          'DYLD_INSERT_LIBRARIES': json_oom_preload.full_path(),
+        },
+        depends: [json_oom_preload],
+      )
+      json_stack_test = executable(
+        'json-stack-test',
+        'tests' / 'json-stack-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_dep, thread_dep],
+        c_args: common_c_args,
+        install: false,
+        implicit_include_directories: false,
+      )
+      test('json-stack', json_stack_test)
+      json_peak_test = executable(
+        'json-peak-test',
+        'tests' / 'json-peak-test.c',
+        include_directories: include_directories(['.', 'lib', 'compiler']),
+        dependencies: [libcapnp_in_test],
+        c_args: common_c_args,
+        link_args: ['-ldl'],
+        install: false,
+        implicit_include_directories: false,
+      )
+      test('json-peak', json_peak_test)
+    endif
     test(
       'json-dup-gen',
       find_program('sh', native: true),
@@ -703,6 +851,9 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         capnp_host.full_path(),
         capnpc_codegen.full_path(),
       ],
+      # The watcher is preloaded into capnpc_codegen, which a cross
+      # build compiles for the build machine.
+      env: {'CC': meson.get_compiler('c', native: true).cmd_array()[-1]},
       timeout: 180,
     )
 

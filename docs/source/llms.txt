@@ -14,7 +14,7 @@ Capnpverse bearings on SciMap: https://scimap.rgoswami.me/#stack=capnp-fortran,c
 SciMap badge builder: https://scimap.rgoswami.me/badges
 OokCite record: https://ookcite.turtletech.us/shared/-ncrROvWhZuA
 
-This tree is the HaoZeke fork. The opensourcerouting repository is a separate line. Failed pointer hops are `CAPN_NULL`; check `capn_ok`. Call `capn_set_root` before write.
+This tree is the HaoZeke fork. The opensourcerouting repository is a separate line. Failed pointer hops are `CAPN_NULL`; check `capn_ok`. Call `capn_set_root` after `write_*` and before `capn_write_mem`. Generated accessors do not call `capn_validate`. You call `capn_validate` after `capn_init_mem` and before `read_*`.
 
 ## Docs
 
@@ -100,7 +100,7 @@ reStructuredText:
   author = {Goswami, Rohit and McKaskill, James},
   title = {{c-capnproto: pure C Cap'n Proto runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)}},
   year = {2026},
-  version = {0.4.4},
+  version = {0.5.0},
   url = {https://c-capnproto.rgoswami.me},
   license = {MIT},
 }

@@ -1,14 +1,209 @@
 #+title: API reference
 #+options: toc:2 num:nil
 
-This page lists every function declared with =CAPN_EXPORT= in
-=lib/capnp_c.h= and =lib/capn-rpc.h=. =lib/capn-dyn.h= is the third.
+This page lists every function declared with =CAPN_EXPORT= in the 3
+headers =lib/capnp_c.h=, =lib/capn-rpc.h=, and =lib/capn-dyn.h=.
 =scripts/check-api-docs.py= reads those headers and fails when a name
-is missing here. The declarations below are the ones in those headers.
+is missing here. The declarations are the ones in those headers.
 The library build compiles the headers.
 
+The same headers declare the types and macros in the next section.
 Generated schema functions follow one pattern, described at the end.
-They are not a fixed list.
+Each schema produces its own names.
+=capn_validate= is opt-in.
+A generated accessor reads the pointer you pass.
+You call =capn_validate= before that read when the bytes came from outside this process.
+The call is under Checks and canonical form.
+
+* Types
+
+These names are in =lib/capnp_c.h= unless the line names another header.
+=CAPN_VERSION= is 1.
+A generated header stops the build when that value differs.
+
+=struct capn= is one session.
+You set =lookup=, =create=, =create_local=, and =user=.
+=capn_init_malloc= fills =create= and =create_local=.
+=traversal_limit= of 0 selects =CAPN_TRAVERSAL_DEFAULT=.
+=nesting_limit= of 0 selects =CAPN_NESTING_DEFAULT=.
+You set either field after init and before a read or =capn_validate=.
+=decode_err= is the sticky flag =capn_ok= reads.
+=traversal_used= counts bytes a walk has charged.
+=dup_copy= of 0 keeps the alias-or-refuse copy.
+A nonzero =dup_copy= duplicates a shared object and copies an overlapping pointer.
+A cycle still fails.
+=segnum=, =copy=, =segtree=, =seglist=, =lastseg=, =copylist=,
+=dup_busy=, =dup_at=, =dup_nbusy=, and =dup_cap= belong to the library.
+=struct capn_dup_key= is one object a duplicating copy is still walking.
+
+=struct capn_segment= is one segment.
+=id= is the segment id a far pointer stores.
+=data=, =len=, and =cap= are 8-byte aligned.
+=user= is yours.
+=capn_init_malloc= points =user= at the segment block so =capn_free= can release it.
+=next=, =capn=, and =hdr= belong to the library.
+=ALIGNED_= is the alignment attribute on that struct.
+=struct capn_tree= is the red-black header inside =hdr=.
+=capn_tree_insert= is the one exported tree operation.
+
+=enum CAPN_TYPE= is the =type= field of =struct capn_ptr=.
+=CAPN_NULL= is 0.
+=CAPN_STRUCT= is 1.
+=CAPN_LIST= is 2.
+=CAPN_PTR_LIST= is 3.
+=CAPN_BIT_LIST= is 4.
+=CAPN_FAR_POINTER= is 5.
+=CAPN_INTERFACE= is 6.
+A zero =capn_ptr= has type =CAPN_NULL=.
+Generated =.c= files keep a file-scope =capn_null= and =capn_text_null=.
+The header omits both names.
+
+=struct capn_ptr= fields:
+
+- =type= is a =CAPN_TYPE= value, stored in 4 bits.
+- =has_ptr_tag= is 1 when a tag word sits in front of the body. =new_object= in =lib/capn.c= sets it when the object moves to another segment.
+- =is_list_member= is 1 when the pointer names one list element.
+- =is_composite_list= is 1 for a composite list, wire element size 7.
+- =datasz= is 19 bits. For a struct it is the data section in bytes.
+- =ptrs= is 16 bits. For a struct it is the pointer count. For a bit-list element it is the bit within the byte, 0 through 7.
+- =len= is the element count. A struct, a null, and a capability store 0.
+- =data= points at the object body. A capability has no body.
+- =seg= is the segment that stores =data=.
+- =nesting= and =nesting_valid= are the hops left on this pointer. 0 in both fields means unset.
+- =cap_idx= is the capability table index when =type= is =CAPN_INTERFACE=.
+
+=struct capn_text= is =len=, =str=, and =seg=.
+=len= counts bytes before the trailing zero byte.
+=capn_data=, =capn_list1=, =capn_list8=, =capn_list16=, =capn_list32=,
+=capn_list64=, and =capn_ptr_list= each hold one =capn_ptr p=.
+=capn_ptr_list= is =List(Text)=, =List(Data)=, =List(AnyPointer)=, and =List(List(...))=.
+=capnp_data_t= is the codec form of =Data=: =uint8_t *data= and =int len=.
+=struct capn_msg= is =seg=, =iface=, =method=, and =args=.
+The current generator leaves =struct capn_msg= unused.
+=capn_checked_len= is inline.
+=capn_len= and =capn_ptr_len= are macros around it.
+=capn_new_text_list= is a macro for =capn_new_ptr_list=.
+=CAPN_EXPORT= is the macro on a public function.
+=CAPN_SCHEMA_EXPORT= is the macro on a generated schema function when the library build sets it.
+=CAPN_INLINE= is =static inline= in C99 and in C++.
+
+=enum CAPN_ELEM= is the =elem= argument of =capn_resolve_list=.
+=CAPN_ELEM_VOID= is 0.
+=CAPN_ELEM_BIT= is 1.
+=CAPN_ELEM_BYTE= is 2.
+=CAPN_ELEM_2_BYTES= is 3.
+=CAPN_ELEM_4_BYTES= is 4.
+=CAPN_ELEM_8_BYTES= is 5.
+=CAPN_ELEM_POINTER= is 6.
+
+Outside a kernel build, =union capn_conv_f32= and =union capn_conv_f64=
+hold the bits that =capn_to_f32=, =capn_from_f32=, =capn_to_f64=, and
+=capn_from_f64= move.
+A float32 constant is =extern const union capn_conv_f32=.
+A float64 constant is =extern const union capn_conv_f64=.
+
+=lib/capn-dyn.h= adds these types.
+=enum capn_dyn_kind= is =CAPN_DYN_VOID=, =CAPN_DYN_BOOL=,
+=CAPN_DYN_INT8=, =CAPN_DYN_INT16=, =CAPN_DYN_INT32=, =CAPN_DYN_INT64=,
+=CAPN_DYN_UINT8=, =CAPN_DYN_UINT16=, =CAPN_DYN_UINT32=, =CAPN_DYN_UINT64=,
+=CAPN_DYN_FLOAT32=, =CAPN_DYN_FLOAT64=, =CAPN_DYN_TEXT=, =CAPN_DYN_DATA=,
+=CAPN_DYN_LIST=, =CAPN_DYN_ENUM=, =CAPN_DYN_STRUCT=, =CAPN_DYN_INTERFACE=,
+=CAPN_DYN_ANYPOINTER=, and =CAPN_DYN_PARAM=.
+=struct capn_dyn_type= is =kind=, =st=, =en=, =elem=, =brand=, =scope_id=, and =index=.
+=struct capn_dyn_scope= is one generic scope: =scope_id=, =inherit=, =nparams=, =params=.
+=struct capn_dyn_brand= is =nscopes= and =scopes=.
+=struct capn_dyn_field= is one field.
+=name= is the schema name.
+=type= is a =struct capn_dyn_type=.
+=offset= is bits for Bool, elements for other scalars, and a pointer index for a pointer.
+=discriminant= is the union tag, or =CAPN_DYN_NO_DISCRIMINANT= (65535).
+=is_group= is 1 when the field shares the enclosing struct.
+=default_bits= is the scalar default.
+=default_text= and =default_text_len= are the text default.
+=default_ptr= is a struct, list, text, or data default, or null.
+=json_name=, =json_flatten=, =json_prefix=, and =json_data= come from =$Json=.
+=struct capn_dyn_struct= is =name=, =id=, =data_words=, =pointers=,
+=union_count=, =union_offset=, =nfields=, =fields=,
+=json_disc_name=, =json_disc_value=, =json_has_disc=, and =json_dup=.
+=struct capn_dyn_enum= is =name=, =id=, =n=, =names=, and =json_names=.
+=struct capn_dyn_error= is =message[160]= and =offset=.
+=CAPN_DYN_COMPACT= is 1.
+=CAPN_DYN_PLAIN= is 2.
+
+=lib/capn-rpc.h= adds the vat types.
+=capn_rpc_dispatch_fn= is
+=int (*)(void *server, uint64_t interface_id, uint16_t method_id, capn_ptr params, capn_ptr results)=.
+=capn_rpc_send_fn= is =int (*)(void *ctx, const uint8_t *data, size_t len)=.
+=capn_rpc_fill_fn= is =void (*)(void *ctx, capn_ptr params)=.
+=struct capn_rpc_conn= is one connection.
+=struct capn_rpc_vat= is the level 3 state you share across connections.
+=struct capn_rpc_stream= is one flow-control window.
+=struct capn_rpc_introduction= is one third-party introduction the connection still records.
+=CAPN_RPC_INITIAL_TABLE_CAPACITY= is 8.
+=CAPN_RPC_PATH_MAX= is 8. No function in =lib/capn-rpc.c= reads it.
+=CAPN_RPC_PIPE_NOTES_INIT= is 4.
+=CAPN_RPC_CAP_HOSTED= is 0.
+=CAPN_RPC_CAP_PROMISE= is 1.
+=CAPN_RPC_CAP_ANSWER= is 2.
+=CapDescriptor_ptr= comes from the generated =rpc.capnp.h=.
+
+* Function index
+
+The header named in each paragraph declares every name in that paragraph.
+Later sections give the arguments and the return value.
+
+=lib/capnp_c.h= exports =capn_tree_insert=, =capn_append_segment=,
+=capn_root=, =capn_resolve=, =capn_resolve_struct=,
+=capn_resolve_interface=, =capn_resolve_struct_list=, =capn_resolve_list=,
+=capn_validate=, =capn_ok=, =capn_clear_err=, =capn_canonicalize=,
+=capn_is_canonical=, =capn_set_root=, =capn_getp=, =capn_setp=,
+=capn_get_text=, =capn_get_data=, =capn_set_text=, =capn_set_data=,
+=capn_get1=, =capn_get8=, =capn_get16=, =capn_get32=, =capn_get64=,
+=capn_getv1=, =capn_getv8=, =capn_getv16=, =capn_getv32=, =capn_getv64=,
+=capn_set1=, =capn_set8=, =capn_set16=, =capn_set32=, =capn_set64=,
+=capn_setv1=, =capn_setv8=, =capn_setv16=, =capn_setv32=, =capn_setv64=,
+=capn_new_string=, =capn_new_struct=, =capn_new_interface=,
+=capn_new_ptr_list=, =capn_new_list=, =capn_new_struct_list=,
+=capn_new_list1=, =capn_new_list8=, =capn_new_list16=, =capn_new_list32=,
+=capn_new_list64=, =capn_init_malloc=, =capn_init_fp=, =capn_init_mem=,
+=capn_init_fp_max=, =capn_init_mem_max=, =capn_init_fd=, =capn_size=,
+=capn_write_fp=, =capn_write_fd=, =capn_write_mem=, =capn_write_flat=,
+=capn_write_flat_packed=, =capn_free=, and =capn_reset_copy=.
+
+The same header inlines =capn_read8=, =capn_read16=, =capn_read32=,
+=capn_read64=, =capn_write1=, =capn_write8=, =capn_write16=,
+=capn_write32=, =capn_write64=, =capn_flip8=, =capn_flip16=,
+=capn_flip32=, and =capn_flip64=.
+Outside a kernel build it also inlines =capn_to_f32=, =capn_to_f64=,
+=capn_from_f32=, and =capn_from_f64=.
+
+=lib/capn-dyn.h= exports =capn_dyn_find_field=, =capn_dyn_which=,
+=capn_dyn_is_active=, =capn_dyn_get_bits=, =capn_dyn_set_bits=,
+=capn_dyn_set_which=, =capn_dyn_get_ptr=, =capn_dyn_get_text=,
+=capn_dyn_has=, =capn_dyn_bits_to_f64=, =capn_dyn_bits_to_i64=,
+=capn_dyn_to_text=, =capn_dyn_to_text_pretty=, =capn_dyn_to_json=,
+=capn_dyn_from_text=, and =capn_dyn_from_json=.
+
+=lib/capn-rpc.h= exports =capn_rpc_init=, =capn_rpc_free=,
+=capn_rpc_current_question=, =capn_rpc_current_generation=,
+=capn_rpc_pending_results=, =capn_rpc_return=, =capn_rpc_return_exception=,
+=capn_rpc_set_result_size=, =capn_rpc_set_vat=, =capn_rpc_send_provide=,
+=capn_rpc_send_accept=, =capn_rpc_send_disembargo_provide=,
+=capn_rpc_send_abort=, =capn_rpc_is_aborted=, =capn_rpc_set_bootstrap=,
+=capn_rpc_export=, =capn_rpc_export_promise=, =capn_rpc_resolve=,
+=capn_rpc_resolve_import=, =capn_rpc_resolve_exception=,
+=capn_rpc_promise_state=, =capn_rpc_handle=, =capn_rpc_send_bootstrap=,
+=capn_rpc_send_call=, =capn_rpc_send_pipelined_call=,
+=capn_rpc_new_export_cap=, =capn_rpc_new_import_cap=,
+=capn_rpc_new_promise_cap=, =capn_rpc_new_answer_cap=,
+=capn_rpc_param_cap=, =capn_rpc_answer_cap=, =capn_rpc_send_finish=,
+=capn_rpc_send_release=, =capn_rpc_is_answered=, =capn_rpc_is_failed=,
+=capn_rpc_answer_cap_id=, =capn_rpc_answer_content=,
+=capn_rpc_pending_introductions=, =capn_rpc_introduction_done=,
+=capn_rpc_write_third_party_cap=, =capn_rpc_embargoed_accepts=,
+=capn_rpc_pending_provisions=, =capn_rpc_provision_recipient=,
+=capn_rpc_fd_send=, =capn_rpc_fd_read_frame=, =capn_rpc_fd_pump=,
+=capn_rpc_stream_init=, =capn_rpc_stream_send=, and =capn_rpc_stream_finish=.
 
 * Limits
 
@@ -39,12 +234,12 @@ RPC tables double until =CAPN_RPC_MAX_TABLE_CAPACITY= (1024) and then
 the next insert fails. Other caps are the =CAPN_RPC_MAX_*= macros in
 =lib/capn-rpc.h=. The counts are:
 
-- 32 provisions and 8 introductions
-- 64-byte host names and 8 joins
-- a stream window of 64 and 16 join parts
-- 16 pending caps and 64 pending calls
-- 32 queued calls and 16 held imports
-- 32 relays and 4096 imports
+- =CAPN_RPC_MAX_PROVISIONS= is 32. =CAPN_RPC_MAX_INTRODUCTIONS= is 8.
+- =CAPN_RPC_MAX_HOST= is 64. =CAPN_RPC_MAX_JOINS= is 8.
+- =CAPN_RPC_STREAM_MAX_WINDOW= is 64. =CAPN_RPC_MAX_JOIN_PARTS= is 16.
+- =CAPN_RPC_MAX_PENDING_CAPS= is 16. =CAPN_RPC_MAX_PENDING_CALLS= is 64.
+- =CAPN_RPC_MAX_QUEUED= is 32. =CAPN_RPC_MAX_HELD= is 16.
+- =CAPN_RPC_MAX_RELAYS= is 32. =CAPN_RPC_MAX_IMPORTS= is 4096.
 - 8 disembargo echoes (=CAPN_RPC_MAX_ECHOES= in =lib/capn-rpc.h=)
 
 A pipeline path keeps every =getPointerField= step.
@@ -57,6 +252,8 @@ Zero =c= and install heap segment callbacks.
 The first object allocates a segment of at least 4096 bytes.
 Compile =lib/capn-malloc.c= with =-DCAPN_CREATE_MIN_SZ== set to a power
 of two to change that floor.
+Each later segment is at least twice the previous floor, unless the request is larger.
+The step belongs to that session, so a second session does not continue it.
 =capn_free= releases every segment the session owns.
 
 =void capn_free(struct capn *c)=
@@ -110,6 +307,8 @@ is too small.
 
 Write the stream to a =FILE*=.
 The packed flag matches =capn_write_mem=.
+A successful write returns the byte count as an =int=.
+A null =FILE*= returns -1.
 A kernel build returns -1.
 
 =int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed)=
@@ -186,20 +385,24 @@ An object from another message is copied.
 A capability pointer stores its index.
 An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.
-=zero_word= in =lib/capn.c= walks that object and clears those bytes.
+=zclear_word= in =lib/capn.c= walks that object and clears those bytes.
 Bytes past that object keep the values they already hold.
-A near pointer whose claimed extent runs past the segment clears that pointer word.
-The other words in that segment keep the bytes they held.
-A same-segment far pointer whose claim runs past the segment clears the far word and its landing pad.
+A primitive list whose rounded body does not fit clears the pointer.
+The bytes already in that segment stay, and the overwrite returns 0.
+A struct, pointer-list or composite claim that runs past the end of its segment keeps that body.
+A null replacement of that claim returns -1 and leaves the pointer.
+A non-null replacement of an old body that starts outside the segment is stored.
+A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
-That overrun result is the C result.
-C++ 1.4.0 zeros offsets 16 through 815 of a 100-word claim in a 32-byte segment.
-That is 784 bytes past a 32-byte segment.
-Offset 816 stays =0xCD=.
+C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.
+When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
+A 100-word far claim in an 816-byte segment clears offsets 0 through 815.
+Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
 The following word keeps the bytes it held.
 C++ 1.4.0 =clear= zeros that fitting body.
+A list element that points at itself is written as a near self-pointer.
 A composite list element set to itself keeps its bytes.
 C++ 1.4.0 =setWithCaveats= keeps those bytes.
 A text element =hi= set to itself keeps length 2.
@@ -340,7 +543,9 @@ Returns 0 on success and -1 when the slot rejects the pointer.
 
 Allocate a struct. =datasz= is a byte count.
 =capn_new_struct(seg, 0, 0)= is an empty struct.
-The wire word is =0xFFFFFFFC=. That word is a real object.
+The call leaves the root word at 0.
+=capn_setp= stores that struct as =0xFFFFFFFC=.
+That word is a real object.
 Returns =CAPN_NULL= when the segment cannot grow.
 
 =capn_ptr capn_new_string(struct capn_segment *seg, const char *str, ssize_t sz)=
@@ -388,7 +593,9 @@ A count of 0 is an empty non-null list.
 =capn_list32 capn_new_list32(struct capn_segment *seg, int sz)=
 =capn_list64 capn_new_list64(struct capn_segment *seg, int sz)=
 
-Primitive lists whose elements are 2 bytes. The 4-byte and 8-byte forms are the other two.
+=capn_list16= elements are 2 bytes.
+=capn_list32= elements are 4 bytes.
+=capn_list64= elements are 8 bytes.
 
 =int capn_get1(capn_list1 p, int off)=
 =uint8_t capn_get8(capn_list8 p, int off)=
@@ -478,11 +685,40 @@ The bytes of the message stay as they were.
 
 Walk the pointer graph from the root.
 Returns 0 when every landing is in its segment and nesting stays within
-the limit. The traversal budget must hold. The graph must have no cycle.
+the limit. The traversal budget is not exceeded. The graph has no cycle.
 Returns -1 otherwise.
 The walk does not add to =traversal_used=.
 A failed hop may still set =decode_err=.
 Generated readers do not call this. Call it before trusting a message.
+
+=capn_validate= is opt-in for untrusted input.
+=read_Foo=, =get_Foo=, =Foo_get_<field>=, and =Foo_has_<field>= call
+=capn_resolve_struct= or =capn_getp=.
+You check =capn_ok=, and you run this walk, after =capn_init_mem= and before those calls.
+=examples/doc/limits.c= calls =capn_validate= only after a read has
+already passed the budget. The call you make on input you did not build
+is this one, using =tests/addressbook.capnp.h=:
+
+#+begin_src c
+struct capn c;
+struct Person person;
+Person_ptr pp;
+
+if (capn_init_mem(&c, buf, buflen, 0) != 0)
+	return -1;
+if (capn_validate(&c) != 0) {
+	capn_free(&c);
+	return -1;
+}
+pp.p = capn_getp(capn_root(&c), 0, 1);
+memset(&person, 0, sizeof person);
+read_Person(&person, pp);
+#+end_src
+
+=capn_validate= returns 0 when the landings, the nesting, the traversal
+budget, and the cycle check passed.
+You still free =c= when you are done with =person=.
+Text in =person= addresses the session until that =capn_free=.
 
 =int capn_canonicalize(struct capn *src, struct capn *dst)=
 
@@ -579,7 +815,7 @@ integer. The field's width selects the conversion.
 
 Malloc a single-line text form, the same shape as =capnp decode --short=.
 Returns null when allocation fails. The caller frees the string.
-An enum descriptor whose =n= is =INT_MIN= is malformed and also returns null.
+An enum descriptor whose =n= is =INT_MIN= is malformed and returns null.
 
 =char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
 
@@ -591,14 +827,97 @@ It returns null in the same cases as =capn_dyn_to_text=.
 
 Malloc JSON in the shape of =capnp convert binary:json=.
 =CAPN_DYN_COMPACT= omits the spaces after =:= and =,=.
+=CAPN_DYN_PLAIN= selects plain naming.
+A union's first text, list, or data member is omitted when its word is zero.
+A set text on that member is written.
+Any other unset text, list, or data arm is null.
+A struct arm is written as its default image.
+A struct arm that points back at the struct being encoded is omitted when its word is zero.
+=$Json.flatten= stays a nested object.
+The flag combines with =CAPN_DYN_COMPACT=.
 64-bit integers are strings. Enums are names.
 Non-finite floats are the strings =NaN= and =Infinity=.
 =-Infinity= is the third.
-The caller frees the string. Returns null on allocation failure.
-It also returns null when a struct it writes has repeated JSON keys.
-A list of such structs does too, unless the list is empty.
-So does an enum with repeated JSON names under a list or a bound generic parameter.
+The caller frees the string.
+Allocation failure returns null and sets decode_err.
+A live-path back edge returns no document with decode_err 1.
+Past nesting 64 a non-union field keeps a partial compact prefix with decode_err 1.
+The base encoder writes that prefix.
+An active union arm returns no document with decode_err 1 at the nesting stop.
+A decoy union of 70 nodes returns no document on a cycle and on an open chain.
+Compact traversal_used is 3072 and spaced traversal_used is 6144.
+Builder cycles of 65 and 70 structs are 386 compact bytes, hash 1042152997, and 450 spaced bytes, hash 2798791653.
+The 64-struct builder cycle returns no document.
+Each JSON read charges the traversal limit the way a base encode charges it.
+An in-range double-far pad whose inner far names a missing segment charges 16 traversal bytes.
+Compact and spaced both return no document on that pad, and decode_err is 1.
+A single-far landing pad whose traversal charge fails keeps the sibling fields.
+decode_err is 1 on that pad.
+The first encode records that charge.
+A builder then writes the rest of an acyclic document, and that pass leaves traversal_used unchanged.
+The nesting lift applies to the builder pass.
+A wire read keeps the session nesting limit of 64.
+Reading a 70-link chain from the wire yields 535 compact bytes, hash 128627850, with decode_err 1.
+The spaced wire text is 1559 bytes, hash 577548140.
+A builder of 70, 2000, 10000, or a million links keeps 543 compact bytes, hash 1564294405.
+decode_err is 1 on the builder prefix.
+The spaced 70-link builder is 1630 bytes, hash 3076276363.
+A field read charges.
+A shared diamond of 512 data words at depth 14 is past that budget.
+A list of 131072 pointers at one 64-word struct is past that budget.
+A parameter bound to the same slot is that slot in the parent frame.
+=struct Node(T) { v @0 :T; next @1 :Node(T); }= bound to a struct writes that struct.
+A builder with a clear nesting word encodes a one-field group chain in full.
+A one-element list of that struct is the same chain.
+A fork of 70, 130, or 2500 structs keeps 1528 compact bytes, hash 1692936961, and 9718 spaced bytes, hash 3062070337.
+decode_err is 1 on the fork prefix.
+A fork builder of 62 or 64 returns no document.
+A struct that stores an integer beside a group encodes that chain in full.
+Pretty output of a fork is written in one buffer.
+An allocation failure on that buffer returns no document, and decode_err is 1.
+A struct whose group contains a second group encodes that chain in full.
+A struct in a one-field list chain may store an integer beside the list.
+A set AnyPointer stays out of the object, and the fields beside it remain.
+decode_err stays 0 on that object.
+A wire read of a list chain past that budget returns no document.
+Depths 64, 70, and 130 of a wire fork keep 1504 compact bytes, hash 3542452716, and 9440 spaced bytes, hash 3709321796.
+The 62-struct wire fork returns no document.
+gcc 13.3.0 with -O2 -DNDEBUG -fstack-usage measures these frames.
+A spaced chain keeps json_pretty_struct at 288, json_fill_fields at 288, and json_fill_one at 528.
+The count walk returns before the child write.
+capn_dyn_to_json is 16. The encode body is capn_json_encode_body, and that frame is 720.
+A compact chain keeps capn_json_struct at 240, json_fields_at at 304, emit_span at 768, and json_value at 48.
+prlimit on capn_dyn_to_json: compact chain 2000 overflows 96 KiB and fits in 128 KiB.
+Spaced chain 2000 overflows 64 KiB and fits in 96 KiB.
+Link 70 compact and Link 70 spaced each overflow 64 KiB and fit in 96 KiB.
+Both forms of that link also fit in 128 KiB.
+json-stack paints a 16 MiB pthread stack with the byte 0xA5 and reads the high-water mark after the thread joins.
+The shapes are a compact chain, a spaced chain, a compact group cycle, and a spaced group cycle.
+Depth is the number of structs. The marks are taken at 16, 32, and 64.
+16 steps, depth 16 through depth 32, produce g16.
+g32 covers the 32 steps from depth 32 out to depth 64.
+The pass condition is linear growth: ~|g32 - 2*g16| <= one page~.
+The page tolerance covers frame alignment and the group cycle's extra visit on the back edge.
+gcc and clang each pass that check at -O0, at -O2, and at -O3.
+A null Hold writes {"v":4}.
+The spaced form is {"v": 4}.
+decode_err stays 0 on that value.
+A Data list element encodes as [] for a wider list or a struct.
+That element sets decode_err to 1.
+Plain mode writes null for an unset text arm after the first.
+Annotated mode returns no document when JSON keys repeat.
+decode_err is 1.
+Plain mode writes both fields.
+A flattened pair writes {"c1":{"b":9},"c2":{"b":4}}.
+Two fields that share a JSON name write {"a":1,"b":2}.
+A list of such structs returns no document in annotated mode.
+Annotated mode returns no document when an enum JSON name repeats.
+A bound generic with a non-negative count follows that rule.
+Plain mode writes the schema enumerant name for that value.
 A malformed enum descriptor does too.
+An empty list with distinct keys encodes as {"xs":[]}.
+decode_err stays 0 on that list.
+Plain mode writes an empty repeated-key list and leaves decode_err at 0.
 
 =int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *text, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 
@@ -658,13 +977,23 @@ Call it after init and before any Provide.
 =int capn_rpc_handle(struct capn_rpc_conn *c, const uint8_t *data, size_t len)=
 
 Handle one framed message.
-Returns 0 when the frame is handled, and nonzero when it is malformed.
+Returns 0 when the frame is handled.
+When a dispatch returns -1 and the exception Return is sent,
+=capn_rpc_handle= returns 0 and =capn_rpc_is_aborted= stays 0.
+A dispatch that returns =CAPN_RPC_PENDING= also makes =capn_rpc_handle=
+return 0.
+A malformed frame returns -1.
+A connection that is already aborted returns -1.
+A send of the reply that fails returns -1 and leaves
+=capn_rpc_is_aborted= at 0.
+A =Resolve= whose promise id is =CAPN_RPC_MAX_IMPORTS= (4096) or more
+returns -1 and leaves =capn_rpc_is_aborted= at 0.
 Replies leave through the send callback.
 
 =uint32_t capn_rpc_send_bootstrap(struct capn_rpc_conn *c)=
 
 Ask for the peer's bootstrap capability.
-Returns the question id, or =(uint32_t)-1= when the question table is full.
+Returns the question id, or =(uint32_t)-1= when no question slot can be recorded or the send callback fails.
 
 =uint32_t capn_rpc_send_call(struct capn_rpc_conn *c, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
 
@@ -683,17 +1012,35 @@ Returns the question id or =(uint32_t)-1=.
 
 =int capn_rpc_is_answered(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 once the Return has arrived.
+Returns 1 for an answered question.
+A stored Return sets that mark.
+A =takeFromOtherQuestion= Return for an absent answer leaves
+=capn_rpc_is_answered= at 0.
+An abort sets that mark on each not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= carries a question id.
+That echo sets that mark on the not-yet-answered question for that id.
+Those 2 paths store no Return.
+An =Unimplemented= echo of a =Finish= leaves an open =Call= unanswered.
 
 =int capn_rpc_is_failed(struct capn_rpc_conn *c, uint32_t question_id)=
 
-Returns 1 when that Return carried an exception.
+Returns 1 for an answered question with the failed flag set.
+A stored Return of =exception=, =canceled=, =resultsSentElsewhere=, or
+=acceptFromThirdParty= sets the failed flag.
+An abort sets that flag on each not-yet-answered question.
+An =Unimplemented= echo of a =Call= or a =Bootstrap= carries a question id.
+That echo sets that flag on the not-yet-answered question for that id.
+Those 2 paths store no Return.
+A question that already stores a =results= Return keeps the failed flag
+at 0.
 
 =int capn_rpc_answer_content(struct capn_rpc_conn *c, uint32_t question_id, struct capn *msg_out, capn_ptr *out)=
 
 Copy an answered payload into =msg_out= and store the content pointer
 in =out=. Returns 0 on success.
-Returns nonzero while the question is open or when it failed.
+Returns nonzero when no such question is stored.
+It returns nonzero while the question is unanswered.
+It returns nonzero when =capn_rpc_is_failed= returns 1.
 The caller releases =msg_out= with =capn_free=.
 
 =int capn_rpc_send_finish(struct capn_rpc_conn *c, uint32_t question_id)=
@@ -799,7 +1146,9 @@ The id is the full wire value in an =int64_t=.
 
 =int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)=
 
-Send =Abort= and refuse further messages.
+Send =Abort=.
+Each not-yet-answered question on this connection becomes answered and failed.
+It stores no Return.
 Returns the send callback's result.
 
 =int capn_rpc_is_aborted(const struct capn_rpc_conn *c)=
@@ -861,7 +1210,8 @@ It returns -1 when no such provision exists.
 
 A send callback. =ctx= points at an =int= file descriptor.
 Returns 0 on success and -1 on a short write.
-Unix-like systems only.
+=lib/capn-rpc.h= declares this function, =capn_rpc_fd_read_frame=, and =capn_rpc_fd_pump= on every host.
+=lib/capn-rpc.c= compiles their bodies only when =__unix__=, =__unix=, or =__APPLE__= is set.
 
 =int capn_rpc_fd_read_frame(int fd, uint8_t **frame, size_t *len)=
 
@@ -882,42 +1232,150 @@ Prepare a flow-control window. The window is clamped to
 
 =int capn_rpc_stream_send(struct capn_rpc_conn *c, struct capn_rpc_stream *s, uint32_t imported_cap, uint64_t interface_id, uint16_t method_id, int params_datasz, int params_ptrs, capn_rpc_fill_fn fill, void *fill_ctx)=
 
-Send one streaming call.
-Returns 0 on success and nonzero once the stream has failed.
+Send 1 streaming call.
+Returns 0 on success.
+When the window is full, this function finishes the oldest question first.
+The return from that Finish callback is discarded.
+If that question stays unanswered, or =capn_rpc_is_failed= returns 1,
+this send returns -1 and marks the stream failed.
+That send records 0 new question ids.
+A window of 2 is full.
+The oldest question is unanswered.
+The later question stores a =results= Return.
+That full-window send returns -1.
+After that send, 1 question remains in the window.
+That question stores a =results= Return.
+=capn_rpc_stream_finish= then returns -1.
+
+When the send callback returns -1 on the new call, this function returns -1.
+The stream stays unmarked.
+The question id claimed by that send is cleared and is not reused.
+The next send is attempted.
+After the stream is marked failed, later sends return -1.
+After an abort, this function returns 0 while the window has room and
+the send callback returns 0.
+The stream flag stays 0.
 
 =int capn_rpc_stream_finish(struct capn_rpc_conn *c, struct capn_rpc_stream *s)=
 
-Wait for every outstanding streaming call.
-Returns 0 when all succeeded.
+Finish every question still in the window.
+It does not read the socket.
+It returns -1 for an unanswered question or when =capn_rpc_is_failed=
+returns 1.
+That -1 stays after the question leaves the window.
+It returns 0 when the stream stays unmarked.
 
 * Generated schema functions
 
-For a struct =Foo=, =$C.fieldgetset= emits:
+=capnpc-c= writes these names for every struct =Foo=.
+=$C.fieldgetset= is not required for this list.
+The header also checks =CAPN_VERSION=.
 
-- =Foo_ptr new_Foo(struct capn_segment *)=
-- =Foo_list new_Foo_list(struct capn_segment *, int len)=
-- =void read_Foo(struct Foo *, Foo_ptr)=
-- =void write_Foo(const struct Foo *, Foo_ptr)=
-- =void get_Foo(struct Foo *, Foo_list, int i)=
-- =void set_Foo(const struct Foo *, Foo_list, int i)=
-- =Foo_get_<field>= and =Foo_set_<field>= for each field, plus =Foo_has_<field>= for pointer fields
+- =typedef struct {capn_ptr p;} Foo_ptr=
+- =typedef struct {capn_ptr p;} Foo_list=
+- =static const size_t Foo_word_count=
+- =static const size_t Foo_pointer_count=
+- =static const size_t Foo_struct_bytes_count=
+- =Foo_ptr new_Foo(struct capn_segment *)=, which calls =capn_new_struct=
+- =Foo_list new_Foo_list(struct capn_segment *, int len)=, which calls =capn_new_struct_list=
+- =void read_Foo(struct Foo *, Foo_ptr)=, which calls =capn_resolve_struct=
+- =void write_Foo(const struct Foo *, Foo_ptr)=, which calls =capn_resolve=
+- =void get_Foo(struct Foo *, Foo_list, int i)=, which calls =capn_resolve_struct_list= and then =capn_getp= with resolve 0
+- =void set_Foo(const struct Foo *, Foo_list, int i)=, which calls =capn_getp= with resolve 0 and then =write_Foo=
 
+None of those 6 functions call =capn_validate=.
 =read_= and =get_= substitute schema defaults.
-=Foo_has_<field>= is nonzero when the wire pointer is present.
 Zero the C struct before =write_= so unset pointer fields stay null.
 
-A union becomes an enum =Foo_<union>_which= and a C union.
-A group becomes a nested struct in that C struct.
+=$C.fieldgetset= adds one accessor pair per field, and =Foo_has_<field>=
+for each pointer field:
+
+- =T Foo_get_<field>(Foo_ptr p)=
+- =void Foo_set_<field>(Foo_ptr p, T value)=
+- =int Foo_has_<field>(Foo_ptr p)=, nonzero when the wire pointer is present
+
+A group keeps its fields inside the parent struct.
+In-place accessors belong to that parent.
+=Foo_get_<field>= calls =capn_resolve_struct=.
+The walk under Checks and canonical form is the validation call.
+
+An unnamed union adds =enum Foo_which= and a field =which=.
+Each enumerator is =Foo_<name>=.
+A named union uses the schema name in all 3 places.
+=employment= on =Person= is =enum Person_employment_which=, the field
+=employment_which=, and enumerators =Person_employment_unemployed=
+through =Person_employment_selfEmployed=.
+The value is the schema discriminant.
+The C union stores the members.
+A schema enum =Type= nested in =Person.PhoneNumber= is =enum Person_PhoneNumber_Type=
+with enumerators =Person_PhoneNumber_Type_mobile= and the rest of the names.
+The ordinal is the enumerant order.
+=$C.typedefto= adds =typedef struct Foo Alias= or =typedef enum Color Alias=.
+
+A group becomes a nested struct in the parent C struct.
 =tests/addressbook.capnp.h= and =compiler/test.capnp.h= are the shapes
 the examples compile against.
+A branded struct uses the same =new_=, =read_=, and =write_= names
+under =CAPNP_C_BRAND_<name>=.
 
-=$C.reflect= adds =Foo_dyn=.
-=$C.rpcstubs= adds =Foo_call_<method>= and =Foo_results_<method>=.
-It also adds =struct Foo_server= and =Foo_dispatch=.
-=$C.codecgen= adds encode and decode functions that use the
-=mapname= annotations. It adds a free function too.
-=tests/codec-roundtrip-test.cpp= exercises them.
+An interface =Foo= gets =Foo_ptr=, =Foo_list=,
+=Foo_ptr new_Foo(struct capn_segment *)= via =capn_new_interface=,
+and =Foo_list new_Foo_list(struct capn_segment *, int len)= via =capn_new_ptr_list=.
+It also gets =#define Foo_INTERFACE_ID= and =struct Foo_method=.
+That struct stores =ordinal=, =params_datasz=, =params_ptrs=,
+=results_datasz=, and =results_ptrs=.
+Each method adds =static const struct Foo_method Foo_<method>_method=.
 
-Constants become =extern const= objects and, when the name fits, a
-macro in screaming snake case. =answer= in
-=tests/codegen-defaults.capnp= is both =answer= and =ANSWER=.
+=$C.rpcstubs= adds =struct Foo_server=.
+The fields are =void *self=, one =super_<Parent>= pointer per superclass,
+and =int (*on_<method>)(...)= for each method.
+A method with a result struct passes =const struct Params *in=,
+=struct Results *out=, and =Results_ptr results=.
+A stream method passes =const struct Params *in= and =capn_ptr results=.
+The header also defines =Foo_RESULT_DATASZ= and =Foo_RESULT_PTRS=.
+You pass those 2 macros to =capn_rpc_set_result_size=.
+The functions are:
+
+- =int Foo_dispatch(void *server, uint64_t interface_id, uint16_t method_id, capn_ptr params, capn_ptr results)=
+- =uint32_t Foo_call_<method>(struct capn_rpc_conn *c, uint32_t cap, const struct Params *in)=
+- =int Foo_results_<method>(struct capn_rpc_conn *c, uint32_t question, struct Results *out, struct capn *msg)=
+- =int Foo_return_<method>(struct capn_rpc_conn *c, uint32_t question, uint32_t generation, const struct Results *out)=
+
+A stream method has no =Foo_results_<method>=.
+Its =Foo_return_<method>= takes the question id and the generation, and no result struct.
+=Foo_dispatch= returns =CAPN_RPC_PENDING= when the handler does.
+=Foo_call_<method>= calls =capn_rpc_send_call= with =Foo_INTERFACE_ID=.
+
+=$C.reflect= declares =extern const struct capn_dyn_struct Foo_dyn=
+for each struct, and =extern const struct capn_dyn_enum Foo_dyn= for each enum.
+A group is =static const struct capn_dyn_struct capn_dyn_g<id>= in the generated =.c= file.
+The header lists =Foo_dyn= and leaves the group symbol in the =.c= file.
+
+=$C.codecgen= uses =$C.mapname= as the mapped C type =M=.
+=$C.maplistcount= names the count field of a list.
+=$C.mapuniontag= names the tag field of a union.
+For a struct =Foo= the header declares:
+
+- =void encode_Foo(struct capn_segment *, struct Foo *, M *)=
+- =void decode_Foo(M *, struct Foo *)=
+- =void free_Foo(M *)=
+- =void encode_Foo_list(struct capn_segment *, Foo_list *, int, M **)=
+- =void decode_Foo_list(int *, M ***, Foo_list)=
+- =void free_Foo_list(int, M **)=
+- =void encode_Foo_ptr(struct capn_segment *, Foo_ptr *, M *)=
+- =void decode_Foo_ptr(M **, Foo_ptr)=
+- =void free_Foo_ptr(M **)=
+
+=encode_= copies =M= into the Cap'n Proto struct.
+=decode_= copies the other way.
+=free_= releases memory that =decode_= allocated.
+A struct with no =$C.mapname= is declared with the bare name =Foo= as =M=.
+The header parameter has type =Foo *=.
+The function body for that case uses =struct Foo_ *=.
+=tests/codec-roundtrip.capnp= sets =$C.mapname("item_t")= on =Item=.
+
+Constants become =extern const= objects and, when the value is an
+integer, bool, or enum, a macro in screaming snake case.
+=answer= in =tests/codegen-defaults.capnp= is both =answer= and =ANSWER=.
+A float constant is =extern const union capn_conv_f32= or
+=extern const union capn_conv_f64=, with no macro.

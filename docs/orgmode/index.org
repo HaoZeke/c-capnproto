@@ -35,8 +35,11 @@ Sibling runtimes: [[https://capnp-fortran.rgoswami.me][capnp-fortran]],
 #+begin_export rst
 .. warning::
 
-   Failed pointer hops return ``CAPN_NULL``. Check ``capn_ok``.
-   C++ ``MessageReader`` throws on the same input. See ``SECURITY.md``.
+   Generated accessors do not call ``capn_validate``.
+   You call it after ``capn_init_mem`` and before ``read_*``.
+   A failed hop returns ``CAPN_NULL``, and ``capn_ok`` is 0 after that hop.
+   A return of -1 from ``capn_validate`` can leave ``capn_ok`` at 1.
+   C++ ``MessageReader`` throws on a broken pointer. See ``SECURITY.md``.
 #+end_export
 
 * New here?
@@ -81,8 +84,10 @@ $ meson test -C build
 
 The schema is =tests/addressbook.capnp=.
 =examples/quickstart/main.c= writes a =Person= and reads it back.
+It calls =capn_validate= before =read_Person=.
+=read_Person= does not call =capn_validate=.
 Meson runs that program as =doc-quickstart=.
-It prints =id=17 name=Firstname Lastname phones=2 school=of life=.
+=./build/doc-quickstart= prints =id=17 name=Firstname Lastname phones=2 school=of life=.
 
 #+INCLUDE: "../../examples/quickstart/main.c" src c
 
@@ -135,7 +140,7 @@ The walk-through (phones, union, packed, canonical) is the
       :link: reference
       :link-type: doc
 
-      Every ``CAPN_EXPORT`` function. Limits and generated names.
+      Every ``CAPN_EXPORT`` function, the public types, and generated names.
 
    .. grid-item-card:: Parity
       :link: parity

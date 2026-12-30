@@ -1,8 +1,7 @@
 #!/bin/sh
 # The streaming return type imports /capnp/stream.capnp. That file has to
 # be present in the capnproto 1.4.0 layout under our schema include root,
-# and the CI jobs that compile those schemas have to install the package
-# that ships the same file.
+# and the CI jobs that compile those schemas have to install that release.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -19,8 +18,8 @@ fi
 
 awk '
 function check(j, text) {
-	if (index(text, "libcapnp-dev") == 0) {
-		print "job " j " does not install libcapnp-dev" > "/dev/stderr"
+	if (index(text, "scripts/install-capnp-140.sh") == 0) {
+		print "job " j " does not install Cap\047n Proto 1.4.0" > "/dev/stderr"
 		failed = 1
 		exit 1
 	}
@@ -38,7 +37,7 @@ block != "" {
 	job = $1
 	sub(/:$/, "", job)
 }
-$1 == "-" && $2 == "name:" && $3 == "Install" && $4 == "capnproto" && NF == 4 {
+$1 == "-" && $2 == "name:" && $3 == "Install" && ($4 == "capnproto" || $4 ~ /^Cap/) {
 	pending = job
 	next
 }
@@ -58,7 +57,7 @@ END {
 	if (block != "")
 		check(block, blocktext)
 	if (!seen["meson"] || !seen["sanitizers"]) {
-		print "meson and sanitizer jobs must install libcapnp-dev" > "/dev/stderr"
+		print "meson and sanitizer jobs must install Cap\047n Proto 1.4.0" > "/dev/stderr"
 		exit 1
 	}
 }

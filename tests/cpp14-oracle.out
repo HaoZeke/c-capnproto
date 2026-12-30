@@ -52,5 +52,18 @@ full501-body 00 full501-segs 2 full501-held 4000
 oneword-init 0000000200000002
 oneword-set 0000000200000012
 oneword-body 00 oneword-segs 3 oneword-held 4000
+trav-chain-limit1 THROW Exceeded message traversal limit.  See capnp::ReaderOptions.
 pack-bytes 10 04 ff 11 11 11 11 11 11 11 11 01 00 01 01 01 01 01 01 01 fc 01 01 01 01 01 01 ff 22 22 22 22 22 22 22 22 00
 pack-ff-run 1 0
+list-past-u32 THROW expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+group-cycle THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = A
+hop-cycle THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = A
+nest-link-32 OK depth 32 k 32
+nest-link-33 THROW expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+empty-union-name THROW inserted row already exists in table
+two-type-cycle THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = P
+distinct-two-type THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = P
+outer-shared THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = P
+outer-distinct THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = P
+prefixed-cdag THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = A
+outer-mid-shared THROW expected existing != nullptr [(can't stringify) != nullptr]; cyclic JSON flattening detected; schema.getProto().getDisplayName() = A

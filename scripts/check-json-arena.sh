@@ -26,7 +26,8 @@
 # the log tail is printed and the run fails.
 # Pages, unmap and the fill are read from the chain run. A page is a private
 # or shared anonymous map of at least one arena page made by the generator.
-# Linux with glibc runs the check. Other hosts, and a host with no C compiler, exit 77.
+# Linux with glibc runs the check. Other hosts exit 77, as does a host with
+# no C compiler that builds for the generator's ELF class and machine.
 # A hard stack limit too small for this chain exits 77 as well.
 # When the hooks see fewer than 1000 malloc-family calls, malloc has been replaced
 # and the check exits 77 instead of passing on the page count alone.
@@ -48,17 +49,34 @@ skip() {
 	exit 77
 }
 
+# ELF class and machine of a file, such as "ELF64 Advanced Micro Devices X86-64".
+elf_id() {
+	readelf -h "$1" 2>/dev/null | awk '
+		/^ *Class:/ { sub(/^[^:]*:[ \t]*/, ""); c = $0 }
+		/^ *Machine:/ { sub(/^[^:]*:[ \t]*/, ""); m = $0 }
+		END { print c " " m }'
+}
+
+# The watcher is preloaded into the generator, so it has to be built for
+# the generator's class and machine. Meson exports CC on the
+# json-arena-pages test. A cross build runs a native generator, so cc,
+# gcc and clang are tried after CC.
 pick_cc() {
-	if [ -n "${CC:-}" ] && command -v "$CC" >/dev/null 2>&1; then
-		printf '%s\n' "$CC"
-		return 0
-	fi
-	for pick_c in cc gcc clang; do
-		if command -v "$pick_c" >/dev/null 2>&1; then
+	pc_want=$(elf_id "$plugin")
+	pc_dir=$(mktemp -d)
+	printf '%s\n' 'int json_arena_probe;' > "$pc_dir/probe.c"
+	for pick_c in ${CC:-} cc gcc clang; do
+		if ! command -v "$pick_c" >/dev/null 2>&1; then
+			continue
+		fi
+		if "$pick_c" $bits -c -o "$pc_dir/probe.o" "$pc_dir/probe.c" 2>/dev/null &&
+			[ "$(elf_id "$pc_dir/probe.o")" = "$pc_want" ]; then
+			rm -rf "$pc_dir"
 			printf '%s\n' "$pick_c"
 			return 0
 		fi
 	done
+	rm -rf "$pc_dir"
 	return 1
 }
 
@@ -83,17 +101,6 @@ if ! readelf -d "$plugin" 2>/dev/null | grep -q 'NEEDED.*libc\.so\.6'; then
 	skip "generator is not linked to glibc"
 fi
 
-cc=$(pick_cc) || skip "no C compiler"
-command -v python3 >/dev/null 2>&1 || skip "no python3"
-cc_arch=$(printf '%s\n' "$($cc -dumpmachine)" | awk -F- 'NR==1 { print $1 }')
-if [ "$cc_arch" != "$(uname -m)" ] && [ -z "${QEMU_LD_PREFIX:-}" ]; then
-	cc_triple=$($cc -dumpmachine)
-	if [ -d "/usr/$cc_triple" ]; then
-		QEMU_LD_PREFIX=/usr/$cc_triple
-		export QEMU_LD_PREFIX
-	fi
-fi
-
 bits=
 ptr=8
 # LP64: jd_key 16, jd_edge 24, jd_rec 64, header word 8, jd_pfx 32, jd_map 24.
@@ -112,6 +119,17 @@ if readelf -h "$plugin" 2>/dev/null | grep -q 'Class:.*ELF32'; then
 	rec_s=52
 	pfx_sz=20
 	map_hdr=12
+fi
+
+cc=$(pick_cc) || skip "no C compiler builds for the generator's $(elf_id "$plugin")"
+command -v python3 >/dev/null 2>&1 || skip "no python3"
+cc_arch=$(printf '%s\n' "$($cc -dumpmachine)" | awk -F- 'NR==1 { print $1 }')
+if [ "$cc_arch" != "$(uname -m)" ] && [ -z "${QEMU_LD_PREFIX:-}" ]; then
+	cc_triple=$($cc -dumpmachine)
+	if [ -d "/usr/$cc_triple" ]; then
+		QEMU_LD_PREFIX=/usr/$cc_triple
+		export QEMU_LD_PREFIX
+	fi
 fi
 
 layout=$(python3 - "$nodes" "$ptr" "$rec_s" "$key_sz" "$edge_sz" "$pfx_sz" "$map_hdr" "$page" << 'PY'
@@ -276,12 +294,19 @@ write_schema 0 "$work/control.capnp"
 compile_req "$work/chain.capnp" "$work/chain.req"
 compile_req "$work/control.capnp" "$work/control.req"
 
-san_args=
+# b_sanitize links the sanitizer runtime into the shared library.
+# A clang shared link with --no-undefined does not pull that runtime.
+# A plain -fsanitize flag does not provide it.
+san_mode=
 if nm "$plugin" 2>/dev/null | grep -q '__asan_'; then
-	san_args="$san_args -fsanitize=address"
+	san_mode=address
 fi
 if nm "$plugin" 2>/dev/null | grep -q '__ubsan_'; then
-	san_args="$san_args -fsanitize=undefined"
+	if [ -n "$san_mode" ]; then
+		san_mode="$san_mode,undefined"
+	else
+		san_mode=undefined
+	fi
 fi
 
 if ldd "$plugin" 2>/dev/null | grep -q 'libasan'; then
@@ -525,7 +550,8 @@ if [ -n "$cross_file" ]; then
 fi
 if ! CC="$cc" meson setup "$base_dir/build" "$base_dir/src" \
 	--buildtype=release -Denable_tests=disabled $setup_cross \
-	-Dc_args="$bits $san_args" -Dc_link_args="$bits $san_args" \
+	-Dc_args="$bits" -Dc_link_args="$bits" \
+	${san_mode:+-Db_sanitize=$san_mode -Db_lundef=false} \
 	> "$base_dir/meson.log" 2>&1; then
 	echo "json-arena-pages: base generator did not configure" >&2
 	tail -n 40 "$base_dir/meson.log" >&2
@@ -567,6 +593,24 @@ ctrl_ceiling=$((node_growth * parsed_nodes + slack))
 
 run_gen "$base_plugin" "$work/chain.req" base-chain
 run_gen "$base_plugin" "$work/control.req" base-control
+
+# A base report with no hooked calls is not a baseline.
+# One rerun covers a preload that missed the first process.
+base_calls_ok() {
+	bc_chain=$(field_of "$work/rep-base-chain" calls)
+	bc_ctrl=$(field_of "$work/rep-base-control" calls)
+	[ -n "$bc_chain" ] && [ -n "$bc_ctrl" ] \
+		&& [ "$bc_chain" -ge "$min_calls" ] \
+		&& [ "$bc_ctrl" -ge "$min_calls" ]
+}
+if ! base_calls_ok; then
+	run_gen "$base_plugin" "$work/chain.req" base-chain
+	run_gen "$base_plugin" "$work/control.req" base-control
+fi
+if ! base_calls_ok; then
+	echo "json-arena-pages: base accounting saw ${bc_chain:-0} chain calls and ${bc_ctrl:-0} control calls" >&2
+	exit 1
+fi
 
 tip_chain_peak=$(field_of "$work/rep-tip-chain" peak)
 tip_chain_net=$(field_of "$work/rep-tip-chain" net)
@@ -610,7 +654,7 @@ if [ "$ctrl_peak" -gt "$ctrl_ceiling" ] || [ "$ctrl_net" -gt "$ctrl_ceiling" ]; 
 	bad=1
 	add_why "control peak $ctrl_peak net $ctrl_net ceiling $ctrl_ceiling"
 fi
-line="pages $pages live $live fills $fills calls $tip_calls excess_peak $excess_peak excess_net $excess_net ctrl_peak $ctrl_peak ctrl_net $ctrl_net ctrl_ceiling $ctrl_ceiling growth $node_growth raw_net $raw_net base_raw_net $base_raw_net two $two_at formula $formula_at third $third_at"
+line="pages $pages live $live fills $fills calls $tip_calls excess_peak $excess_peak excess_net $excess_net ctrl_peak $ctrl_peak ctrl_net $ctrl_net ctrl_ceiling $ctrl_ceiling growth $node_growth raw_net $raw_net base_raw_net $base_raw_net base_calls $bc_chain base_ctrl_calls $bc_ctrl two $two_at formula $formula_at third $third_at"
 if [ "$bad" -ne 0 ]; then
 	echo "json-arena-pages: $line" >&2
 	echo "json-arena-pages: $why" >&2

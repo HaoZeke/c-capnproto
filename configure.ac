@@ -1,6 +1,6 @@
 AC_PREREQ(2.60)
 
-AC_INIT(c-capnproto, 0.4.4, [])
+AC_INIT(c-capnproto, 0.5.0, [])
 AC_CONFIG_SRCDIR(lib/capnp_c.h)
 AC_CONFIG_MACRO_DIR([m4])
 AC_CONFIG_AUX_DIR([ac])
@@ -53,11 +53,29 @@ AC_ARG_ENABLE([tests],
   [AS_HELP_STRING([--disable-tests], [do not build the gtest suite])],
   [],
   [enable_tests=yes])
-AS_IF([test "x${enable_tests}" != xno && test ! -d "${srcdir}/gtest/googletest"],
-  [AC_MSG_ERROR([--enable-tests requires the gtest/googletest directory. Re-run with --disable-tests to build without the suite.])])
+# The submodule is absent from a release tarball. Tests stay on and link
+# the system library. A checkout that has the submodule builds that copy.
+have_bundled_gtest=no
+AS_IF([test -d "${srcdir}/gtest/googletest"], [have_bundled_gtest=yes])
+have_system_gtest=no
+AS_IF([test "x${enable_tests}" != xno && test "x${have_bundled_gtest}" = xno],
+  [AC_LANG_PUSH([C++])
+   saved_LIBS=$LIBS
+   LIBS="-lgtest -pthread $LIBS"
+   AC_LINK_IFELSE(
+     [AC_LANG_PROGRAM(
+        [#include <gtest/gtest.h>],
+        [int argc = 0; char **argv = 0;
+         testing::InitGoogleTest(&argc, argv);])],
+     [have_system_gtest=yes],
+     [have_system_gtest=no])
+   LIBS=$saved_LIBS
+   AC_LANG_POP([C++])
+   AS_IF([test "x${have_system_gtest}" != xyes],
+     [AC_MSG_ERROR([tests are enabled and gtest was not found])])])
 AM_CONDITIONAL([WITH_GTEST],
-  [test "x${enable_tests}" != xno && test -d "${srcdir}/gtest/googletest"])
-AS_IF([test "x${enable_tests}" != xno && test -d "${srcdir}/gtest/googletest"],
+  [test "x${enable_tests}" != xno && test "x${have_bundled_gtest}${have_system_gtest}" != xnono])
+AS_IF([test "x${enable_tests}" != xno && test "x${have_bundled_gtest}" = xyes],
   [gtest_dist_subdirs=gtest/googletest
    AC_CONFIG_SUBDIRS([gtest/googletest])],
   [gtest_dist_subdirs=])

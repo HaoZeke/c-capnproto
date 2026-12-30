@@ -1,0 +1,395 @@
+mid3
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  w4 1111111111111111 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+nest-kind0
+  threw: invalid segment id; id.value = 1
+  w0 0002000000000000 -> 0000000000000000
+  w8 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+list-kind0
+  threw: invalid segment id; id.value = 1
+  w0 0000001600000001 -> 0000000000000000
+  w8 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+part43
+  threw: Unknown pointer type.
+  w0 0002000000000000 -> 0000000000000000
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+rev7
+  threw: encountered list pointer in builder which is too large to possibly fit in a segment. Bug in builder code?
+  w4 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+missseg
+  threw: invalid segment id; id.value = 5
+  w4 2222222222222222 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+cap0
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  canary a5a5a5a5a5a5a5a5
+capidx
+  threw: expected index < capTable.size() [1 < 0]; Invalid capability descriptor in message.
+  canary a5a5a5a5a5a5a5a5
+cap-struct
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+cap-list
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+cap-far
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  canary a5a5a5a5a5a5a5a5
+cap-slot
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  canary a5a5a5a5a5a5a5a5
+cap-list1
+  threw: expected index < capTable.size() [0 < 0]; Invalid capability descriptor in message.
+  canary a5a5a5a5a5a5a5a5
+comp-struct
+  threw: expected elementTag->kind() == WirePointer::STRUCT [2 == 0]; Don't know how to handle non-STRUCT inline composite.
+  w4 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary a5a5a5a5a5a5a5a5
+overrun
+  returned
+  w0 0000006400000000 -> 0000000000000000
+  w1 abababababababab -> 0000000000000000
+  w2 abababababababab -> 0000000000000000
+  w3 abababababababab -> 0000000000000000
+  w4 abababababababab -> 0000000000000000
+  w5 abababababababab -> 0000000000000000
+  w6 abababababababab -> 0000000000000000
+  w7 abababababababab -> 0000000000000000
+  e+0..e+92 abababababababab -> 0000000000000000
+far-overrun
+  returned
+  w0 000000000000000a -> 0000000000000000
+  w1 0000006400000000 -> 0000000000000000
+  w2 abababababababab -> 0000000000000000
+  w3 abababababababab -> 0000000000000000
+  e+0..e+97 abababababababab -> 0000000000000000
+cap-nested
+  threw: expected index < capTable.size() [4 < 0]; Invalid capability descriptor in message.
+cap-word4
+  threw: expected index < capTable.size() [4 < 0]; Invalid capability descriptor in message.
+excess-09
+  returned
+  w0 0000000f00000009 -> 0000000000000000
+  w3 0000000100000008 -> 0000000000000000
+  w4 c3c3c3c3c3c3c3c3 -> 0000000000000000
+excess-0d
+  returned
+  w0 0000000f0000000d -> 0000000000000000
+  w4 0000000100000008 -> 0000000000000000
+  w5 c3c3c3c3c3c3c3c3 -> 0000000000000000
+comp-huge
+  fault at end
+comp-tag-list
+  threw: expected elementTag->kind() == WirePointer::STRUCT [1 == 0]; Don't know how to handle non-STRUCT inline composite.
+  canary a5a5a5a5a5a5a5a5
+comp-short
+  fault at end
+ptrlist-past
+  fault at end
+byte-past
+  returned
+  w0 0000032200000001 -> 0000000000000000
+  w1 abababababababab -> 0000000000000000
+  e+0..e+11 abababababababab -> 0000000000000000
+neg-off
+  fault before start
+seglen-over
+  threw: segment is too large; size = 536870912
+seglen-under
+  returned
+  w0 0001000000000000 -> 0000000000000000
+  w1 0001000000000000 -> 0000000000000000
+  w2 0001000000000000 -> 0000000000000000
+seglen-i64
+  threw: segment is too large; size = 1152921504606846976
+dfar-empty
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000002 -> 0000000000000000
+  tail0 11 tail1 22
+dfar-one
+  fault at null
+  tail0 11 tail1 22
+dfar-past-struct
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000012 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-past-list
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000012 -> 0000000000000000
+  seg1 w1 0000000200000001 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-past-pos
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000012 -> 0000000000000000
+  seg1 w1 0000000100000000 -> 0000000000000000
+  seg2 w2 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-past-byte1
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000012 -> 0000000000000000
+  seg1 w1 0000000a00000001 -> 0000000000000000
+  seg2 w2 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-past-comp
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000012 -> 0000000000000000
+  seg1 w1 0000000f00000001 -> 0000000000000000
+  seg2 w2 0000000100000000 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-eq-pos
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 000000020000000a -> 0000000000000000
+  seg1 w1 0000000100000000 -> 0000000000000000
+  seg2 w1 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 00
+dfar-eq-zero
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 000000020000000a -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-eq-byte
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 000000020000000a -> 0000000000000000
+  seg1 w1 0000000a00000001 -> 0000000000000000
+  seg2 w1 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 00
+dfar-eq-comp
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 000000020000000a -> 0000000000000000
+  seg1 w1 0000000f00000001 -> 0000000000000000
+  seg2 w1 0000000100000000 -> 0000000000000000
+  tail0 11 tail1 22 tail2 00
+dfar-zlen-0
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 0000000200000002 -> 0000000000000000
+  seg1 w1 0000000100000000 -> 0000000000000000
+  seg2 w0 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 33
+dfar-zlen-1
+  returned
+  seg0 w0 0000000100000006 -> 0000000000000000
+  seg1 w0 000000020000000a -> 0000000000000000
+  seg1 w1 0000000100000000 -> 0000000000000000
+  seg2 w1 3333333333333333 -> 0000000000000000
+  tail0 11 tail1 22 tail2 00
+nullfar
+  returned
+  w0 0000000000000026 -> 0000000000000000
+  w1 1111111111111111 -> 0000000000000000
+  w2 2222222222222222 -> 0000000000000000
+  w3 3333333333333333 -> 0000000000000000
+  w5 0000000400000000 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+kind0
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 0000000000000020 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  w4 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+kind1
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 0000000000000021 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  w4 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+kind3
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 0000000000000023 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  w4 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+pad43-24
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 0000000000000043 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+  e+4 eeeeeeeeeeeeeeee -> 0000000000000000
+pad43
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 0000000000000043 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+  e+3 eeeeeeeeeeeeeeee -> 0000000000000000
+kind0-16
+  threw: Unexpected FAR pointer.
+  w0 000000000000000e -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+bit80
+  returned
+  w0 0000028100000001 -> 0000000000000000
+  w1 1111111111111111 -> 0000000000000000
+  canary 0000000000000000
+dfar-short
+  threw: Unexpected FAR pointer.
+  w0 000000000000000e -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+sfar-oob
+  returned
+  w0 0001000000000000 -> 0000000000000000
+  w1 0000000000000042 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+twofar
+  returned
+  w0 0002000000000000 -> 0000000000000000
+  w1 0000000000000042 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  w3 aaaaaaaaaaaaaaaa -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+twofar-d
+  returned
+  w0 0002000000000000 -> 0000000000000000
+  w1 0000000000000046 -> 0000000000000000
+  w2 0000000100000000 -> 0000000000000000
+  w3 aaaaaaaaaaaaaaaa -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+rootfar
+  returned
+  w0 0000000000000042 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+compfar
+  returned
+  w0 0000001700000001 -> 0000000000000000
+  w1 0001000000000004 -> 0000000000000000
+  w2 0000000000000042 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+compfar-d
+  returned
+  w0 0000001700000001 -> 0000000000000000
+  w1 0001000000000004 -> 0000000000000000
+  w2 0000000000000046 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+off-1-7
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-1-1
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-1-2
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-1-3
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-1-4
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-2-1
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-2-2
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-2-3
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-2-4
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-3-1
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-3-2
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-3-3
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+offm-3-4
+  fault before start
+  canary 5a5a5a5a5a5a5a5a
+rnd-10
+  threw: invalid segment id; id.value = 2684356488
+  w0 00010002fffffffc -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+byte9
+  returned
+  w0 0000004a00000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+two8
+  returned
+  w0 0000004300000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+four6
+  returned
+  w0 0000003400000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+eight4
+  returned
+  w0 0000002500000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+list10
+  returned
+  w0 0000005500000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w2 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+byte100
+  returned
+  w0 0000032200000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w2 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+raw82
+  returned
+  w0 0000008200000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+dfar-list
+  returned
+  w0 000000000000000e -> 0000000000000000
+  w1 000000000000001a -> 0000000000000000
+  w2 0000005500000001 -> 0000000000000000
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+dfar24
+  threw: invalid segment id; id.value = 1
+  w0 000000000000000e -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+dfar24a5
+  threw: invalid segment id; id.value = 2779096485
+  w0 000000000000000e -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+dfar32
+  threw: invalid segment id; id.value = 1
+  w0 000000000000000e -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+share-cover
+  returned
+  w0 0002000000000000 -> 0000000000000000
+  w5 0000000100000000 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a
+addr-wrap
+  returned
+  w0 000000c200000001 -> 0000000000000000
+  w1 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w2 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  w3 a5a5a5a5a5a5a5a5 -> 0000000000000000
+  canary 5a5a5a5a5a5a5a5a

@@ -48,6 +48,29 @@
 (setq org-export-with-timestamps nil)
 (setq org-rst-headline-underline ?-)
 
+;; A same-directory file: link to another org page is a Sphinx document.
+;; The default ox-rst href points at page.rst, which the HTML build does not publish.
+(defun c-capnproto-rst-doc-link (link desc _info)
+  "Export LINK to a sibling org page as a Sphinx :doc: role, or nil."
+  (let* ((type (org-element-property :type link))
+         (raw (or (org-element-property :path link) ""))
+         (ext (downcase (or (file-name-extension raw) ""))))
+    (when (and (string= type "file")
+               (member ext '("org" "rst"))
+               (not (org-element-property :search-option link))
+               (not (file-name-absolute-p raw))
+               (not (string-match-p "/" raw)))
+      (let ((doc (file-name-sans-extension (file-name-nondirectory raw)))
+            (text (and (stringp desc) (org-string-nw-p (org-trim desc)))))
+        (if text
+            (format ":doc:`%s <%s>`" text doc)
+          (format ":doc:`%s`" doc))))))
+
+(advice-add 'org-rst-link :around
+            (lambda (orig link desc info)
+              (or (c-capnproto-rst-doc-link link desc info)
+                  (funcall orig link desc info))))
+
 (setq org-publish-project-alist
       '(("c-capnproto-rst"
          :base-directory "./docs/orgmode/"

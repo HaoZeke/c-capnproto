@@ -20,14 +20,18 @@ if [ "$ver" != "1.4.0" ]; then
   printf '%s\n' 'capnp 1.4.0 absent; skip'
   exit 77
 fi
+if ! pkg-config --exists capnp-json; then
+  printf '%s\n' 'capnp-json 1.4.0 absent; skip'
+  exit 77
+fi
 
 cxx=${CXX:-c++}
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
 
 # shellcheck disable=SC2046
-"$cxx" -std=c++14 $(pkg-config --cflags capnp) -I"$root/tests" \
-  "$root/tests/cpp14-oracle.cc" $(pkg-config --libs capnp) -pthread \
+"$cxx" -std=c++14 $(pkg-config --cflags capnp-json) -I"$root/tests" \
+  "$root/tests/cpp14-oracle.cc" $(pkg-config --libs capnp-json) -pthread \
   -o "$tmpdir/oracle"
 "$tmpdir/oracle" > "$tmpdir/out"
-diff -q "$tmpdir/out" "$root/tests/cpp14-oracle.out"
+diff -u "$root/tests/cpp14-oracle.out" "$tmpdir/out"

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "label": "Cap'n Proto",
-  "message": "c-capnproto v0.4.4",
+  "message": "c-capnproto v0.5.0",
   "color": "0369a1",
   "labelColor": "0c2336"
 }

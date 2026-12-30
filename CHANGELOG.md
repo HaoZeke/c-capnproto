@@ -8,7 +8,143 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- `$C.reflect` and `lib/capn-dyn.h`: a descriptor per struct, group and
+  enum (`<Name>_dyn`), with field access by name, union selection and
+  setters, `capn_dyn_to_text` (`capnp decode --short`),
+  `capn_dyn_to_json` (`capnp convert binary:json`), and
+  `capn_dyn_from_text` / `capn_dyn_from_json`, which build the canonical
+  message `capnp encode` builds. Generic instantiations are resolved
+  through their brands.
+- `capn_rpc_free`, `capn_rpc_send_abort`, `capn_rpc_is_aborted` and
+  `capn_rpc_set_result_size`.
+- RPC capabilities in payloads: `capn_rpc_new_export_cap` and
+  `capn_rpc_new_import_cap` build a capability pointer and the capTable,
+  `capn_rpc_param_cap` and `capn_rpc_answer_cap` read one, and
+  `capn_rpc_send_pipelined_call` calls a capability inside an answer that
+  has not arrived.
+- Deferred RPC replies: `dispatch` returns `CAPN_RPC_PENDING` and answers
+  later with `capn_rpc_return` or `capn_rpc_return_exception`; a `Finish` in
+  between cancels the call.
+- `$C.rpcstubs`: per interface, the method parameter and result structs, a
+  client call helper and result reader per method, and a server vtable with
+  a `<Interface>_dispatch` for `capn-rpc.h`.
+- `capn_rpc_fd_send`, `capn_rpc_fd_read_frame` and `capn_rpc_fd_pump`: a
+  blocking descriptor transport for the vat on Unix-like systems.
+- `scripts/regen-generated.sh`, which rewrites every checked-in
+  `*.capnp.[ch]` or, with `--check`, fails on a stale one; CI runs it.
+- Tests that read back the values baked into generated constants, that
+  compare read/write round trips and far-pointer messages with `capnp`,
+  and that check RPC frames over 8 KiB.
+
+### Changed
+
+- A packed primitive list reads and writes one element by index.
+- The element width matches the accessor, and that list has zero pointer words.
+- A far pointer or any other list uses the same path as before.
+- Each later segment is at least twice the previous floor, unless the request is larger.
+- Each malloc session keeps its own doubling step.
+- A foreign segment does not continue that step.
+- A JSON or text list is counted. Each element is parsed and written, and the node is freed before the next element.
+- A list the span scan rejects is still one tree.
+- JSON encoding stops at the nesting limit of 64.
+- The closed prefix stays in the document and decode_err is 1.
+- A pointer cycle returns no document.
+- A three-struct flatten hop matches Cap'n Proto 1.4.0.
+- That hop is root to A, then A to B, then B back to A.
+- JsonAnn.BuilderFlattenCycleMatches140 omits the document.
+- decode_err is 1 on that row.
+- JsonAnn.JoinFrameAtTheLiveCountStaysADocument pins a nested flatten.
+- Its base equals the live key count.
+- That nested document stays.
+- `$Json.flatten` joins the child's fields into the parent object.
+- A self-typed flatten cycle is walked once.
+- The joined keys stay in the document.
+- An acyclic message encodes as before.
+- `lib/capn.c` includes `lib/capn-dyn.c`.
+- The ancestor check is a heap set in that file.
+- The first struct stays one pointer on the encode state.
+- A second struct allocates the set.
+- The set grows by doubling.
+- A reset frees the blocks the used slots live in.
+- A kernel build that defines `__KERNEL__` leaves that include out.
+- A vendored link that listed `lib/capn-dyn.c` drops that object.
+- `CAPN_DYN_PLAIN` selects schema names.
+- It combines with `CAPN_DYN_COMPACT`.
+- A JSON session is single-thread.
+- During a bounded follow the encoder lifts the traversal limit.
+- It clears lookup, then restores both.
+- A second thread can observe the lifted limit and the NULL lookup.
+- That thread can restore them and leave the limit off.
+- ThreadSanitizer reports a traversal_used read in json_take.
+- The previous write is the rewind in json_hard.
+- The same report names the traversal_limit lift.
+- It also names the lookup clear and the decode_err write.
+- Some completed runs also report the traversal_used write in json_hard.
+- The shared library soname is 2 (meson `soversion: 2`, libtool
+  `-version-info 2:0:0`, CMake `SOVERSION 2`). Public RPC structs grew,
+  including `capn_rpc_queued` and `capn_rpc_conn`, so a binary built
+  against soname 1 cannot use this library.
+- `struct capn_rpc_pending_call` carries `caps` and `ncaps` until
+  `capn_rpc_return`. `struct capn_rpc_conn` carries `cap_dest` and
+  `cap_dest_n`, which name that table during dispatch.
+  `capn_rpc_pending_results` reads the parked results struct. A generated
+  stub can return `CAPN_RPC_PENDING` and finish with
+  `<Interface>_return_<method>`.
+- `capn_rpc_new_export_cap`, `capn_rpc_new_import_cap`,
+  `capn_rpc_new_promise_cap` and `capn_rpc_new_answer_cap` append to
+  `cap_dest` while a call is being filled or dispatched, otherwise to the
+  parked call whose message owns the segment, otherwise to the connection
+  list.
+- `CAPN_RPC_MAX_ANSWERS`, `CAPN_RPC_MAX_EXPORTS` and
+  `CAPN_RPC_MAX_QUESTIONS` are gone. Tables grow up to
+  `CAPN_RPC_MAX_TABLE_CAPACITY` (1024). `CAPN_RPC_MAX_ANSWER_BYTES` is
+  gone: RPC frames are sized from the message, and `capn_rpc_answer` /
+  `capn_rpc_question` hold heap frames that `capn_rpc_free` releases.
+  Every `capn_rpc_init` must be paired with `capn_rpc_free`.
+- Stream readers refuse a message over 64 MiB, as C++ does, and a buffer
+  whose segment table claims more than the buffer holds
+  (`CAPN_MAX_MESSAGE_BYTES` overrides the limit at compile time).
+- `capn_new_*` return a null pointer for a negative or oversized count.
+- The names `which`, `errno`, `stdin`, `stdout`, `stderr`, `unix`, `linux`,
+  `i386`, `noreturn`, `complex` and `imaginary` are renamed with a leading
+  underscore when a schema field uses them.
+- Clearing a chain of 10000 two-pointer structs takes 1.69 times as long as in 0.4.4.
+  The clear records each struct on the current path in a table, and each doubling of that table reinserts the whole path.
+
 ### Fixed
+
+- A struct list element at the nesting limit is omitted.
+- The closed prefix stays in the document and decode_err is 1.
+- A null self-flatten under another parent type records the joined keys.
+- Those keys are real names.
+- A repeated key returns no document and decode_err is 1.
+- Distinct keys stay in the document.
+- Two union arms that share a JSON name return no document.
+- `capn_dyn_from_json` rejects that text.
+- Two union arms whose JSON name is empty return no document.
+- `capn_dyn_from_json` rejects `{"":9}`.
+- Cap'n Proto 1.4.0 throws "inserted row already exists in table".
+- Encoding drops a flatten cycle that reaches a type on the path.
+- decode_err becomes 1.
+- Detection stays inside the walk, and key names play no part.
+- Distinct scalars on a two-type cycle follow this drop.
+- P and A under root R drop the same way.
+- The edge from R into P leaves the duplicate-key allowance unchanged.
+- Cap'n Proto 1.4.0 throws "cyclic JSON flattening detected".
+- A JSON object that needs a second name entry reports out of memory.
+- That failure sets the error offset to -1.
+- Two fields that share a name still report a duplicate JSON key.
+- Field-name checks cover a struct with more than 64 names.
+- Joined-key checks cover an object past 256 joined keys.
+- Closing a joined object removes the keys that object inserted.
+- A flatten walk records each struct once per encode.
+- A JSON list past the segment with a typed element drops the document.
+- Cap'n Proto 1.4.0 throws on that word.
+- The throw leaves no document, so decode_err is 1.
 
 - Overwriting a pointer zeroes the object that slot held. A null
   source stores null and does not allocate. Any other source is
@@ -21,6 +157,122 @@ Pre-1.0 minor releases may include breaking wire or API changes.
   copy. A list element set to itself is left as it is. Any other
   element zeroes its old pointer targets, then copies the source's
   pointers. A rejected composite keeps its old bytes.
+- A nested struct, list, or far pointer in the replaced object is
+  cleared before the parent body. The slot itself is cleared only
+  after that walk succeeds.
+- A cycle found before any store leaves the replaced object unchanged,
+  and the overwrite fails.
+- A cycle found after an earlier store fails the overwrite, and the
+  bytes already stored stay zero.
+- A struct pointer that runs past the end of its segment keeps that
+  pointer's target unchanged. A non-null replacement is still stored.
+  A null replacement fails and leaves the word.
+- A capability reached by that walk is cleared.
+- A composite of 65536 elements of 32768 pointers is left unchanged,
+  and the overwrite fails.
+- A segment longer than 536870911 words is left unchanged, and the
+  overwrite fails.
+- A composite tag that is not a struct is left unchanged, and the
+  overwrite fails.
+- A composite element that runs past the segment is left unchanged,
+  and the overwrite fails.
+- A pointer list or a composite whose body runs past the segment keeps
+  that body unchanged. A non-null replacement of the root is still stored.
+- A list element whose body starts past the segment still takes a
+  non-null replacement.
+- A primitive list whose rounded body does not fit clears the pointer
+  and keeps the bytes already in the segment. The overwrite returns 0.
+- A double-far whose landing word is not a far pointer, including a
+  zero word, clears the 16-byte pad and the root. The other words stay.
+- A List(UInt64) of 268435456 elements copies across messages. The
+  byte count is 2147483648. data_size returns 0 for a size past signed
+  int, as develop does, and the copy uses the element count.
+  A product that does not fit is 0 there as well.
+- Count 268435455 copies into a segment of 2147483648 bytes.
+  Element 0 is hex 5a on 1.4.0, on develop, and on this tip.
+- A far or a double far whose pad does not fit in a present segment
+  returns 0. A two-pointer struct and a composite element clear that
+  pointer word. A one-pointer struct leaves that far word, as develop
+  does.
+- `kind0-16`, `dfar-short`, `dfar-miss`, `dfar-a5`, and
+  `dfar-2node-5` return 0 and clear the far word. 1.4.0 throws
+  after clearing word 0 on `kind0-16` and `dfar-short`. The text
+  says the far pointer was unexpected.
+- A one-pointer struct whose far pad is past the end returns 0,
+  clears the struct word, and leaves the far word. Develop does the
+  same. 1.4.0 clears both words.
+- A one-pointer struct whose only slot is a composite list whose
+  tag overruns the list returns 0, clears the struct word, and
+  leaves the slot and the tag. Develop does the same. 1.4.0 returns
+  and clears the slot and the tag.
+- A root composite list whose tag overruns the list returns 0 and
+  clears the pointer word. The tag and the following words stay.
+  Develop does the same. 1.4.0 returns and clears the tag and the
+  next two words.
+- A two-pointer struct, a root far, and a composite element with
+  that pad return 0. Develop clears the same words. 1.4.0 returns
+  and clears those words.
+- A far whose segment id is not in the message returns -1 and keeps
+  the image. `off-1-7` and the offm rows report signal 11 and change
+  no word. `rnd-10` returns -1 and keeps the image. 1.4.0 throws on
+  `rnd-10` and leaves the image until the builder destructor.
+- `nullfar` returns 0. Words 0 and 5 become 0. Words 1, 2, 3, and 6
+  stay. 1.4.0 returns on `nullfar` and also zeroes words 1, 2, and 3.
+  Develop returns 0 and keeps those three words.
+- `kind0`, `kind1`, and `kind3` return 0. Words 0, 1, and 2 become 0.
+  Word 4 stays. 1.4.0 returns and also zeroes word 4. Develop returns
+  0 and keeps word 4. `kind2` clears word 4, because that landing is
+  a far pointer.
+- `dfar-list`, `dfar24`, `dfar24a5`, and `dfar32` return 0. Those
+  rows clear the root and the pad. `dfar32` keeps its last word.
+- `share-cover` returns 0. The first `addr-wrap` case returns 0 and
+  clears its pointer. The wrapped far length returns -1 and keeps its
+  bytes.
+- A primitive list whose body does not fit clears the pointer and
+  keeps the other words. 1.4.0 returns and also zeroes that body.
+- `nest-kind0` and `list-kind0` return 0 and clear words 0, 1, 2,
+  and 8. 1.4.0 throws and zeroes words 0 and 8.
+- `part43` returns -1 after word 3 is zero. 1.4.0 throws and also
+  zeroes word 0. Develop returns 0 and clears words 0 through 3.
+- A pointer whose target starts before the segment is left unchanged,
+  and the overwrite fails.
+- A double-far pointer into a segment of length 0, whose tag is a
+  zero-size struct, clears the landing pad and the root word.
+- A double-far pointer into a segment of length 0, whose tag is one
+  data word, is left unchanged, and the overwrite fails.
+- A double-far pointer whose offset is past the length of a
+  one-word segment, with a zero-size struct tag, clears the pad and
+  the root word. The bytes in that segment stay, and so does every
+  word past that length.
+- The same pointer with a zero-count list tag clears the pad and the
+  root word. Those landing bytes stay.
+- The same pointer with a one-data-word struct tag clears the pad
+  and the root word. The object word past that segment stays.
+- The same pointer with a list tag of one byte clears the pad and
+  the root word. The object word past that segment stays.
+- The same pointer with a composite list tag clears the pad and the
+  root word. The element word past that segment is a struct tag of
+  one data word, and that word stays.
+- An offset equal to the length of a one-word segment, with a
+  one-data-word struct tag, clears the pad and the root. The first
+  word past that segment stays.
+- That same offset with a zero-size struct tag clears the pad and
+  the root. The bytes past that length stay.
+- That same offset with a byte list of count 1 clears the pad and
+  the root. The first word past that segment stays.
+- That same offset with a composite list of one word clears the pad
+  and the root. Its element word is a struct tag of one data word,
+  and that word stays.
+- A segment of length 0 whose pointer is not null, with an offset
+  of 0 and a one-data-word struct tag, clears the pad and the root.
+  Word 0 of that buffer stays.
+- That length of 0, with a non-null pointer, an offset of one word,
+  and the same struct tag, clears the pad and the root. Word 1 of
+  that buffer stays.
+- A 1.4.0 clear writes 0 past the segment on dfar-past-pos,
+  dfar-past-byte1, dfar-past-comp, dfar-eq-pos, dfar-eq-byte,
+  dfar-eq-comp, dfar-zlen-0, and dfar-zlen-1. This clear keeps
+  that word, as develop does.
 - The soname test reads a Mach-O install name with `otool -D`, and RPC
   listeners are detected with `netstat` when `/proc/net/tcp` is absent.
 - The soname test checks the install name of every architecture in a fat
@@ -96,70 +348,6 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `$C.rpcstubs` handlers receive the results pointer. `CAPN_RPC_PENDING`
   is `-2` and preserves results written through it; a plain return of
   `1` is an exception.
-
-### Added
-
-- `$C.reflect` and `lib/capn-dyn.h`: a descriptor per struct, group and
-  enum (`<Name>_dyn`), with field access by name, union selection and
-  setters, `capn_dyn_to_text` (`capnp decode --short`),
-  `capn_dyn_to_json` (`capnp convert binary:json`), and
-  `capn_dyn_from_text` / `capn_dyn_from_json`, which build the canonical
-  message `capnp encode` builds. Generic instantiations are resolved
-  through their brands.
-- `capn_rpc_free`, `capn_rpc_send_abort`, `capn_rpc_is_aborted` and
-  `capn_rpc_set_result_size`.
-- RPC capabilities in payloads: `capn_rpc_new_export_cap` and
-  `capn_rpc_new_import_cap` build a capability pointer and the capTable,
-  `capn_rpc_param_cap` and `capn_rpc_answer_cap` read one, and
-  `capn_rpc_send_pipelined_call` calls a capability inside an answer that
-  has not arrived.
-- Deferred RPC replies: `dispatch` returns `CAPN_RPC_PENDING` and answers
-  later with `capn_rpc_return` or `capn_rpc_return_exception`; a `Finish` in
-  between cancels the call.
-- `$C.rpcstubs`: per interface, the method parameter and result structs, a
-  client call helper and result reader per method, and a server vtable with
-  a `<Interface>_dispatch` for `capn-rpc.h`.
-- `capn_rpc_fd_send`, `capn_rpc_fd_read_frame` and `capn_rpc_fd_pump`: a
-  blocking descriptor transport for the vat on Unix-like systems.
-- `scripts/regen-generated.sh`, which rewrites every checked-in
-  `*.capnp.[ch]` or, with `--check`, fails on a stale one; CI runs it.
-- Tests that read back the values baked into generated constants, that
-  compare read/write round trips and far-pointer messages with `capnp`,
-  and that check RPC frames over 8 KiB.
-
-### Changed
-
-- The shared library soname is 2 (meson `soversion: 2`, libtool
-  `-version-info 2:0:0`, CMake `SOVERSION 2`). Public RPC structs grew,
-  including `capn_rpc_queued` and `capn_rpc_conn`, so a binary built
-  against soname 1 cannot use this library.
-- `struct capn_rpc_pending_call` carries `caps` and `ncaps` until
-  `capn_rpc_return`. `struct capn_rpc_conn` carries `cap_dest` and
-  `cap_dest_n`, which name that table during dispatch.
-  `capn_rpc_pending_results` reads the parked results struct. A generated
-  stub can return `CAPN_RPC_PENDING` and finish with
-  `<Interface>_return_<method>`.
-- `capn_rpc_new_export_cap`, `capn_rpc_new_import_cap`,
-  `capn_rpc_new_promise_cap` and `capn_rpc_new_answer_cap` append to
-  `cap_dest` while a call is being filled or dispatched, otherwise to the
-  parked call whose message owns the segment, otherwise to the connection
-  list.
-- `CAPN_RPC_MAX_ANSWERS`, `CAPN_RPC_MAX_EXPORTS` and
-  `CAPN_RPC_MAX_QUESTIONS` are gone. Tables grow up to
-  `CAPN_RPC_MAX_TABLE_CAPACITY` (1024). `CAPN_RPC_MAX_ANSWER_BYTES` is
-  gone: RPC frames are sized from the message, and `capn_rpc_answer` /
-  `capn_rpc_question` hold heap frames that `capn_rpc_free` releases.
-  Every `capn_rpc_init` must be paired with `capn_rpc_free`.
-- Stream readers refuse a message over 64 MiB, as C++ does, and a buffer
-  whose segment table claims more than the buffer holds
-  (`CAPN_MAX_MESSAGE_BYTES` overrides the limit at compile time).
-- `capn_new_*` return a null pointer for a negative or oversized count.
-- The names `which`, `errno`, `stdin`, `stdout`, `stderr`, `unix`, `linux`,
-  `i386`, `noreturn`, `complex` and `imaginary` are renamed with a leading
-  underscore when a schema field uses them.
-
-### Fixed
-
 - Calls queued on one promise are replayed in arrival order. A resolve
   of another promise can free a lower queue slot, and a later call must
   not be delivered before an earlier one on the same promise.
@@ -198,7 +386,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - An installed `capnpc-c` could not find `libcapnp_c.so`; the meson
   `.pc` file lacked `codegen`; `make dist` failed and the tarball lacked
   files; `.travis.yml` was dead and is removed.
-
+- Overwriting a pointer walks the old object with frames on the heap.
+  A chain of 100000 two-pointer structs no longer overflows the C stack.
 
 ## [0.4.4] - 2026-12-16
 
@@ -404,7 +593,10 @@ First feature release on the HaoZeke fork after the v0.1.0 baseline.
 HaoZeke fork baseline of the unmaintained
 opensourcerouting/c-capnproto tree.
 
-[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.2...main
+[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.0...main
+[0.5.0]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.4...v0.5.0
+[0.4.4]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.3...v0.4.4
+[0.4.3]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/HaoZeke/c-capnproto/compare/v0.3.0...v0.4.0

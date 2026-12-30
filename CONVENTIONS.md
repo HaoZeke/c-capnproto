@@ -39,7 +39,7 @@ that match `v*`. Before publishing it runs the Ubuntu checks from CI:
 meson tests, the capnp CLI parity guard, `scripts/gen-rpc-frames.sh --check`,
 the fuzz and install smokes, ASan+UBSan with gcc and clang,
 `scripts/packaging-smoke.sh`, and the live C++ peer linked with
-`libcapnp-dev`. It also builds and tests with autotools and CMake. CI
+Cap'n Proto 1.4.0 from `scripts/install-capnp-140.sh`. It also builds and tests with autotools and CMake. CI
 runs those two builds on pull requests. The meson job builds a
 `meson dist` tarball and runs `autoreconf -fi`, `./configure`, `make`,
 and `make check` on the extracted tree. The publish job waits until every
@@ -58,4 +58,4 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The changelog header records the pre-1.0 caveat: a minor release before 1.0
 may include a breaking wire or API change. A release of fixes bumps the patch.
 A new feature bumps the minor. Record a wire or API break under a Breaking
-heading. The version in this tree is `0.4.4`.
+heading. The version in this tree is `0.5.0`.
