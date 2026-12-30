@@ -8,6 +8,13 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ## [Unreleased]
 
+### Changed
+
+- `capn_setp` allocates its two copy stacks only when it copies or clears a non-null slot.
+- At the default nesting limit of 64 those stacks are 2 malloc calls and 6336 bytes on LP64.
+- A set that only stores a pointer allocates neither stack, as in a generated setter or `capn_set_text` into an empty slot.
+- A set that skips those stacks, such as a store into an empty slot, no longer returns -1 when the stack allocation would fail.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

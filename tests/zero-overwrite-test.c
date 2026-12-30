@@ -7143,6 +7143,32 @@ static void copy_stack_row(void)
 #endif
 }
 
+/* write_ptr stores the pointer, so no copy stack is allocated. */
+static void empty_slot_row(void)
+{
+#if !ZERO_ASAN
+	struct capn c;
+	capn_ptr r, s;
+	capn_text t = {3, "abc", NULL};
+	int rc, rc2;
+
+	if (under_vg())
+		return;
+	capn_init_malloc(&c);
+	r = capn_root(&c);
+	s = capn_new_struct(r.seg, 8, 1);
+	malloc_calls = 0;
+	malloc_bytes = 0;
+	malloc_arm = 1;
+	rc = capn_setp(r, 0, s);
+	rc2 = capn_set_text(s, 0, t);
+	malloc_arm = 0;
+	if (rc || rc2 || malloc_calls != 0 || malloc_bytes != 0)
+		bad("empty-slot");
+	capn_free(&c);
+#endif
+}
+
 /* Layouts of at most eight words whose body covers the pointer.
  * Success from C++ 1.4.0 is matched byte for byte.
  * A throw from that release returns -1 and leaves every byte unchanged.
@@ -9098,6 +9124,7 @@ static void panel_rows(void)
 	chain_depth_row(100000);
 	guard_over_row();
 	copy_stack_row();
+	empty_slot_row();
 	{
 		uint64_t in[8], z[8], keep[8];
 
