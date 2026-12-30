@@ -372,15 +372,19 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       zero_overwrite_test,
       env: {'ZERO_DIA': '100000'},
     )
+    # These rows finish inside 30 seconds alone and run past that
+    # when the sanitizer suite shares the machine.
     test(
       'zero-overwrite-dia1m-test',
       zero_overwrite_test,
       env: {'ZERO_DIA': '1000000'},
+      timeout: 120,
     )
     test(
       'zero-overwrite-dia1m64-test',
       zero_overwrite_test,
       env: {'ZERO_DIA': '1000000-64k'},
+      timeout: 120,
     )
     test(
       'zero-overwrite-off-test',
@@ -754,6 +758,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       install: false,
       implicit_include_directories: false,
     )
+    # Address and undefined sanitizers take 34 seconds for this binary.
     test(
       'capnp-cli-interop-test',
       cli_interop_test,
@@ -761,6 +766,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'CAPNP_CLI': capnp_host.full_path(),
         'CAPNP_SOURCE_ROOT': meson.project_source_root(),
       },
+      timeout: 120,
     )
     if get_option('b_sanitize') == 'none'
       json_oom_preload = shared_library(
