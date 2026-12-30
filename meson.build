@@ -357,7 +357,20 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
   # Plain zero-overwrite-test runs past Meson's 30 second default.
   # The gcc and clang thread-sanitizer runs of that test do the same.
   # The limit is 900 seconds so those runs finish. No row is dropped.
-  test('zero-overwrite-test', zero_overwrite_test, timeout: 900)
+  # A cross build that runs its tests runs them under an emulator such
+  # as qemu-user. ZERO_TIME_SCALE multiplies the row time budgets there.
+  # qemu-user on x86_64 spent 1.71 s of thread CPU time on the s390x
+  # seg1-1000000 row, against 0.21 s natively, both at -O0.
+  zero_overwrite_env = {}
+  if meson.is_cross_build() and meson.can_run_host_binaries()
+    zero_overwrite_env = {'ZERO_TIME_SCALE': '10'}
+  endif
+  test(
+    'zero-overwrite-test',
+    zero_overwrite_test,
+    env: zero_overwrite_env,
+    timeout: 900,
+  )
   # The long walks are a second native test.
   # The cross build keeps the short cases in zero-overwrite-test.
   if not meson.is_cross_build()

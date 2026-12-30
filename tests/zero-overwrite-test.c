@@ -40,6 +40,23 @@ static volatile sig_atomic_t row_armed;
 
 static void bad(const char *s) { fprintf(stderr, "fail %s\n", s); fails++; }
 
+/* Time budgets are CPU time of the calling thread, so a loaded host
+ * does not fail a row. ZERO_TIME_SCALE, from 1 to 1000, multiplies
+ * every budget and every hang guard on an emulated run. A native run
+ * keeps 1. */
+static unsigned time_scale = 1;
+
+static double cpu_us(void)
+{
+	struct timespec t;
+
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) {
+		perror("clock_gettime");
+		exit(1);
+	}
+	return (double) t.tv_sec * 1e6 + (double) t.tv_nsec / 1e3;
+}
+
 static void row_fault(int sig)
 {
 	(void) sig;
@@ -2794,7 +2811,7 @@ static void cycle_row(const char *name, void (*fill)(char *), int bytes)
 		free(snap);
 		_exit(rc == 0 ? 2 : 0);
 	}
-	alarm(2);
+	alarm(2u * time_scale);
 	if (pid < 0 || waitpid(pid, &st, 0) < 0) {
 		if (pid > 0) {
 			kill(pid, SIGKILL);
@@ -2994,27 +3011,22 @@ static void twop_row(int n, const char *name, int ms)
 		if (pid == 0) {
 			struct capn c;
 			struct capn_segment seg;
-			struct timespec t0, t1;
-			long long us;
+			double t0, us;
 			int rc;
 
 			capn_init_malloc(&c);
 			attach(&c, &seg, b, bytes);
 			seg.len = (size_t) words * 8u;
-			clock_gettime(CLOCK_MONOTONIC, &t0);
+			t0 = cpu_us();
 			rc = capn_setp(capn_root(&c), 0, nul());
-			clock_gettime(CLOCK_MONOTONIC, &t1);
+			us = cpu_us() - t0;
 			capn_free(&c);
-			us = ((long long) t1.tv_sec - (long long) t0.tv_sec) *
-				1000000ll +
-				((long long) t1.tv_nsec - (long long) t0.tv_nsec) /
-				1000ll;
 			if (rc || !twop_clear(b, words) ||
-			    (!ZERO_ASAN && us > (long long) ms * 1000ll))
+			    (!ZERO_ASAN && us > (double) ms * 1000.0 * time_scale))
 				_exit(1);
 			_exit(0);
 		}
-		alarm(2);
+		alarm(2u * time_scale);
 		if (pid < 0 || waitpid(pid, &st, 0) < 0) {
 			if (pid > 0) {
 				kill(pid, SIGKILL);
@@ -3352,7 +3364,7 @@ static int alarm_setp(char *b, int bytes, int *rc_out)
 		capn_free(&c);
 		_exit(rc == 0 ? 0 : rc == -1 ? 1 : 2);
 	}
-	alarm(2);
+	alarm(2u * time_scale);
 	if (pid < 0 || waitpid(pid, &st, 0) < 0) {
 		if (pid > 0) {
 			kill(pid, SIGKILL);
@@ -5932,7 +5944,7 @@ static int setp_segs(char **segs, const int *lens, int nseg)
 		return -1;
 	}
 	step_armed = 1;
-	alarm(2);
+	alarm(2u * time_scale);
 	rc = capn_setp(capn_root(&c), 0, nul());
 	alarm(0);
 	step_armed = 0;
@@ -6879,7 +6891,7 @@ static void raw_row(const char *name, const uint64_t *in, int words,
 		int i, rc;
 
 		signal(SIGALRM, SIG_DFL);
-		alarm(2);
+		alarm(2u * time_scale);
 		if (!b)
 			_exit(1);
 		memset(b, 0x5a, (size_t) (words + 1) * 8u);
@@ -6918,7 +6930,7 @@ static void raw_row(const char *name, const uint64_t *in, int words,
 				return;
 			}
 			if ((z.tv_sec - a.tv_sec) * 1000000000ll +
-			    (z.tv_nsec - a.tv_nsec) >= 3000000000ll) {
+			    (z.tv_nsec - a.tv_nsec) >= 3000000000ll * time_scale) {
 				kill(pid, SIGKILL);
 				waitpid(pid, &st, 0);
 				bad(name);
@@ -7403,7 +7415,7 @@ static void overlap_rows(void)
 		void *ret;
 
 		signal(SIGALRM, SIG_DFL);
-		alarm(10);
+		alarm(10u * time_scale);
 		if (!pthread_attr_init(&at)) {
 			if (!pthread_attr_setstacksize(&at, 64 * 1024) &&
 			    !pthread_create(&th, &at, overlap_thread, NULL)) {
@@ -9307,7 +9319,7 @@ static void span_row(int n, int far, int cycle, int mode)
 		 * The default action kills a hang with signal 14.
 		 */
 		signal(SIGALRM, SIG_DFL);
-		alarm(2);
+		alarm(2u * time_scale);
 		_exit(span_once(n, far, cycle, mode));
 	}
 	{
@@ -9328,7 +9340,7 @@ static void span_row(int n, int far, int cycle, int mode)
 			}
 			ns = (z.tv_sec - a.tv_sec) * 1000000000ll +
 				(z.tv_nsec - a.tv_nsec);
-			if (ns >= 2000000000ll) {
+			if (ns >= 2000000000ll * time_scale) {
 				kill(pid, SIGKILL);
 				waitpid(pid, &st, 0);
 				bad(name);
@@ -9412,7 +9424,7 @@ static void api_ladder(int n)
 {
 	struct capn c;
 	capn_ptr r, prev;
-	struct timespec a, b;
+	double a;
 	int i, rc;
 	double us;
 	char name[32];
@@ -9446,14 +9458,12 @@ static void api_ladder(int n)
 		capn_free(&c);
 		return;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = cpu_us();
 	rc = capn_setp(r, 0, qnul());
-	clock_gettime(CLOCK_MONOTONIC, &b);
+	us = cpu_us() - a;
 	row_leave();
-	us = (double) (b.tv_sec - a.tv_sec) * 1e6 +
-		(double) (b.tv_nsec - a.tv_nsec) / 1e3;
 	if (rc || seg_fnv(&c) != ladder_ref(n) ||
-	    (!ZERO_ASAN && us > 2000000.0))
+	    (!ZERO_ASAN && us > 2000000.0 * time_scale))
 		bad(name);
 	capn_free(&c);
 }
@@ -9999,7 +10009,7 @@ static void olist_row(int n, int want_ch, uint64_t want_hash)
 	struct capn c;
 	struct capn_segment seg;
 	int i, rc;
-	struct timespec a, t;
+	double a;
 	double us;
 
 	snprintf(name, sizeof name, "olist-%d", n);
@@ -10038,14 +10048,13 @@ static void olist_row(int n, int want_ch, uint64_t want_hash)
 		free(b);
 		return;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = cpu_us();
 	rc = capn_setp(capn_root(&c), 0, qnul());
-	clock_gettime(CLOCK_MONOTONIC, &t);
+	us = cpu_us() - a;
 	row_leave();
-	us = (double) (t.tv_sec - a.tv_sec) * 1e6 +
-		(double) (t.tv_nsec - a.tv_nsec) / 1e3;
 	if (rc || word_chg(snap, b, bytes) != want_ch ||
-	    seg_fnv(&c) != want_hash || (!ZERO_ASAN && us > 100000.0))
+	    seg_fnv(&c) != want_hash ||
+	    (!ZERO_ASAN && us > 100000.0 * time_scale))
 		bad(name);
 	capn_free(&c);
 	free(snap);
@@ -10062,7 +10071,7 @@ static void mladder_row(int n, int want_ch, uint64_t want_hash)
 	struct capn c;
 	struct capn_segment seg;
 	int i, rc;
-	struct timespec a, t;
+	double a;
 	double us;
 
 	snprintf(name, sizeof name, "mladder-%d", n);
@@ -10100,14 +10109,13 @@ static void mladder_row(int n, int want_ch, uint64_t want_hash)
 		free(b);
 		return;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = cpu_us();
 	rc = capn_setp(capn_root(&c), 0, qnul());
-	clock_gettime(CLOCK_MONOTONIC, &t);
+	us = cpu_us() - a;
 	row_leave();
-	us = (double) (t.tv_sec - a.tv_sec) * 1e6 +
-		(double) (t.tv_nsec - a.tv_nsec) / 1e3;
 	if (rc || word_chg(snap, b, bytes) != want_ch ||
-	    seg_fnv(&c) != want_hash || (!ZERO_ASAN && us > 100000.0))
+	    seg_fnv(&c) != want_hash ||
+	    (!ZERO_ASAN && us > 100000.0 * time_scale))
 		bad(name);
 	capn_free(&c);
 	free(snap);
@@ -11214,7 +11222,7 @@ static uint64_t dia1_hash(int n)
 static void dia1_row(int n)
 {
 	struct capn c;
-	struct timespec a, b;
+	double a;
 	int rc;
 	double us;
 	char name[32];
@@ -11230,14 +11238,12 @@ static void dia1_row(int n)
 		capn_free(&c);
 		return;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = cpu_us();
 	rc = capn_setp(capn_root(&c), 0, nul());
-	clock_gettime(CLOCK_MONOTONIC, &b);
+	us = cpu_us() - a;
 	row_leave();
-	us = (double) (b.tv_sec - a.tv_sec) * 1e6 +
-		(double) (b.tv_nsec - a.tv_nsec) / 1e3;
 	if (rc || image_hash(&c) != dia1_hash(n) ||
-	    (!ZERO_ASAN && us > 2000000.0))
+	    (!ZERO_ASAN && us > 2000000.0 * time_scale))
 		bad(name);
 	capn_free(&c);
 }
@@ -11334,7 +11340,7 @@ static uint64_t seg1_hash(int n)
 static void seg1_row(int n)
 {
 	struct capn c;
-	struct timespec a, b;
+	double a;
 	int rc;
 	double us;
 	char name[32];
@@ -11350,14 +11356,12 @@ static void seg1_row(int n)
 		capn_free(&c);
 		return;
 	}
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	a = cpu_us();
 	rc = capn_setp(capn_root(&c), 0, nul());
-	clock_gettime(CLOCK_MONOTONIC, &b);
+	us = cpu_us() - a;
 	row_leave();
-	us = (double) (b.tv_sec - a.tv_sec) * 1e6 +
-		(double) (b.tv_nsec - a.tv_nsec) / 1e3;
 	if (rc || image_hash(&c) != seg1_hash(n) ||
-	    (!ZERO_ASAN && us > 2000000.0))
+	    (!ZERO_ASAN && us > 2000000.0 * time_scale))
 		bad(name);
 	capn_free(&c);
 }
@@ -12268,7 +12272,7 @@ static void wide_clear(const char *name, char *b, size_t n, double limit)
 {
 	struct capn c;
 	struct capn_segment s;
-	struct timespec a, z;
+	double a;
 	double us;
 	size_t i;
 	int rc;
@@ -12276,19 +12280,9 @@ static void wide_clear(const char *name, char *b, size_t n, double limit)
 	memset(&c, 0, sizeof c);
 	attach(&c, &s, b, n);
 	c.segnum = 1;
-	if (clock_gettime(CLOCK_MONOTONIC, &a)) {
-		bad(name);
-		capn_free(&c);
-		return;
-	}
+	a = cpu_us();
 	rc = capn_setp(capn_root(&c), 0, nul());
-	if (clock_gettime(CLOCK_MONOTONIC, &z)) {
-		bad(name);
-		capn_free(&c);
-		return;
-	}
-	us = (double) (z.tv_sec - a.tv_sec) * 1000000.0 +
-		(double) (z.tv_nsec - a.tv_nsec) / 1000.0;
+	us = cpu_us() - a;
 	if (rc)
 		bad(name);
 	for (i = 0; i < n; i++) {
@@ -12297,7 +12291,7 @@ static void wide_clear(const char *name, char *b, size_t n, double limit)
 			break;
 		}
 	}
-	if (!ZERO_ASAN && us > limit)
+	if (!ZERO_ASAN && us > limit * time_scale)
 		bad(name);
 	capn_free(&c);
 }
@@ -12761,6 +12755,19 @@ int main(void) {
 
 	arm_rows();
 
+	if (getenv("ZERO_TIME_SCALE")) {
+		const char *v = getenv("ZERO_TIME_SCALE");
+		char *end;
+		unsigned long k;
+
+		errno = 0;
+		k = strtoul(v, &end, 10);
+		if (errno || end == v || *end || k < 1 || k > 1000) {
+			fprintf(stderr, "ZERO_TIME_SCALE %s is not 1 to 1000\n", v);
+			return 1;
+		}
+		time_scale = (unsigned) k;
+	}
 	if (getenv("ZERO_LISTS")) {
 		fan_rows();
 		if (fails) {
