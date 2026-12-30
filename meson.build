@@ -43,9 +43,13 @@ lib_override = []
 if get_option('b_sanitize') != 'none'
   lib_override += 'b_lundef=false'
 endif
+# The library's link dependencies. The objects linked into the malloc
+# tests below take the same list.
+libcapnp_c_link_deps = []
 libcapnp_c = library(
   'capnp_c',
   libcapnp_src,
+  dependencies: libcapnp_c_link_deps,
   # capn.c includes capn-dyn.c. capn-dyn.c includes the plain encoder.
   extra_files: ['lib' / 'capn-dyn.c', 'lib' / 'capn-json-plain.inc'],
   c_args: common_c_args + libcapnp_c_args + capnp_c_consumer_args,
@@ -76,6 +80,18 @@ libcapnp_dep = declare_dependency(
   # compiler/ carries c.capnp.h, which every generated header includes.
   include_directories: include_directories(['lib', 'compiler']),
   compile_args: capnp_c_consumer_args,
+)
+
+# Tests that define malloc have to be the allocator the library calls.
+# macOS binds a shared library's malloc to libSystem, so the counters
+# stay at 0 and an injected failure never trips. These objects resolve
+# the calls to the definition in the test. The test links them like a
+# static archive, so its headers must not ask for dllimport on Windows.
+libcapnp_in_test = declare_dependency(
+  objects: libcapnp_c.extract_all_objects(recursive: true),
+  dependencies: libcapnp_c_link_deps,
+  include_directories: include_directories(['lib', 'compiler']),
+  compile_args: ['-DCAPNP_C_STATIC'],
 )
 
 # Consumers reach this through `dependency('c-capnproto')`, which falls back
@@ -188,6 +204,14 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
   endif
   if get_option('b_sanitize').contains('undefined')
     test_dependencies += cc.find_library('ubsan', required: false)
+  endif
+
+  malloc_test_dependencies = [libcapnp_in_test, gtest_dep, gmock_dep, thread_dep]
+  if get_option('b_sanitize').contains('address')
+    malloc_test_dependencies += cc.find_library('asan', required: false)
+  endif
+  if get_option('b_sanitize').contains('undefined')
+    malloc_test_dependencies += cc.find_library('ubsan', required: false)
   endif
 
   capn_test_src = [
@@ -323,7 +347,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'zero-overwrite-test',
     'tests' / 'zero-overwrite-test.c',
     include_directories: include_directories(['lib', 'compiler']),
-    dependencies: test_dependencies,
+    dependencies: malloc_test_dependencies,
     c_args: common_c_args + [
       '-DOV_EXPECT_PATH="' + meson.current_source_dir() + '/tests/overlap-expect.bin"',
     ],
@@ -722,7 +746,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         reflect_gen,
       ],
       include_directories: include_directories(['.', 'lib', 'tests', 'compiler']),
-      dependencies: [libcapnp_dep, gtest_dep, gtest_main_dep, thread_dep],
+      dependencies: [libcapnp_in_test, gtest_dep, gtest_main_dep, thread_dep],
       cpp_args: common_cpp_args + [
         '-DCAPNP_CLI="' + capnp_host.full_path() + '"',
         '-DCAPNP_SOURCE_ROOT="' + meson.project_source_root() + '"',
@@ -777,7 +801,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         'json-peak-test',
         'tests' / 'json-peak-test.c',
         include_directories: include_directories(['.', 'lib', 'compiler']),
-        dependencies: [libcapnp_dep],
+        dependencies: [libcapnp_in_test],
         c_args: common_c_args,
         link_args: ['-ldl'],
         install: false,

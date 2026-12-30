@@ -343,9 +343,11 @@ TESTS = capn-test rpc-schema-export-test \
 check_PROGRAMS += json-stack-test json-peak-test json-oom-test
 json_stack_test_SOURCES = tests/json-stack-test.c
 json_stack_test_LDADD = libcapnp_c.la
+# The malloc in json-peak-test has to be the one the library calls.
+# -static links libcapnp_c.a, so macOS does not bind it to libSystem.
 json_peak_test_SOURCES = tests/json-peak-test.c
 json_peak_test_LDADD = libcapnp_c.la
-json_peak_test_LDFLAGS = -ldl
+json_peak_test_LDFLAGS = -static -ldl
 json_oom_test_SOURCES = tests/json-oom-test.c
 json_oom_test_LDADD = libcapnp_c.la
 json_oom_test_LDFLAGS = -ldl
