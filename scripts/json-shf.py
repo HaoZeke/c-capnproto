@@ -12,7 +12,7 @@ The compiler is selected by CC and CXX.
   CC=clang CXX=clang++ meson setup <build> <source> \
       --buildtype=plain -Doptimization=2 -Db_ndebug=true \
       -Ddefault_library=shared
-  ninja -C <build> libcapnp_c.so.0.4.4
+  meson compile -C <build> capnp_c
 
 gcc is the same pair of commands with CC=gcc and CXX=g++.
 The compile rule is `$CC $ARGS -c`. ARGS for the library is:

@@ -38,5 +38,5 @@ setup_one() {
 setup_one "$base" develop
 setup_one "$tip" tip
 exec python3 "$root/scripts/shf-size.py" "$tipid" "$ccname" \
-	develop "$work/develop/libcapnp_c.so.0.4.4" \
-	tip "$work/tip/libcapnp_c.so.0.4.4"
+	develop "$work/develop/libcapnp_c.so" \
+	tip "$work/tip/libcapnp_c.so"
