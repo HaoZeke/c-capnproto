@@ -838,7 +838,9 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         capnp_host.full_path(),
         capnpc_codegen.full_path(),
       ],
-      env: {'CC': cc.cmd_array()[-1]},
+      # The watcher is preloaded into capnpc_codegen, which a cross
+      # build compiles for the build machine.
+      env: {'CC': meson.get_compiler('c', native: true).cmd_array()[-1]},
       timeout: 180,
     )
 
