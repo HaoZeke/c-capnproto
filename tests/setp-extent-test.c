@@ -57,8 +57,8 @@ static void overrun(void)
 	root.ptrs = 1;
 	memset(&nil, 0, sizeof nil);
 	rc = capn_setp(root, 0, nil);
-	/* On a guard page, C++ 1.4.0 raises SIGSEGV at the first byte
-	 * past the segment and leaves every word. A mapped tail is
+	/* On a guard page, C++ 1.4.0 raises SIGSEGV, and the words it
+	 * clears first depend on the memset in use. A mapped tail is
 	 * cleared. The library returns -1 and leaves every word.
 	 */
 	if (rc != -1)
@@ -397,8 +397,8 @@ static void far_overrun(void)
 	root.ptrs = 1;
 	memset(&nil, 0, sizeof nil);
 	rc = capn_setp(root, 0, nil);
-	/* On a guard page, C++ 1.4.0 raises SIGSEGV at the first byte
-	 * past the segment and leaves both pad words. A mapped tail
+	/* On a guard page, C++ 1.4.0 raises SIGSEGV, and the words it
+	 * clears first depend on the memset in use. A mapped tail
 	 * is cleared. The library returns -1.
 	 */
 	if (rc != -1)
@@ -804,8 +804,8 @@ static void write_fd_null(void)
 		bad("write-fd-null");
 }
 
-/* On a guard page, 1.4.0 raises signal 11 at the first byte past
- * the segment and does not store. A mapped tail is cleared.
+/* On a guard page, 1.4.0 raises signal 11, and the words it clears
+ * first depend on the memset in use. A mapped tail is cleared.
  * The library returns -1 and leaves the bytes.
  */
 static void cpp14_throw_image(void)

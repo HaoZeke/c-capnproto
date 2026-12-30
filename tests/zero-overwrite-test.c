@@ -1260,7 +1260,8 @@ static void exact64(const char *name, void (*fill)(char *))
 		attach(&c, &seg, b, 64);
 		/* The landing's struct runs past the segment.
 		 * The call returns -1 and the bytes stay.
-		 * On a guard page, 1.4.0 faults before a store.
+		 * On a guard page, 1.4.0 faults. The words it clears first
+		 * depend on the memset in use.
 		 * A mapped tail is cleared.
 		 */
 		if (capn_setp(capn_root(&c), 0, nul()) == 0 ||
@@ -1292,7 +1293,8 @@ static void exact_head(const char *name, void (*fill)(char *))
 		memcpy(saved, b, 64);
 		/* The data body starts in the segment and runs past it.
 		 * The call returns -1 and the bytes stay.
-		 * On a guard page, 1.4.0 faults before a store.
+		 * On a guard page, 1.4.0 faults. The words it clears first
+		 * depend on the memset in use.
 		 * A mapped tail is cleared.
 		 */
 		if (capn_setp(capn_root(&c), 0, nul()) == 0 ||
@@ -1393,7 +1395,8 @@ static void image_rows(void)
 	image_row("dfar-ov", fill_dfar, 8, dfar_live, 3);
 	/* sp(0, 20, 0) on eight words runs past the segment.
 	 * The call returns -1 and every byte stays. The double far does too.
-	 * On a guard page, 1.4.0 faults before a store.
+	 * On a guard page, 1.4.0 faults. The words it clears first
+	 * depend on the memset in use.
 	 * A mapped tail is cleared, including bytes past the segment.
 	 */
 	image_fail("past-struct", fill_past_st, 8);
@@ -9772,8 +9775,10 @@ static void ptrlist_past_row(void)
 }
 
 /* Byte list of 100, in a 2-word segment. Word 1 is the pad byte.
- * Develop clears the pointer and keeps word 1. 1.4.0 faults
- * with signal 11 on a guard page and does not store.
+ * Develop clears the pointer and keeps word 1. With room past the
+ * segment, 1.4.0 returns and clears words 0 and 1 and 12 more.
+ * On a guard page it faults, and the words it clears first depend
+ * on the memset in use.
  */
 static void byte_past_row(void)
 {
