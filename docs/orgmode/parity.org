@@ -138,6 +138,7 @@ A text integer literal wraps modulo 2^64 and is then range-checked, as the Cap'n
 | JSON codec and =$Json= annotations | supported | names, flatten, discriminators, base64, hex | tests/json-parity-test.cpp |
 | Empty =$Json= names and repeated JSON keys | supported | an empty name is the empty key; repeated keys fail encode and decode | tests/json-ann-test.cpp |
 | Printers on a malformed message | exception | the 2 text printers return the document without each pointer that fails to read and set =decode_err=. =capn_dyn_to_json= does the same after a traversal or nesting stop and a pointer of the wrong kind, and returns null for a pointer outside the message, a broken composite list tag and a cycle. C++ 1.6.1 =TextCodec= and =JsonCodec= throw on each. C has no exceptions, so the caller tests =decode_err= | tests/json-parity-test.cpp (=JsonParity.MalformedPointerContract=) |
+| Float32 signaling NaN through =capn_dyn_set_bits= | exception | =capn_dyn_set_bits= stores the bits it is given, so =0x7f800001= and =0x7fbfffff= stay signaling. C++ 1.6.1 =DynamicStruct::Builder::set= passes a Float32 through =double=, which stores =0x7fc00001= and =0x7fffffff=. The generated setters keep the bits in both | tests/json-parity-test.cpp (=JsonParity.SetBitsKeepsFloat32SignalingNan=) |
 
 * Untrusted input
 

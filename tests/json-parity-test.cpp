@@ -1450,6 +1450,22 @@ TEST(JsonParity, MalformedPointerContract) {
   capn_free(&c);
 }
 
+// capn_dyn_set_bits stores the bits it is given. Cap'n Proto C++ 1.6.1
+// DynamicStruct::Builder::set passes a Float32 through double, which sets
+// the quiet bit: 0x7f800001 is stored as 0x7fc00001 and 0x7fbfffff as
+// 0x7fffffff.
+TEST(JsonParity, SetBitsKeepsFloat32SignalingNan) {
+  struct capn c;
+  capn_ptr st;
+  const struct capn_dyn_field *f32 = need(&Defaults_dyn, "f32");
+  for (uint64_t bits : {0x7f800001ull, 0x7fbfffffull}) {
+    ASSERT_EQ(0, decode(&Defaults_dyn, "{}", &c, &st)) << err.message;
+    ASSERT_EQ(0, capn_dyn_set_bits(st, f32, bits));
+    EXPECT_EQ(bits, capn_dyn_get_bits(st, f32));
+    capn_free(&c);
+  }
+}
+
 // A quoted JSON integer is read as kj parseAs<int64_t> or parseAs<uint64_t>
 // reads it: strtoll or strtoull over the whole string, so leading white
 // space and a plus sign are accepted and trailing bytes are not. Each row
