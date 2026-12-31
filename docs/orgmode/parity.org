@@ -95,10 +95,10 @@ See https://capnproto.org/rpc.html.
 =capn_dyn_to_text= follows =capnp decode --short=.
 =capn_dyn_to_json= follows =capnp convert binary:json=.
 A =Node= chain stores =n= as =Node= and =v= as =Int32=, written =(n = (v = 1))=.
-=capn_dyn_from_text= accepts a chain of 63 links and rejects a chain of 64 links.
-Cap'n Proto C++ 1.4.0 accepts a chain of 70 links.
-Cap'n Proto C++ 1.6.1 rejects a chain of 63 links.
-The 63-link text message matches the Cap'n Proto C++ 1.4.0 bytes.
+=capn_dyn_from_text= accepts a chain of 62 links and rejects a chain of 63 links, as Cap'n Proto C++ 1.6.1 does.
+Cap'n Proto C++ 1.6.1 counts a bracket one level and each token inside it one more, and refuses past 64.
+So 64 brackets parse only when the innermost is empty.
+Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain of 64 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.
 A text chain of 62 links matches the bytes from both of those releases.

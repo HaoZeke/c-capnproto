@@ -4706,12 +4706,36 @@ static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
 	return n;
 }
 
+/* In text a bracket counts one level and each token inside it one more,
+ * as in the C++ schema lexer: 64 brackets parse only when the innermost
+ * is empty. */
 #define MAX_DEPTH 64
+
+/* 1 when only white space, commas and comments come between pos and
+ * the next ']' or ')'. A text bracket at depth 64 must hold nothing else. */
+static int text_body_empty(const struct pctx *c, size_t pos)
+{
+	while (pos < c->len) {
+		char ch = c->p[pos];
+		if (ch == ']' || ch == ')')
+			return 1;
+		if (ch == '#') {
+			while (pos < c->len && c->p[pos] != '\n')
+				pos++;
+			continue;
+		}
+		if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ',')
+			return 0;
+		pos++;
+	}
+	return 0;
+}
 
 /* Count a list and record the byte after '['.
  * Returns -1 on a trailing comma or a comma before any value.
  * A close at the wrong depth returns -1.
  * A depth above 64 returns -1.
+ * In text a token inside a bracket at depth 64 returns -1.
  * The end of the input returns -1.
  * On those returns the caller builds one tree.
  * A depth above 64 is an error there too.
@@ -4727,6 +4751,8 @@ static int list_span(struct pctx *c, int text, int *count, size_t *body)
 	base = c->depth;
 	c->pos++;
 	*body = c->pos;
+	if (text && base == MAX_DEPTH && !text_body_empty(c, c->pos))
+		goto fail;
 	while (c->pos < c->len) {
 		unsigned char ch = (unsigned char) c->p[c->pos];
 
@@ -4792,6 +4818,8 @@ static int list_span(struct pctx *c, int text, int *count, size_t *body)
 			if (++c->depth > MAX_DEPTH)
 				goto fail;
 			c->pos++;
+			if (text && c->depth == MAX_DEPTH && !text_body_empty(c, c->pos))
+				goto fail;
 			continue;
 		}
 		if (ch == ']' || ch == '}' || (text && ch == ')')) {
@@ -5096,6 +5124,10 @@ static struct vnode *parse_text(struct pctx *c)
 	}
 	start = (int) c->pos;
 	ch = c->p[c->pos];
+	if (c->depth >= MAX_DEPTH) {
+		perr(c, start, "value nests too deeply");
+		return NULL;
+	}
 	if (ch == '(') {
 		if (++c->depth > MAX_DEPTH) {
 			perr(c, start, "value nests too deeply");
@@ -5114,6 +5146,10 @@ static struct vnode *parse_text(struct pctx *c)
 				c->pos++;
 				c->depth--;
 				return n;
+			}
+			if (c->depth >= MAX_DEPTH) {
+				perr(c, (int) c->pos, "value nests too deeply");
+				return NULL;
 			}
 			ks = c->pos;
 			while (c->pos < c->len && is_ident_char(c->p[c->pos]))

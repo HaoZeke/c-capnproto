@@ -13,6 +13,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `CITATION.cff`, `codemeta.json` and the citation BibTeX entries record the concept DOI 10.5281/zenodo.25823088.
 - `CITATION.cff` also carries that DOI in the top-level `doi` field, which GitHub's "Cite this repository" reads.
 
+### Fixed
+
+- `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
+- 64 brackets still parse when the innermost is empty, so a chain of 62 `(n = ...)` links around `(v = 1)` parses and a chain of 63 fails.
+- JSON nesting is unchanged.
+
 ## [0.5.1] - 2026-12-31
 
 ### Added

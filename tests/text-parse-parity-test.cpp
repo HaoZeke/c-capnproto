@@ -533,3 +533,62 @@ TEST(TextParse, NamedNumberRejectsStringAndBinary) {
 	ASSERT_EQ(1, capn_len(lst));
 	EXPECT_EQ(10, capn_get32(lst, 0));
 }
+
+/* C++ 1.6.1 counts a bracket one level and each token inside it one
+ * more, and refuses past 64. Expectations come from capnp convert
+ * text:binary on struct N { n @0 :N; v @1 :UInt8; l @2 :List(L);
+ * b @3 :List(UInt8); } and struct L { l @0 :List(L); n @1 :N; }. */
+TEST(TextParse, NestingDepthMatchesLexer) {
+	static struct capn_dyn_struct n_st, l_st;
+	static struct capn_dyn_field nf[4], lf[2];
+	struct capn_dyn_type tn = scalar(CAPN_DYN_STRUCT), tl = scalar(CAPN_DYN_STRUCT);
+	static struct capn_dyn_type tl_el, tu8;
+	struct capn_dyn_type tll = scalar(CAPN_DYN_LIST), tlu8 = scalar(CAPN_DYN_LIST);
+	tn.st = &n_st;
+	tl.st = &l_st;
+	tl_el = tl;
+	tu8 = scalar(CAPN_DYN_UINT8);
+	tll.elem = &tl_el;
+	tlu8.elem = &tu8;
+	set_field(&nf[0], "n", tn, 0);
+	set_field(&nf[1], "v", tu8, 0);
+	set_field(&nf[2], "l", tll, 1);
+	set_field(&nf[3], "b", tlu8, 2);
+	set_field(&lf[0], "l", tll, 0);
+	set_field(&lf[1], "n", tn, 1);
+	set_struct(&n_st, "N", 1, 3, 4, nf);
+	set_struct(&l_st, "L", 0, 2, 2, lf);
+
+	struct Row {
+		bool struct_wrap;
+		int wraps;
+		const char *inner;
+		int rc;
+	};
+	const Row rows[] = {
+	    {true, 63, "()", 0},
+	    {true, 63, "( )", 0},
+	    {true, 62, "(v=1)", 0},
+	    {true, 63, "(v=1)", -1},
+	    {true, 64, "()", -1},
+	    {true, 62, "(b=[])", 0},
+	    {true, 62, "(b=[1])", -1},
+	    {true, 61, "(b=[1, 2])", 0},
+	    {true, 61, "(l=[()])", 0},
+	    {true, 62, "(l=[()])", -1},
+	    {false, 31, "(n=())", 0},
+	    {false, 31, "(l=[])", 0},
+	    {false, 31, "(l=[()])", -1},
+	    {false, 31, "(n=(v=1))", -1},
+	    {false, 32, "()", -1},
+	};
+	for (const Row &r : rows) {
+		std::string in = r.inner;
+		for (int i = 0; i < r.wraps; i++)
+			in = (r.struct_wrap ? "(n=" : "(l=[") + in + (r.struct_wrap ? ")" : "])");
+		Session sess;
+		capn_ptr st;
+		EXPECT_EQ(r.rc, sess.text(&n_st, in.c_str(), &st, nullptr))
+		    << r.wraps << " wraps of " << r.inner;
+	}
+}
