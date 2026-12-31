@@ -6493,6 +6493,10 @@ static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct 
 		/* An unknown tag string is ignored and the union is left alone. */
 		if (mem == NULL)
 			return 0;
+		/* Cap'n Proto C++ 1.6.1 inserts the union into a set that refuses a
+		 * second entry, so a second known tag for one union fails. */
+		if (union_seen_has(b, union_disc_ptr(cur, curs)))
+			return berr(b, val, "discriminator for one union given twice");
 		/* clear() selects the member and drops a value already written. */
 		if (capn_dyn_set_which(curs, cur, mem) != 0)
 			return berr(b, val, "cannot select %s", mem->name);

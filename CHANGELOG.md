@@ -93,6 +93,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_dyn_from_text` rejects an empty data literal such as `0x""` or `0x" "` and the uppercase prefix `0X"..."`, as Cap'n Proto C++ 1.6.1 does.
 - White space between hex pairs in a data literal may be form feed, carriage return or vertical tab as well as space, tab and newline.
 - `capn_dyn_from_json` stores empty data for `null`, a bool or a number in a `$Json.base64` or `$Json.hex` field instead of failing, as a Cap'n Proto C++ 1.6.1 release build does.
+- `capn_dyn_from_json` rejects an object that gives 2 known discriminators for the same union, as Cap'n Proto C++ 1.6.1 does, where the last one used to win.
 
 ## [0.5.1] - 2026-12-31
 

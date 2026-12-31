@@ -1009,6 +1009,8 @@ JSON field names and flatten follow the annotation ids of
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
 A =$Json.base64= or =$Json.hex= field takes =null=, =true=, =false= or a number as empty data, as a Cap'n Proto C++ 1.6.1 release build does.
 An array or an object for such a field fails.
+A discriminator selects its union member wherever it sits in the object, and an unknown discriminator string leaves the union alone.
+A second known discriminator for the same union fails, as Cap'n Proto C++ 1.6.1 does.
 =tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.6.1.
 The JSON codec source is the same in 1.4.0 and 1.6.1.
 

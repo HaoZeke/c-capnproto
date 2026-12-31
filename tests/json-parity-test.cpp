@@ -1249,3 +1249,37 @@ TEST(JsonParity, Base64AndHexTakeScalarsAsEmptyData) {
     }
   }
 }
+
+// Cap'n Proto C++ 1.6.1 records each union whose tag it applied in a set
+// that refuses a second insert, so a second known tag for the same union
+// fails. An unknown tag is not recorded. Accept and reject come from
+// C++ 1.6.1 JsonCodec with handleByAnnotation.
+TEST(JsonParity, SecondDiscriminatorFails) {
+  struct Row {
+    const struct capn_dyn_struct *s;
+    const char *json;
+    int fails;
+  };
+  const Row rows[] = {
+      {&Doc_dyn, "{\"kind\":\"n\",\"n\":4,\"kind\":\"t\"}", 1},
+      {&Doc_dyn, "{\"kind\":\"n\",\"kind\":\"n\"}", 1},
+      {&Doc_dyn, "{\"kind\":\"n\",\"kind\":\"v\",\"n\":3}", 1},
+      {&Doc_dyn, "{\"kind\":\"n\",\"n\":3,\"kind\":\"zzz\"}", 0},
+      {&Doc_dyn, "{\"kind\":\"zzz\",\"kind\":\"n\",\"n\":3}", 0},
+      {&Doc_dyn, "{\"kind\":\"n\",\"tagged\":\"left\",\"payload\":\"x\"}", 0},
+      {&Doc_dyn, "{\"tagged\":\"left\",\"tagged\":\"right_n\",\"payload\":3}", 1},
+      {&BoxU_dyn, "{\"kind\":\"left\",\"kind\":\"right\",\"payload\":3}", 1},
+      {&BoxU_dyn, "{\"kind\":\"right\",\"payload\":3}", 0},
+      {&NamedVal_dyn, "{\"kind\":\"t\",\"payload\":\"a\",\"kind\":\"t\"}", 1},
+  };
+  for (const Row &r : rows) {
+    struct capn c;
+    capn_ptr st;
+    int rc = decode(r.s, r.json, &c, &st);
+    if (r.fails)
+      EXPECT_NE(0, rc) << r.json;
+    else
+      EXPECT_EQ(0, rc) << r.json << " " << err.message;
+    capn_free(&c);
+  }
+}

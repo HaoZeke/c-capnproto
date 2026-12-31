@@ -110,6 +110,7 @@ Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
 =capn_dyn_to_text_pretty= indents a deep value by 2 spaces per level past column 80, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_from_text= rejects =0x""=, =0x" "= and =0X"AB"= as the Cap'n Proto C++ 1.6.1 lexer does.
 =capn_dyn_from_json= stores empty data for =null=, a bool or a number in a =$Json.base64= or =$Json.hex= field, as a Cap'n Proto C++ 1.6.1 release build does.
+=capn_dyn_from_json= rejects a second known discriminator for one union, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain of 64 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.
 A text chain of 62 links matches the bytes from both of those releases.
