@@ -2464,6 +2464,64 @@ TEST(WireParity, TwoCopiesOfOneSourceAreSeparate) {
 	capn_free(&dst);
 }
 
+/* Copies the root struct of frame into a new builder root. *out gets
+ * every word of the builder, segment after segment. */
+static int copy_root_words(const std::vector<uint8_t> &frame,
+			   std::vector<uint64_t> *out) {
+	struct capn src, dst;
+	struct capn_segment *g;
+	int rc;
+	if (capn_init_mem(&src, frame.data(), frame.size(), 0) != 0)
+		return -2;
+	capn_init_malloc(&dst);
+	rc = capn_setp(capn_root(&dst), 0, capn_getp(capn_root(&src), 0, 1));
+	out->clear();
+	for (g = dst.seglist; g; g = g->next)
+		for (size_t i = 0; i < (size_t) g->len / 8; i++) {
+			uint64_t v = 0;
+			for (int k = 7; k >= 0; k--)
+				v = (v << 8) | (uint8_t) g->data[8 * i + k];
+			out->push_back(v);
+		}
+	capn_free(&src);
+	capn_free(&dst);
+	return rc;
+}
+
+/* S(0 data, 1 ptr) -> List(E)[1], E(1 data, 1 ptr), E.ptr -> next list. */
+static std::vector<uint64_t> data_comp_chain(int depth) {
+	std::vector<uint64_t> w{CP_SP(0, 0, 1), CP_LP(0, 7, 2)};
+	for (int i = 0; i < depth; i++) {
+		w.push_back(CP_SP(1, 1, 1));
+		w.push_back(0x300u + (uint64_t) i);
+		w.push_back(i + 1 < depth ? CP_LP(0, 7, 2) : 0);
+	}
+	return w;
+}
+
+TEST(WireParity, CopyDepthOfADataCompositeChainMatchesTheNestingLimit) {
+	/* C++ 1.6.1 setRoot copies 63 of these lists unchanged. At 64 it
+	 * throws and keeps the 63-list prefix with a null last pointer. */
+	std::vector<uint64_t> c63 = data_comp_chain(63);
+	std::vector<uint64_t> got;
+	std::vector<uint8_t> f63 = one_segment(c63);
+	std::vector<uint8_t> f64 = one_segment(data_comp_chain(64));
+	std::vector<uint8_t> buf(f64.size() + 64);
+	struct capn src;
+
+	EXPECT_EQ(0, copy_root_words(f63, &got));
+	EXPECT_EQ(c63, got);
+	EXPECT_EQ(-1, copy_root_words(f64, &got));
+	EXPECT_EQ(c63, got);
+
+	ASSERT_EQ(0, capn_init_mem(&src, f63.data(), f63.size(), 0));
+	EXPECT_EQ((int64_t) (8 * c63.size()), capn_write_flat(&src, buf.data(), buf.size()));
+	capn_free(&src);
+	ASSERT_EQ(0, capn_init_mem(&src, f64.data(), f64.size(), 0));
+	EXPECT_LT(capn_write_flat(&src, buf.data(), buf.size()), (int64_t) 0);
+	capn_free(&src);
+}
+
 struct copy_job {
 	std::vector<uint8_t> frame;
 	int rc;
@@ -2485,11 +2543,13 @@ static void *copy_job_run(void *p) {
 
 TEST(WireParity, DeepCopyRunsOnA64KiBStack) {
 	/* Reader nesting limit 30000. C++ 1.6.1 copies a chain of 20000
-	 * structs and refuses a struct whose pointer is itself. Its
-	 * copy recurses and needs more than 8 MiB of stack for that. */
-	copy_job jobs[2];
+	 * structs and a chain of 20000 composite lists, and refuses a
+	 * struct whose pointer is itself. Its copy recurses and needs
+	 * more than 8 MiB of stack for that. */
+	copy_job jobs[3];
 	jobs[0].frame = framed_struct_chain(20000);
 	jobs[1].frame = one_segment({CP_SP(0, 0, 1), CP_SP(-1, 0, 1)});
+	jobs[2].frame = one_segment(data_comp_chain(20000));
 	for (copy_job &j : jobs) {
 		pthread_attr_t at;
 		pthread_t th;
@@ -2504,4 +2564,5 @@ TEST(WireParity, DeepCopyRunsOnA64KiBStack) {
 	}
 	EXPECT_EQ(0, jobs[0].rc);
 	EXPECT_EQ(-1, jobs[1].rc);
+	EXPECT_EQ(0, jobs[2].rc);
 }

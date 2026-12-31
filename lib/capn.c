@@ -1742,7 +1742,26 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 	case CAPN_LIST:
 		if (!t->len) {
 			/* empty list - nothing to copy */
-		} else if (t->ptrs && t->datasz) {
+		} else if (t->ptrs) {
+			/* One stack level walks every pointer of the list. The
+			 * data sections are copied first, and the walk steps
+			 * over one between 2 elements. */
+			size_t nptr, stride = (size_t) t->datasz + 8u * t->ptrs;
+			int i;
+			if (t->len < 0 ||
+			    !mul_size((size_t) t->len, (size_t) t->ptrs, &nptr) ||
+			    nptr > (size_t) INT_MAX)
+				return -1;
+			if (t->datasz) {
+				for (i = 0; i < t->len; i++)
+					memcpy(t->data + (size_t) i * stride,
+					       f->data + (size_t) i * stride,
+					       t->datasz);
+				t->data += t->datasz;
+				f->data += f->datasz;
+			}
+			t->type = CAPN_PTR_LIST;
+			t->len = (int) nptr;
 			(*dep)++;
 		} else if (t->datasz) {
 			size_t nbytes, tr, fr;
@@ -1757,15 +1776,6 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 				nbytes = fr;
 			if (nbytes && t->data && f->data)
 				memcpy(t->data, f->data, nbytes);
-		} else if (t->ptrs) {
-			size_t nptr;
-			if (t->len < 0 ||
-			    !mul_size((size_t) t->len, (size_t) t->ptrs, &nptr) ||
-			    nptr > (size_t) INT_MAX)
-				return -1;
-			t->type = CAPN_PTR_LIST;
-			t->len = (int) nptr;
-			(*dep)++;
 		}
 		goto copy_done;
 
@@ -3195,44 +3205,33 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			continue;
 		}
 
-		if (tc->type == CAPN_LIST) {
-			*fn = capn_getp(*fc, 0, 1);
-			*tn = capn_getp(*tc, 0, 1);
-			/* The element struct is still this list's level.
-			 * Following its pointer is the next level. */
+		if (fc->type == CAPN_STRUCT && !fc->ptrs)
+			memset(fn, 0, sizeof(*fn));
+		else {
+			*fn = read_ptr(fc->seg, fc->data, -1);
+			if (!fn->type && fc->seg && fc->seg->capn &&
+			    fc->seg->capn->decode_err)
+				goto done;
 			if (fc->nesting_valid) {
 				fn->nesting_valid = 1;
-				fn->nesting = fc->nesting;
+				fn->nesting = fc->nesting - 1;
 			}
-
-			copy_list_member(tn, fn, &dep);
-
-			fc->data += fc->datasz + 8*fc->ptrs;
-			tc->data += tc->datasz + 8*tc->ptrs;
-			tc->len--;
-
-		} else { /* CAPN_PTR_LIST */
-			if (fc->type == CAPN_STRUCT && !fc->ptrs)
-				memset(fn, 0, sizeof(*fn));
-			else {
-				*fn = read_ptr(fc->seg, fc->data, -1);
-				if (!fn->type && fc->seg && fc->seg->capn &&
-				    fc->seg->capn->decode_err)
-					goto done;
-				if (fc->nesting_valid) {
-					fn->nesting_valid = 1;
-					fn->nesting = fc->nesting - 1;
-				}
-				if (fc->type == CAPN_STRUCT)
-					fc->ptrs--;
-				fc->data += 8;
-			}
-			if (!fn->type)
-				memset(tc->data, 0, 8);
-			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, 0))
-				goto done;
-			tc->data += 8;
-			tc->len--;
+			if (fc->type == CAPN_STRUCT)
+				fc->ptrs--;
+			fc->data += 8;
+		}
+		if (!fn->type)
+			memset(tc->data, 0, 8);
+		else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, 0))
+			goto done;
+		tc->data += 8;
+		tc->len--;
+		/* A composite list counts down the pointers of one element
+		 * in ptrs, then steps over the next element's data. */
+		if (fc->type == CAPN_LIST && tc->len && --fc->ptrs == 0) {
+			fc->ptrs = tc->ptrs;
+			fc->data += fc->datasz;
+			tc->data += tc->datasz;
 		}
 	}
 

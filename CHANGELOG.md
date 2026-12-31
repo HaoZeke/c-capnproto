@@ -42,6 +42,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Before, an overlapping pointer returned -1.
 - A shared graph is read once per pointer and charged to the source traversal budget.
 - A chain of 23 structs whose 2 pointers both name the next struct spends that budget and returns -1, as in C++ 1.6.1.
+- A chain of composite lists whose elements have data and pointers now copies 63 levels and returns -1 at 64, as in C++ 1.6.1.
+- Before, each such list used 2 copy stack entries, so the copy stopped after 32.
 - A copy no longer allocates copy-tree nodes, and `capn_reset_copy` has nothing left to free.
 - A nonzero `dup_copy` now only makes a copy refuse a capability.
 - The 4 tracking fields after `dup_copy` are unused and stay for layout.
