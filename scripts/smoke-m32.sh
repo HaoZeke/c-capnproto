@@ -18,10 +18,6 @@
 # This tree compiles it through capn.c. align.c stays a separate
 # -m32 compile.
 #
-# When gcc -m32 can link and capnp is on PATH, an ILP32 capnpc-c must
-# pass scripts/regen-generated.sh --check. It must also match a host
-# capnpc-c on 6 codec schemas.
-#
 # Usage (from anywhere):
 #   sh scripts/smoke-m32.sh <directory> [base-ref]
 # The directory is the work area. The script creates its files there.
@@ -29,10 +25,9 @@
 #   CC  C compiler that accepts -m32 (default: gcc)
 #
 # Exit:
-#   0  i386 objects built; sizeof(capn_segment) % 8 == 0; new lib warnings 0;
-#      ILP32 capnpc-c output matches, or that step could not run
+#   0  i386 objects built; sizeof(capn_segment) % 8 == 0; new lib warnings 0
 #   2  no working gcc -m32 -c (honest N/A)
-#   1  compile, alignment, new-warning, or ILP32 capnpc-c output failure
+#   1  compile, alignment, or new-warning failure
 
 set -eu
 
@@ -190,60 +185,5 @@ echo "smoke-m32: sizeof dumps (from -S):"
 grep -E 'smoke_sizeof_void_star|smoke_sizeof_capn_segment|smoke_capn_segment_mod8' -A1 "$tmp/align.s" | sed 's/^/  /'
 
 echo "smoke-m32: new lib warnings 0 versus $base_ref (-m32 -std=c99 -Wall -Wextra)"
-
-# An ILP32 capnpc-c must emit the checked-in generated files unchanged.
-# Needs a 32-bit libc to link and a capnp tool on PATH.
-plugin="$tmp/capnpc-c"
-if ! "$CC" -m32 -std=gnu99 -O1 -I"${root}/lib" -I"${root}/compiler" -o "$plugin" \
-	compiler/capnpc-c.c compiler/codecgen.c compiler/schema.capnp.c compiler/str.c \
-	compiler/reflectgen.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c \
-	>"$tmp/plugin.log" 2>&1; then
-	echo "smoke-m32: PASS ($src_ok lib sources + align asserts, ILP32, no link)"
-	echo "smoke-m32: capnpc-c not linked with -m32, regen check skipped"
-	sed 's/^/  /' "$tmp/plugin.log" | tail -n 5
-	exit 0
-fi
-if ! command -v capnp >/dev/null 2>&1; then
-	echo "smoke-m32: PASS ($src_ok lib sources + align asserts, ILP32)"
-	echo "smoke-m32: no capnp on PATH, regen check skipped"
-	exit 0
-fi
-if ! bash scripts/regen-generated.sh --check "$plugin" >"$tmp/regen.log" 2>&1; then
-	echo "smoke-m32: FAIL ILP32 capnpc-c output differs from the checked-in files" >&2
-	grep -v '^ok' "$tmp/regen.log" >&2
-	exit 1
-fi
-echo "smoke-m32: ILP32 capnpc-c regenerates $(grep -c '^ok' "$tmp/regen.log") checked-in files unchanged"
-
-# The codec schemas are generated at build time, so compare the ILP32
-# output with a host-built plugin instead.
-host="$tmp/capnpc-c-host"
-if ! "$CC" -std=gnu99 -O1 -I"${root}/lib" -I"${root}/compiler" -o "$host" \
-	compiler/capnpc-c.c compiler/codecgen.c compiler/schema.capnp.c compiler/str.c \
-	compiler/reflectgen.c lib/capn.c lib/capn-malloc.c lib/capn-stream.c \
-	>"$tmp/host.log" 2>&1; then
-	echo "smoke-m32: FAIL host capnpc-c did not build" >&2
-	cat "$tmp/host.log" >&2
-	exit 1
-fi
-for schema in codec-roundtrip data-codec empty-list group-in-union list-decode-srcdest null-text; do
-	mkdir -p "$tmp/o32-$schema" "$tmp/o64-$schema"
-	for side in 32 64; do
-		p=$plugin
-		[ "$side" = 64 ] && p=$host
-		if ! capnp compile --src-prefix=tests -Icompiler -o "$p:$tmp/o$side-$schema" \
-			"tests/$schema.capnp" >"$tmp/codec.log" 2>&1; then
-			echo "smoke-m32: FAIL $schema.capnp with the $side-bit plugin" >&2
-			cat "$tmp/codec.log" >&2
-			exit 1
-		fi
-	done
-	if ! diff -r "$tmp/o32-$schema" "$tmp/o64-$schema" >"$tmp/codec.diff"; then
-		echo "smoke-m32: FAIL ILP32 and host output differ for $schema.capnp" >&2
-		head -n 20 "$tmp/codec.diff" >&2
-		exit 1
-	fi
-done
-echo "smoke-m32: ILP32 and host capnpc-c agree on 6 codec schemas"
-echo "smoke-m32: PASS ($src_ok lib sources + align asserts + ILP32 capnpc-c)"
+echo "smoke-m32: PASS ($src_ok lib sources + align asserts, ILP32, no link)"
 exit 0

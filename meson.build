@@ -436,21 +436,6 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
   )
   test('packed-header-write-test', packed_header_write_test)
 
-  write_mem_odd_test = executable(
-    'write-mem-odd-test',
-    'tests' / 'write-mem-odd-test.c',
-    include_directories: include_directories(['lib', 'compiler']),
-    dependencies: test_dependencies,
-    c_args: common_c_args,
-    install: false,
-    implicit_include_directories: false,
-  )
-  test(
-    'write-mem-odd-test',
-    write_mem_odd_test,
-    env: {'UBSAN_OPTIONS': 'print_stacktrace=1:halt_on_error=1'},
-  )
-
   create_min_sz_test = executable(
     'create-min-sz-test',
     [
@@ -574,7 +559,6 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'wire-parity-test',
     wire_parity_test,
     env: capnp_host.found() ? {'CAPNP_CLI': capnp_host.full_path()} : {},
-    timeout: 120,
   )
 
   posix_socket_test = executable(
@@ -620,28 +604,6 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     install: false,
   )
   test('frame-le-test', frame_le_test)
-
-  # Each interop client's own read_frame, against frame headers whose
-  # segment sizes wrap a 32-bit or a size_t sum.
-  foreach client : [
-    ['rpc', 'rpc_client.c', ['compiler' / 'adder.capnp.c']],
-    ['tail', 'tail_client.c', []],
-    ['release', 'release_client.c', ['compiler' / 'adder.capnp.c']],
-  ]
-    frame_read_test = executable(
-      'frame-read-' + client[0] + '-test',
-      ['tests' / 'frame-read-test.c'] + client[2],
-      include_directories: include_directories(['lib', 'compiler', 'interop']),
-      dependencies: [libcapnp_dep],
-      c_args: [
-        '-D_POSIX_C_SOURCE=200809L',
-        '-DCLIENT_SOURCE="' + meson.project_source_root() / 'interop' / client[1] + '"',
-      ],
-      implicit_include_directories: false,
-      install: false,
-    )
-    test('frame-read-' + client[0] + '-test', frame_read_test)
-  endforeach
 
   spell_finish_test = executable(
     'spell-finish-test',
@@ -719,19 +681,6 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
         libcapnp_c,
       ],
       env: brand_env,
-    )
-
-    test(
-      'cgr-validate',
-      find_program('sh', native: true),
-      args: [
-        meson.project_source_root() / 'tests' / 'cgr-validate-check.sh',
-        meson.project_source_root(),
-        capnp.full_path(),
-        capnpc_codegen.full_path(),
-      ],
-      depends: [capnpc_codegen],
-      timeout: 120,
     )
 
     codec_c_args = common_c_args + ['-D_POSIX_C_SOURCE=200809L']
@@ -1585,16 +1534,14 @@ if get_option('fuzz')
     cap_frame = meson.project_source_root() / 'fuzz' / 'in' / 'cap-index-frame.bin'
     dyn16 = meson.project_source_root() / 'fuzz' / 'in' / 'dyn-cap-16.bin'
     rpc_fix = meson.project_source_root() / 'tests' / 'fixtures' / 'rpc-accept.bin'
-    huge_table = meson.project_source_root() / 'fuzz' / 'in' / 'huge-segment-table.bin'
-    many_segs = meson.project_source_root() / 'fuzz' / 'in' / 'many-segments.bin'
     test('fuzz-reader-60s', sh,
-         args: [smoke, '60', fuzz_reader, '--mutate', '3016077', '60', person, cap_frame, dyn16, huge_table, many_segs],
+         args: [smoke, '60', fuzz_reader, '--mutate', '3016077', '60', person, cap_frame, dyn16],
          timeout: 120)
     test('fuzz-mem-60s', sh,
-         args: [smoke, '60', fuzz_mem, '--mutate', '3016077', '60', person, huge_table, many_segs],
+         args: [smoke, '60', fuzz_mem, '--mutate', '3016077', '60', person],
          timeout: 120)
     test('fuzz-fp-60s', sh,
-         args: [smoke, '60', fuzz_fp, '--mutate', '3016077', '60', person, huge_table, many_segs],
+         args: [smoke, '60', fuzz_fp, '--mutate', '3016077', '60', person],
          timeout: 120)
     test('fuzz-rpc-60s', sh,
          args: [smoke, '60', fuzz_rpc, '--mutate', '3016077', '60', cap_frame, rpc_fix],

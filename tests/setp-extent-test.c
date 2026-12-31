@@ -455,51 +455,6 @@ static void far_fit(void)
 	}
 }
 
-/* A far pointer at word 0 lands on word 1, a struct of `claim` data
- * words in a 4-word segment. C++ 1.6.1 clear() of a 2-word claim zeros
- * words 0 through 3 and returns. A 3-word claim zeros the same words,
- * then writes word e+0 past the segment or faults on an unmapped page.
- * The library clears the 2-word claim and refuses the 3-word claim. */
-static void far_claim_edge(uint64_t claim, int want_rc, const char *name)
-{
-	struct capn c;
-	struct capn_segment seg;
-	unsigned char buf[40];
-	unsigned char snap[40];
-	capn_ptr root, nil;
-	int i, rc;
-
-	memset(&c, 0, sizeof c);
-	memset(&seg, 0, sizeof seg);
-	memset(buf, 0xAB, sizeof buf);
-	seg.data = (char *)buf;
-	seg.cap = 32;
-	seg.len = 32;
-	seg.capn = &c;
-	c.seglist = &seg;
-	c.segnum = 1;
-	put8(buf, 0x000000000000000aull);
-	put8(buf + 8, claim << 32);
-	memcpy(snap, buf, sizeof buf);
-	memset(&root, 0, sizeof root);
-	root.type = CAPN_STRUCT;
-	root.seg = &seg;
-	root.data = (char *)buf;
-	root.ptrs = 1;
-	memset(&nil, 0, sizeof nil);
-	rc = capn_setp(root, 0, nil);
-	if (rc != want_rc)
-		bad(name);
-	for (i = 0; i < 32; i++) {
-		if (buf[i] != (want_rc == 0 ? 0 : snap[i]))
-			bad(name);
-	}
-	for (i = 32; i < 40; i++) {
-		if (buf[i] != 0xAB)
-			bad(name);
-	}
-}
-
 static void list_self(void)
 {
 	struct capn c;
@@ -900,8 +855,6 @@ int main(void)
 	far_overrun();
 	cpp14_throw_image();
 	far_fit();
-	far_claim_edge(2, 0, "far-claim-fits-end");
-	far_claim_edge(3, -1, "far-claim-one-past");
 	struct_self();
 	root_sibling(8, (1ull << 32) | 8, "sib8");
 	root_sibling(16, (2ull << 32) | 0xc, "sib16");

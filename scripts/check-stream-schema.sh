@@ -1,6 +1,6 @@
 #!/bin/sh
 # The streaming return type imports /capnp/stream.capnp. That file has to
-# be present in the capnproto 1.6.1 layout under our schema include root,
+# be present in the capnproto 1.4.0 layout under our schema include root,
 # and the CI jobs that compile those schemas have to install that release.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -12,14 +12,14 @@ if [ ! -f "$schema" ]; then
 	exit 1
 fi
 if ! grep -q '@0x86c366a91393f3f8;' "$schema"; then
-	echo "stream schema is not the capnproto 1.6.1 definition" >&2
+	echo "stream schema is not the capnproto 1.4.0 definition" >&2
 	exit 1
 fi
 
 awk '
 function check(j, text) {
-	if (index(text, "scripts/install-capnp.sh") == 0 || index(text, "install-capnp.sh 1.4.0") != 0) {
-		print "job " j " does not install Cap\047n Proto 1.6.1" > "/dev/stderr"
+	if (index(text, "scripts/install-capnp-140.sh") == 0) {
+		print "job " j " does not install Cap\047n Proto 1.4.0" > "/dev/stderr"
 		failed = 1
 		exit 1
 	}
@@ -57,7 +57,7 @@ END {
 	if (block != "")
 		check(block, blocktext)
 	if (!seen["meson"] || !seen["sanitizers"]) {
-		print "meson and sanitizer jobs must install Cap\047n Proto 1.6.1" > "/dev/stderr"
+		print "meson and sanitizer jobs must install Cap\047n Proto 1.4.0" > "/dev/stderr"
 		exit 1
 	}
 }

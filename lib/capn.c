@@ -215,13 +215,6 @@ static char *new_data(struct capn *c, size_t sz, struct capn_segment **ps) {
 			goto end;
 	}
 
-	/* A new segment takes the count as its id. 2^32 - 1 segments
-	 * leave no id, and the count would wrap to 0. */
-	if (c->segnum == UINT32_MAX) {
-		*ps = NULL;
-		return NULL;
-	}
-
 	if (sz > (size_t) INT_MAX) {
 		s = capn_using_malloc(c) ? capn_malloc_segment(sz) : NULL;
 	} else if (c->create) {
@@ -245,16 +238,7 @@ end:
 	return s->data + s->len - (size_t) sz;
 }
 
-/* load 0 finds only segments already linked and never calls lookup. */
-static struct capn_segment *lookup_segment_at(struct capn* c, struct capn_segment *s, uint32_t id,
-                                             int load);
-
 static struct capn_segment *lookup_segment(struct capn* c, struct capn_segment *s, uint32_t id) {
-	return lookup_segment_at(c, s, id, 1);
-}
-
-static struct capn_segment *lookup_segment_at(struct capn* c, struct capn_segment *s, uint32_t id,
-                                             int load) {
 	struct capn_tree **x;
 	struct capn_segment *y = NULL;
 
@@ -280,7 +264,7 @@ static struct capn_segment *lookup_segment_at(struct capn* c, struct capn_segmen
 		return NULL;
 	}
 
-	s = load && c->lookup ? c->lookup(c->user, id) : NULL;
+	s = c->lookup ? c->lookup(c->user, id) : NULL;
 	if (!s)
 		return NULL;
 
@@ -332,66 +316,7 @@ static int mul_size(size_t a, size_t b, size_t *out)
 	return 1;
 }
 
-/* Readers on several threads may share one session, as Cap'n Proto C++
- * readers share a ReadLimiter, so the budget moves with relaxed atomics. */
-#if !defined(__KERNEL__) && (defined(__GNUC__) || defined(__clang__))
-#define CAPN_ATOMIC_BUDGET 1
-#else
-#define CAPN_ATOMIC_BUDGET 0
-#endif
-
-/* For capn-dyn.c only, which a test build of capn.c may leave out. */
-#if defined(__GNUC__) || defined(__clang__)
-#define DYN_HELPER static __attribute__((unused))
-#else
-#define DYN_HELPER static
-#endif
-
-DYN_HELPER size_t traversal_load(const struct capn *c)
-{
-#if CAPN_ATOMIC_BUDGET
-	return __atomic_load_n(&c->traversal_used, __ATOMIC_RELAXED);
-#else
-	return c->traversal_used;
-#endif
-}
-
-static void decode_err_set(struct capn *c)
-{
-#if CAPN_ATOMIC_BUDGET
-	__atomic_store_n(&c->decode_err, 1, __ATOMIC_RELAXED);
-#else
-	c->decode_err = 1;
-#endif
-}
-
-#if defined(__GNUC__) || defined(__clang__)
-#define HOT_INLINE inline __attribute__((always_inline))
-#else
-#define HOT_INLINE
-#endif
-
-/* A meter takes the charges of one read in place of the session: it
- * has no limit, and the read links no new segment through lookup. */
-struct capn_meter {
-	size_t used;
-};
-
-static HOT_INLINE int charge_traversal(struct capn *c, size_t bytes, int len);
-
-static HOT_INLINE int charge_read(struct capn *c, struct capn_meter *m, size_t bytes, int len)
-{
-	size_t add = bytes;
-
-	if (m == NULL)
-		return charge_traversal(c, bytes, len);
-	if (add == 0 && len > 0 && !mul_size((size_t) len, 8, &add))
-		add = (size_t) -1;
-	m->used = add > (size_t) -1 - m->used ? (size_t) -1 : m->used + add;
-	return 0;
-}
-
-static HOT_INLINE int charge_traversal(struct capn *c, size_t bytes, int len)
+static int charge_traversal(struct capn *c, size_t bytes, int len)
 {
 	size_t add, limit, used;
 
@@ -408,21 +333,10 @@ static HOT_INLINE int charge_traversal(struct capn *c, size_t bytes, int len)
 		return 0;
 
 	limit = c->traversal_limit ? c->traversal_limit : CAPN_TRAVERSAL_DEFAULT;
-	if (add > limit)
-		return -1;
-#if CAPN_ATOMIC_BUDGET
-	/* As in C++ ReadLimiter::canRead, 2 readers may charge from the same
-	 * old value. The check before the store keeps it from underflowing. */
-	used = __atomic_load_n(&c->traversal_used, __ATOMIC_RELAXED);
-	if (used > limit - add)
-		return -1;
-	__atomic_store_n(&c->traversal_used, used + add, __ATOMIC_RELAXED);
-#else
 	used = c->traversal_used;
-	if (used > limit - add)
+	if (add > limit || used > limit - add)
 		return -1;
 	c->traversal_used = used + add;
-#endif
 	return 0;
 }
 
@@ -462,8 +376,7 @@ static int apply_offset(struct capn_segment *s, char **pd, uint64_t val)
 	return 1;
 }
 
-static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val,
-                              struct capn_meter *m) {
+static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val) {
 	uint64_t far, tag;
 	size_t off;
 	char *p;
@@ -476,7 +389,7 @@ static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val,
 	}
 
 	off = (size_t) (U32(val) >> 3) * 8;
-	seg = lookup_segment_at((*s)->capn, *s, U32(val >> 32), m == NULL);
+	seg = lookup_segment((*s)->capn, *s, U32(val >> 32));
 	/* A segment of zero words is not a segment C++ will return. */
 	if (!seg || seg->len == 0) {
 		*s = NULL;
@@ -489,7 +402,7 @@ static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val,
 		return 0;
 	}
 	/* C++ boundsCheck of a double-far landing pad charges both words. */
-	if (charge_read(seg->capn, m, 16, 0) != 0) {
+	if (charge_traversal(seg->capn, 16, 0) != 0) {
 		*s = NULL;
 		return 0;
 	}
@@ -505,7 +418,7 @@ static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val,
 		return 0;
 	}
 
-	seg = lookup_segment_at(seg->capn, seg, U32(far >> 32), m == NULL);
+	seg = lookup_segment(seg->capn, seg, U32(far >> 32));
 	/* A far into a zero-word segment is an error, not an empty object. */
 	if (!seg || seg->len == 0) {
 		*s = NULL;
@@ -545,8 +458,7 @@ static uint64_t lookup_double(struct capn_segment **s, char **d, uint64_t val,
 		| (U64(U32(tag) & 3u));
 }
 
-static uint64_t lookup_far(struct capn_segment **s, char **d, uint64_t val,
-                           struct capn_meter *m) {
+static uint64_t lookup_far(struct capn_segment **s, char **d, uint64_t val) {
 	size_t off;
 	struct capn_segment *seg;
 
@@ -557,7 +469,7 @@ static uint64_t lookup_far(struct capn_segment **s, char **d, uint64_t val,
 	}
 
 	off = (size_t) (U32(val) >> 3) * 8;
-	seg = lookup_segment_at((*s)->capn, *s, U32(val >> 32), m == NULL);
+	seg = lookup_segment((*s)->capn, *s, U32(val >> 32));
 	/* A zero-word segment is absent, the way C++ reports it. */
 	if (!seg || seg->len == 0) {
 		*s = NULL;
@@ -570,7 +482,7 @@ static uint64_t lookup_far(struct capn_segment **s, char **d, uint64_t val,
 		return 0;
 	}
 	/* C++ boundsCheck of a single-far landing pad charges that word. */
-	if (charge_read(seg->capn, m, 8, 0) != 0) {
+	if (charge_traversal(seg->capn, 8, 0) != 0) {
 		*s = NULL;
 		return 0;
 	}
@@ -583,9 +495,7 @@ static uint64_t lookup_far(struct capn_segment **s, char **d, uint64_t val,
  * rem<0 skips the nesting check (copy path).
  * err (OOB / budget / nesting / broken) sets decode_err. A wire-null
  * pointer word returns CAPN_NULL without taking this path. */
-/* read_ptr and read_ptr_at each get their own copy of this body, so the
- * plain read keeps no meter test and inlines the budget charge. */
-static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int rem, struct capn_meter *m) {
+static capn_ptr read_ptr(struct capn_segment *s, char *d, int rem) {
 	capn_ptr ret = {CAPN_NULL};
 	uint64_t val;
 	size_t nbytes = 0;
@@ -607,7 +517,7 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 	 * do not pay that pair. A single void list of 8388607 is one
 	 * word over the default limit. 8388606 still fits. */
 	if (s->id == 0 && d == s->data) {
-		if (charge_read(c, m, 16, 0) != 0)
+		if (charge_traversal(c, 16, 0) != 0)
 			goto err;
 		charged_root_word = 1;
 	}
@@ -622,7 +532,7 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 
 	switch (val&7) {
 	case FAR_PTR:
-		val = lookup_far(&s, &d, val, m);
+		val = lookup_far(&s, &d, val);
 		if (!s)
 			goto err;
 		from_far = 1;
@@ -630,7 +540,7 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 		ret.has_ptr_tag = (U32(val) >> 2) == 0;
 		break;
 	case DOUBLE_PTR:
-		val = lookup_double(&s, &d, val, m);
+		val = lookup_double(&s, &d, val);
 		if (!s)
 			goto err;
 		from_far = 1;
@@ -646,12 +556,9 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 	if ((val & 3) == OTHER_PTR) {
 		if ((U32(val) >> 2) != 0)
 			goto err;
-		if (!charged_root_word && charge_read(s->capn, m, 8, 0) != 0)
+		if (!charged_root_word && charge_traversal(s->capn, 8, 0) != 0)
 			goto err;
 		ret.type = CAPN_INTERFACE;
-		/* A capability has no object, so has_ptr_tag records that
-		 * its word was a far landing pad. */
-		ret.has_ptr_tag = from_far;
 		ret.len = 0;
 		ret.cap_idx = U32(val >> 32);
 		ret.seg = s;
@@ -798,14 +705,14 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 				size_t extra = words + 8;
 				if (extra < words)
 					goto err;
-				if (charge_read(s->capn, m, extra, 0) != 0)
+				if (charge_traversal(s->capn, extra, 0) != 0)
 					goto err;
 				nbytes = 0;
 			} else {
 				/* The pointer has moved past the tag, so the
 				 * body check stays `words` bytes. The tag is
 				 * still one word of the traversal budget. */
-				if (charge_read(s->capn, m, 8, 0) != 0)
+				if (charge_traversal(s->capn, 8, 0) != 0)
 					goto err;
 				nbytes = words;
 			}
@@ -823,7 +730,7 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 	if (!bounds_ok(s, d, nbytes))
 		goto err;
 
-	if (charge_read(s->capn, m, nbytes, ret.len) != 0)
+	if (charge_traversal(s->capn, nbytes, ret.len) != 0)
 		goto err;
 
 	ret.data = d;
@@ -835,17 +742,9 @@ static HOT_INLINE capn_ptr read_ptr_body(struct capn_segment *s, char *d, int re
 	return ret;
 err:
 	if (c)
-		decode_err_set(c);
+		c->decode_err = 1;
 	memset(&ret, 0, sizeof(ret));
 	return ret;
-}
-
-DYN_HELPER capn_ptr read_ptr_at(struct capn_segment *s, char *d, int rem, struct capn_meter *m) {
-	return read_ptr_body(s, d, rem, m);
-}
-
-static capn_ptr read_ptr(struct capn_segment *s, char *d, int rem) {
-	return read_ptr_body(s, d, rem, NULL);
 }
 
 /* First data word of a struct pointer, or NULL. minsz is bytes.
@@ -873,7 +772,7 @@ void capn_resolve(capn_ptr *p) {
 static void schema_mismatch(capn_ptr *p) {
 	capn_ptr null = {CAPN_NULL};
 	if (p->seg && p->seg->capn)
-		decode_err_set(p->seg->capn);
+		p->seg->capn->decode_err = 1;
 	null.seg = p->seg;
 	*p = null;
 }
@@ -885,13 +784,10 @@ void capn_resolve_struct(capn_ptr *p) {
 }
 
 /* layout.c++ WireHelpers::readCapabilityPointer. A null word is a
- * null capability. A struct or list in that slot is a schema mismatch,
- * and so is a far pointer: C++ reads only the word in the slot. */
+ * null capability. A struct or list in that slot is a schema mismatch. */
 void capn_resolve_interface(capn_ptr *p) {
 	capn_resolve(p);
-	if (p->type == CAPN_INTERFACE && p->has_ptr_tag)
-		schema_mismatch(p);
-	else if (p->type != CAPN_NULL && p->type != CAPN_INTERFACE)
+	if (p->type != CAPN_NULL && p->type != CAPN_INTERFACE)
 		schema_mismatch(p);
 }
 
@@ -1676,6 +1572,12 @@ static int write_ptr(struct capn_segment *s, char *d, capn_ptr p) {
 	}
 }
 
+struct copy {
+	struct capn_tree hdr;
+	struct capn_ptr to, from;
+	char *fbegin, *fend;
+};
+
 static capn_ptr new_clone(struct capn_segment *s, capn_ptr p) {
 	switch (p.type) {
 	case CAPN_STRUCT:
@@ -1696,6 +1598,15 @@ static capn_ptr new_clone(struct capn_segment *s, capn_ptr p) {
 	default:
 		return p;
 	}
+}
+
+static int is_ptr_equal(const struct capn_ptr *a, const struct capn_ptr *b) {
+	return a->data == b->data
+		&& a->type == b->type
+		&& a->len == b->len
+		&& a->datasz == b->datasz
+		&& a->ptrs == b->ptrs
+		&& a->cap_idx == b->cap_idx;
 }
 
 /* Bytes from data to the end of the segment allocation.
@@ -1771,20 +1682,173 @@ static int clamp_span(const capn_ptr *p, int off, int sz, size_t stride, int *ou
 	return 0;
 }
 
-static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int primed) {
+static int data_size(struct capn_ptr p) {
+	size_t n, stride;
+
+	switch (p.type) {
+	case CAPN_BIT_LIST:
+		n = bit_list_nbytes(&p);
+		break;
+	case CAPN_PTR_LIST:
+		if (p.len < 0 || !mul_size((size_t) p.len, 8, &n))
+			return 0;
+		break;
+	case CAPN_STRUCT:
+		if (!mul_size((size_t) p.ptrs, 8, &n) || n > (size_t) -1 - p.datasz)
+			return 0;
+		n += p.datasz;
+		break;
+	case CAPN_LIST:
+		if (p.len < 0 || !mul_size((size_t) p.ptrs, 8, &stride) ||
+		    stride > (size_t) -1 - p.datasz)
+			return 0;
+		stride += p.datasz;
+		if (!mul_size(stride, (size_t) p.len, &n))
+			return 0;
+		if (p.is_composite_list) {
+			if (n > (size_t) -1 - 8)
+				return 0;
+			n += 8;
+		}
+		break;
+	default:
+		return 0;
+	}
+	/* A size past signed int, or a product that does not fit, is
+	 * zero here. Develop does the same. The copy uses the list
+	 * length, so this is not a cap on the object.
+	 */
+	return n > (size_t) INT_MAX ? 0 : (int) n;
+}
+
+static int dup_busy_hit(struct capn *c, const struct capn_ptr *f)
+{
+	int i;
+
+	if (!c || !c->dup_copy)
+		return 0;
+	for (i = 0; i < c->dup_nbusy; i++) {
+		if (c->dup_busy[i].data == f->data &&
+		    c->dup_busy[i].type == f->type &&
+		    c->dup_busy[i].len == f->len &&
+		    c->dup_busy[i].datasz == (int) f->datasz &&
+		    c->dup_busy[i].ptrs == (int) f->ptrs)
+			return 1;
+	}
+	return 0;
+}
+
+static int dup_busy_grow(struct capn *c)
+{
+	int cap, limit;
+	struct capn_dup_key *busy;
+	int *at;
+
+	if (!c || !c->dup_copy)
+		return -1;
+	limit = session_nesting(c);
+	if (c->dup_nbusy >= limit)
+		return -1;
+	cap = c->dup_cap ? c->dup_cap : CAPN_NESTING_DEFAULT;
+	while (cap <= c->dup_nbusy && cap < limit) {
+		if (cap > INT_MAX / 2) {
+			cap = limit;
+			break;
+		}
+		cap *= 2;
+	}
+	if (cap > limit)
+		cap = limit;
+	if (cap <= c->dup_nbusy ||
+	    (size_t) cap > (size_t) -1 / sizeof(*busy) ||
+	    (size_t) cap > (size_t) -1 / sizeof(*at))
+		return -1;
+	busy = (struct capn_dup_key *) capn_realloc(
+		c->dup_busy, (size_t) cap * sizeof(*busy));
+	if (!busy)
+		return -1;
+	c->dup_busy = busy;
+	at = (int *) capn_realloc(c->dup_at, (size_t) cap * sizeof(*at));
+	if (!at)
+		return -1;
+	c->dup_at = at;
+	c->dup_cap = cap;
+	return 0;
+}
+
+static void dup_unwind(struct capn *c, int depth)
+{
+	if (!c || !c->dup_copy)
+		return;
+	while (c->dup_nbusy > 0 && c->dup_at[c->dup_nbusy - 1] >= depth)
+		c->dup_nbusy--;
+}
+
+static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int fresh, int primed) {
 	struct capn *c = seg->capn;
+	struct copy *cp = NULL;
+	struct capn_tree **xcp = NULL;
+	/* A capability has no object. Subtracting from a null data
+	 * pointer is undefined even when the offset is zero. */
+	char *fbegin = NULL;
+	char *fend = NULL;
+	if (f->data) {
+		fbegin = f->data - 8 * f->is_composite_list;
+		fend = fbegin + data_size(*f);
+	}
+	int zero_sized = (fend == fbegin)
+		|| (f->type == CAPN_BIT_LIST && f->is_list_member);
+	int dep0 = *dep;
+	int grew = 0;
+	capn_ptr saved = *f;
 
 	/* C++ starts at nestingLimit 64 and refuses the next pointer.
-	 * A struct chain of 64 is copied. A 65th pointer is not.
-	 * Every pointer is copied again, as C++ copyPointer does, so a
-	 * cycle reaches this limit and a shared object is read once per
-	 * pointer, charged to the source traversal budget. */
+	 * A struct chain of 64 is copied. A 65th pointer is not. */
 	if (f->nesting_valid && f->nesting <= 0)
 		return -1;
-	/* A flat re-encode has no capability table. */
-	if (c && c->dup_copy && f->type == CAPN_INTERFACE)
-		return -1;
 
+	/* We always copy list members as it would otherwise be an
+	 * overlapped pointer (the data is owned by the enclosing list).
+	 * We do not bother with the overlapped lookup for zero sized
+	 * structures/lists as they never overlap. Nor do we add them to
+	 * the copy list as there is no data to be shared by multiple
+	 * pointers.
+	 *
+	 * A duplicating copy (flat re-encode) skips the alias tree. A
+	 * second pointer to the same object is copied again. A pointer
+	 * back to an object still being copied is a cycle.
+	 */
+
+	/* fresh: this overwrite already zeroed the old object. Copy into
+	 * new space and do not consult capn->copy. A later set of the
+	 * same source must not alias the copy this set just made. */
+	if (!fresh && c && c->dup_copy) {
+		if (f->type == CAPN_INTERFACE)
+			return -1;
+		if (dup_busy_hit(c, f))
+			return -1;
+		goto dup_clone;
+	}
+
+	if (!fresh)
+		xcp = &c->copy;
+	while (!fresh && *xcp && !zero_sized) {
+		cp = (struct copy*) *xcp;
+		if (fend <= cp->fbegin) {
+			xcp = &cp->hdr.link[0];
+		} else if (cp->fend <= fbegin) {
+			xcp = &cp->hdr.link[1];
+		} else if (is_ptr_equal(f, &cp->from)) {
+			/* we already have a copy so just point to that */
+			return write_ptr(seg, data, cp->to);
+		} else {
+			/* pointer to overlapped data */
+			return -1;
+		}
+	}
+
+	/* no copy found - have to create a new copy */
+dup_clone:
 	/* primed: the caller created this object, then cleared the old
 	 * one, so a shared child is already zero when its bytes are copied. */
 	if (!primed)
@@ -1794,6 +1858,37 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 
 	if (write_ptr(seg, data, *t))
 		return -1;
+
+	/* add the copy to the copy tree so we can look for overlapping
+	 * source pointers and handle recursive structures */
+	if (!fresh && !zero_sized && !(c && c->dup_copy)) {
+		struct copy *n;
+		struct capn_segment *cs = c->copylist;
+
+		/* need to allocate a struct copy */
+		if (!cs || cs->len + (int)sizeof(*n) > cs->cap) {
+			cs = c->create_local ? c->create_local(c->user, sizeof(*n)) : NULL;
+			if (!cs) {
+				/* can't allocate a copy structure */
+				return -1;
+			}
+			cs->next = c->copylist;
+			c->copylist = cs;
+		}
+
+		n = (struct copy*) (cs->data + cs->len);
+		cs->len += sizeof(*n);
+
+		n->from = *f;
+		n->to = *t;
+		n->fbegin = fbegin;
+		n->fend = fend;
+
+		*xcp = &n->hdr;
+		n->hdr.parent = cp ? &cp->hdr : NULL;
+
+		c->copy = capn_tree_insert(c->copy, &n->hdr);
+	}
 
 	/* minimize the number of types the main copy routine has to
 	 * deal with to just CAPN_LIST and CAPN_PTR_LIST. ptr list only
@@ -1810,6 +1905,7 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 			t->type = CAPN_PTR_LIST;
 			t->len = t->ptrs;
 			(*dep)++;
+			grew = 1;
 		}
 		goto copy_done;
 
@@ -1840,27 +1936,9 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 	case CAPN_LIST:
 		if (!t->len) {
 			/* empty list - nothing to copy */
-		} else if (t->ptrs) {
-			/* One stack level walks every pointer of the list. The
-			 * data sections are copied first, and the walk steps
-			 * over one between 2 elements. */
-			size_t nptr, stride = (size_t) t->datasz + 8u * t->ptrs;
-			int i;
-			if (t->len < 0 ||
-			    !mul_size((size_t) t->len, (size_t) t->ptrs, &nptr) ||
-			    nptr > (size_t) INT_MAX)
-				return -1;
-			if (t->datasz) {
-				for (i = 0; i < t->len; i++)
-					memcpy(t->data + (size_t) i * stride,
-					       f->data + (size_t) i * stride,
-					       t->datasz);
-				t->data += t->datasz;
-				f->data += f->datasz;
-			}
-			t->type = CAPN_PTR_LIST;
-			t->len = (int) nptr;
+		} else if (t->ptrs && t->datasz) {
 			(*dep)++;
+			grew = 1;
 		} else if (t->datasz) {
 			size_t nbytes, tr, fr;
 			if (t->len < 0 ||
@@ -1874,12 +1952,23 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 				nbytes = fr;
 			if (nbytes && t->data && f->data)
 				memcpy(t->data, f->data, nbytes);
+		} else if (t->ptrs) {
+			size_t nptr;
+			if (t->len < 0 ||
+			    !mul_size((size_t) t->len, (size_t) t->ptrs, &nptr) ||
+			    nptr > (size_t) INT_MAX)
+				return -1;
+			t->type = CAPN_PTR_LIST;
+			t->len = (int) nptr;
+			(*dep)++;
+			grew = 1;
 		}
 		goto copy_done;
 
 	case CAPN_PTR_LIST:
 		if (t->len) {
 			(*dep)++;
+			grew = 1;
 		}
 		goto copy_done;
 
@@ -1890,6 +1979,17 @@ static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, st
 		return -1;
 	}
 copy_done:
+	if (!fresh && grew && c && c->dup_copy) {
+		if (c->dup_nbusy >= c->dup_cap && dup_busy_grow(c))
+			return -1;
+		c->dup_busy[c->dup_nbusy].data = saved.data;
+		c->dup_busy[c->dup_nbusy].type = saved.type;
+		c->dup_busy[c->dup_nbusy].len = saved.len;
+		c->dup_busy[c->dup_nbusy].datasz = (int) saved.datasz;
+		c->dup_busy[c->dup_nbusy].ptrs = (int) saved.ptrs;
+		c->dup_at[c->dup_nbusy] = dep0;
+		c->dup_nbusy++;
+	}
 	return 0;
 }
 
@@ -3066,15 +3166,10 @@ static int finish_null(struct capn_segment *s, char *data,
 static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 	/* copy struct data */
 	int sz = min(t->datasz, f->datasz);
-	if (sz > 0)
-		memcpy(t->data, f->data, sz);
-	if (t->datasz > sz)
-		memset(t->data + sz, 0, t->datasz - sz);
-	/* An empty struct may have a NULL data pointer, which takes no offset. */
-	if (t->datasz)
-		t->data += t->datasz;
-	if (f->datasz)
-		f->data += f->datasz;
+	memcpy(t->data, f->data, sz);
+	memset(t->data + sz, 0, t->datasz - sz);
+	t->data += t->datasz;
+	f->data += f->datasz;
 
 	/* Every destination pointer is visited. A null or absent source
 	 * pointer is stored as null by the copy loop. */
@@ -3088,10 +3183,9 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn_ptr *to = NULL, *from = NULL;
 	struct capn *src;
-	struct capn_meter unowned = {0};
 	char *data = NULL;
 	size_t nb = 0;
-	int err, dep = 0, cap, rc = -1;
+	int err, dep = 0, cap, rc = -1, fresh = 0;
 	capn_ptr far_tgt;
 
 	capn_resolve(&p);
@@ -3168,8 +3262,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		to[0] = p;
 		to[0].data = el;
 		from[0] = tgt;
-		from[0].nesting_valid = 1;
-		from[0].nesting = session_nesting(src);
+		fresh = 1;
 		copy_list_member(to, from, &dep);
 		break;
 	}
@@ -3220,6 +3313,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			if (tgt.type == CAPN_NULL ||
 			    (tgt.type != CAPN_INTERFACE && !tgt.data))
 				return finish_null(p.seg, data, to, from);
+			fresh = 1;
 			*to = new_clone(p.seg, tgt);
 			if (tgt.type != CAPN_NULL && tgt.type != CAPN_INTERFACE &&
 			    !to->data)
@@ -3240,7 +3334,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 			    tgt.data == tgt.seg->data)
 				from[0].nesting++;
-			if (copy_ptr(p.seg, data, to, from, &dep, 1))
+			if (copy_ptr(p.seg, data, to, from, &dep, fresh, 1))
 				goto done;
 			break;
 		}
@@ -3280,6 +3374,10 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 
 		/* Depth first copy the source whilst using a pointer stack to
 		 * maintain the ptr to set and size left to copy at each level.
+		 * We also maintain a rbtree (capn->copy) of the copies indexed
+		 * by the source data. This way we can detect overlapped
+		 * pointers in the source (and bail) and recursive structures
+		 * (and point to the previous copy).
 		 */
 
 		from[0] = tgt;
@@ -3290,7 +3388,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 		    tgt.data == tgt.seg->data)
 			from[0].nesting++;
-		if (copy_ptr(p.seg, data, to, from, &dep, 0))
+		if (copy_ptr(p.seg, data, to, from, &dep, fresh, 0))
 			goto done;
 		break;
 
@@ -3308,44 +3406,49 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 
 		if (!tc->len) {
 			dep--;
+			if (p.seg && p.seg->capn)
+				dup_unwind(p.seg->capn, dep);
 			continue;
 		}
 
-		if (fc->type == CAPN_STRUCT && !fc->ptrs)
-			memset(fn, 0, sizeof(*fn));
-		else {
-			/* A standalone segment has no session budget. The
-			 * walk meters it against the default limit. */
-			if (fc->seg && !fc->seg->capn) {
-				*fn = read_ptr_at(fc->seg, fc->data, -1, &unowned);
-				if (unowned.used > CAPN_TRAVERSAL_DEFAULT)
-					goto done;
-			} else {
-				*fn = read_ptr(fc->seg, fc->data, -1);
-			}
-			if (!fn->type && fc->seg && fc->seg->capn &&
-			    fc->seg->capn->decode_err)
-				goto done;
+		if (tc->type == CAPN_LIST) {
+			*fn = capn_getp(*fc, 0, 1);
+			*tn = capn_getp(*tc, 0, 1);
+			/* The element struct is still this list's level.
+			 * Following its pointer is the next level. */
 			if (fc->nesting_valid) {
 				fn->nesting_valid = 1;
-				fn->nesting = fc->nesting - 1;
+				fn->nesting = fc->nesting;
 			}
-			if (fc->type == CAPN_STRUCT)
-				fc->ptrs--;
-			fc->data += 8;
-		}
-		if (!fn->type)
-			memset(tc->data, 0, 8);
-		else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, 0))
-			goto done;
-		tc->data += 8;
-		tc->len--;
-		/* A composite list counts down the pointers of one element
-		 * in ptrs, then steps over the next element's data. */
-		if (fc->type == CAPN_LIST && tc->len && --fc->ptrs == 0) {
-			fc->ptrs = tc->ptrs;
-			fc->data += fc->datasz;
-			tc->data += tc->datasz;
+
+			copy_list_member(tn, fn, &dep);
+
+			fc->data += fc->datasz + 8*fc->ptrs;
+			tc->data += tc->datasz + 8*tc->ptrs;
+			tc->len--;
+
+		} else { /* CAPN_PTR_LIST */
+			if (fc->type == CAPN_STRUCT && !fc->ptrs)
+				memset(fn, 0, sizeof(*fn));
+			else {
+				*fn = read_ptr(fc->seg, fc->data, -1);
+				if (!fn->type && fc->seg && fc->seg->capn &&
+				    fc->seg->capn->decode_err)
+					goto done;
+				if (fc->nesting_valid) {
+					fn->nesting_valid = 1;
+					fn->nesting = fc->nesting - 1;
+				}
+				if (fc->type == CAPN_STRUCT)
+					fc->ptrs--;
+				fc->data += 8;
+			}
+			if (!fn->type)
+				memset(tc->data, 0, 8);
+			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, fresh, 0))
+				goto done;
+			tc->data += 8;
+			tc->len--;
 		}
 	}
 
@@ -3359,45 +3462,32 @@ done:
 int capn_get1(capn_list1 l, int off) {
 	char *d;
 	int bit;
-	capn_ptr far;
-	/* Read the argument in place. Copied to a local, gcc reloads it
-	 * with one 16-byte load over 2 pending 4-byte stores, which stalls
-	 * every call. */
-	const capn_ptr *p = &l.p;
-	if (l.p.type == CAPN_FAR_POINTER) {
-		far = l.p;
-		capn_resolve(&far);
-		p = &far;
-	}
+	capn_ptr p;
+	capn_resolve(&l.p);
+	p = l.p;
 	if (off < 0)
 		return 0;
 
-	switch (p->type) {
+	switch (p.type) {
 	case CAPN_BIT_LIST:
-		if (off >= p->len || !p->data)
+		if (off >= p.len || !p.data)
 			return 0;
-		bit = off + (int) p->ptrs;
-		if (bit < 0 || (size_t) bit / 8u >= bit_list_nbytes(p))
+		bit = off + (int) p.ptrs;
+		if (bit < 0 || (size_t) bit / 8u >= bit_list_nbytes(&p))
 			return 0;
-		return (p->data[bit / 8] & (1 << (bit % 8))) != 0;
+		return (p.data[bit / 8] & (1 << (bit % 8))) != 0;
 
 	case CAPN_LIST:
-		if (off >= p->len || p->datasz < 1 || !p->data)
+		if (off >= p.len || p.datasz < 1 || !p.data)
 			return 0;
-		/* C++ getDataElement<bool> ignores the element size: a
-		 * byte to 8-byte list reads bit off of the body, which
-		 * holds at least len bytes. */
-		if (!p->is_composite_list)
-			return ((uint8_t) p->data[(unsigned) off >> 3] >>
-				((unsigned) off & 7u)) & 1;
-		d = p->data + off * (p->datasz + 8 * p->ptrs);
+		d = p.data + off * (p.datasz + 8 * p.ptrs);
 		return (d[0] & 1) != 0;
 
 	case CAPN_PTR_LIST: {
 		capn_ptr el;
-		if (off >= p->len)
+		if (off >= p.len)
 			return 0;
-		el = read_ptr(p->seg, p->data + 8 * off, hop_remaining(*p));
+		el = read_ptr(p.seg, p.data + 8 * off, hop_remaining(p));
 		if (el.type == CAPN_STRUCT && el.datasz >= 1 && el.data)
 			return (el.data[0] & 1) != 0;
 		if (el.type == CAPN_BIT_LIST) {
@@ -3439,18 +3529,11 @@ int capn_set1(capn_list1 l, int off, int val) {
 	case CAPN_LIST:
 		if (off >= p.len || p.datasz < 1 || !p.data)
 			return -1;
-		/* Bit off of the body, the bit capn_get1 reads. */
-		if (!p.is_composite_list) {
-			d = p.data + ((unsigned) off >> 3);
-			bit = (int) ((unsigned) off & 7u);
-		} else {
-			d = p.data + off * (p.datasz + 8 * p.ptrs);
-			bit = 0;
-		}
+		d = p.data + off * (p.datasz + 8 * p.ptrs);
 		if (val)
-			d[0] |= (char) (1 << bit);
+			d[0] |= 1;
 		else
-			d[0] &= (char) ~(1 << bit);
+			d[0] &= ~1;
 		return 0;
 
 	case CAPN_PTR_LIST: {
@@ -3480,7 +3563,7 @@ int capn_set1(capn_list1 l, int off, int val) {
 
 int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 	/* Note we only support aligned reads */
-	int n, whole;
+	int n;
 	capn_ptr p;
 	capn_resolve(&l.p);
 	p = l.p;
@@ -3491,7 +3574,7 @@ int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 	n = sz < p.len - off ? sz : p.len - off;
 	if (n == 0)
 		return 0;
-	if (!p.data || !data)
+	if (!p.data)
 		return -1;
 	{
 		size_t have = bit_list_nbytes(&p);
@@ -3512,16 +3595,7 @@ int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 		copy_bytes = ((size_t) n + 7u) / 8u;
 		if (copy_bytes > have)
 			copy_bytes = have;
-		whole = n / 8;
-		if ((size_t) whole > copy_bytes)
-			whole = (int) copy_bytes;
-		memcpy(data, p.data + byte_off, (size_t) whole);
-		if ((n & 7) && (size_t) whole < copy_bytes) {
-			/* Leave the caller's bits past the last element alone. */
-			uint8_t keep = (uint8_t) (0xff << (n & 7));
-			uint8_t src = (uint8_t) p.data[byte_off + (size_t) whole];
-			data[whole] = (uint8_t) ((data[whole] & keep) | (src & ~keep));
-		}
+		memcpy(data, p.data + byte_off, copy_bytes);
 	}
 	return n;
 }
@@ -3644,7 +3718,7 @@ capn_ptr capn_root(struct capn *c) {
 		int missing = r.seg && r.seg->cap < 8;
 		memset(&r, 0, sizeof(r));
 		if (missing)
-			decode_err_set(c);
+			c->decode_err = 1;
 	} else if (r.seg->len < 8) {
 		r.seg->len = 8;
 	}
@@ -4352,7 +4426,7 @@ capn_text capn_get_text(capn_ptr p, int off, capn_text def) {
 	if (m.type != CAPN_NULL) {
 		c = m.seg ? m.seg->capn : (p.seg ? p.seg->capn : NULL);
 		if (c)
-			decode_err_set(c);
+			c->decode_err = 1;
 	}
 	return ret;
 }
@@ -4384,7 +4458,7 @@ capn_data capn_get_data(capn_ptr p, int off) {
 	if (ret.p.type != CAPN_NULL) {
 		c = ret.p.seg ? ret.p.seg->capn : (p.seg ? p.seg->capn : NULL);
 		if (c)
-			decode_err_set(c);
+			c->decode_err = 1;
 	}
 	memset(&ret, 0, sizeof(ret));
 	return ret;
@@ -4458,7 +4532,7 @@ static int pad_is_clear(const uint8_t *obj, size_t bits, size_t nbytes)
 static int canon_bad(struct capn_segment *s)
 {
 	if (s && s->capn)
-		decode_err_set(s->capn);
+		s->capn->decode_err = 1;
 	return 0;
 }
 

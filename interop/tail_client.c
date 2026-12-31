@@ -6,7 +6,6 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,8 +55,7 @@ static ssize_t read_all(int fd, void *p, size_t count)
 
 static ssize_t read_frame(int fd, uint8_t *buf, size_t cap)
 {
-	uint32_t nsegs, i, table_bytes;
-	size_t total_words = 0;
+	uint32_t nsegs, i, table_bytes, total_words = 0;
 	if (read_all(fd, buf, 4) != 4)
 		return -1;
 	nsegs = frame_le32(buf);
@@ -67,25 +65,21 @@ static ssize_t read_frame(int fd, uint8_t *buf, size_t cap)
 	table_bytes = 4 + nsegs * 4;
 	if (table_bytes % 8)
 		table_bytes += 4;
-	if ((size_t) table_bytes > cap)
+	if (table_bytes > cap)
 		return -1;
 	if (read_all(fd, buf + 4, table_bytes - 4) != (ssize_t) (table_bytes - 4))
 		return -1;
 	for (i = 0; i < nsegs; i++) {
 		uint32_t w;
 		w = frame_le32(buf + 4 + i * 4);
-		if ((size_t) w > SIZE_MAX - total_words)
-			return -1;
-		total_words += (size_t) w;
+		total_words += w;
 	}
-	if (total_words > (SIZE_MAX - (size_t) table_bytes) / 8u)
+	if (table_bytes + (size_t) total_words * 8 > cap)
 		return -1;
-	if ((size_t) table_bytes + total_words * 8u > cap)
+	if (read_all(fd, buf + table_bytes, (size_t) total_words * 8) !=
+	    (ssize_t) ((size_t) total_words * 8))
 		return -1;
-	if (read_all(fd, buf + table_bytes, total_words * 8u) !=
-	    (ssize_t) (total_words * 8u))
-		return -1;
-	return (ssize_t) ((size_t) table_bytes + total_words * 8u);
+	return (ssize_t) (table_bytes + (size_t) total_words * 8);
 }
 
 static int echo_dispatch(void *server, uint64_t iface, uint16_t method,

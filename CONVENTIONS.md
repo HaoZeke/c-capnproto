@@ -39,7 +39,7 @@ that match `v*`. Before publishing it runs the Ubuntu checks from CI:
 meson tests, the capnp CLI parity guard, `scripts/gen-rpc-frames.sh --check`,
 the fuzz and install smokes, ASan+UBSan with gcc and clang,
 `scripts/packaging-smoke.sh`, and the live C++ peer linked with
-Cap'n Proto 1.6.1 from `scripts/install-capnp.sh`. It also builds and tests with autotools and CMake. CI
+Cap'n Proto 1.4.0 from `scripts/install-capnp-140.sh`. It also builds and tests with autotools and CMake. CI
 runs those two builds on pull requests. The meson job builds a
 `meson dist` tarball and runs `autoreconf -fi`, `./configure`, `make`,
 and `make check` on the extracted tree. The publish job waits until every

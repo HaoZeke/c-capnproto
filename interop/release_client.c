@@ -92,15 +92,9 @@ static ssize_t read_frame(int fd, uint8_t *buf, size_t cap)
 		return -1;
 	if (read_all(fd, buf + 4, table_bytes - 4) != (ssize_t)(table_bytes - 4))
 		return -1;
-	for (i = 0; i < nsegs; i++) {
-		uint32_t w = frame_le32(buf + 4 + i * 4);
-		if ((size_t) w > SIZE_MAX - total_words)
-			return -1;
-		total_words += (size_t) w;
-	}
-	if (total_words > (SIZE_MAX - (size_t) table_bytes) / 8u)
-		return -1;
-	if ((size_t) table_bytes + total_words * 8u > cap)
+	for (i = 0; i < nsegs; i++)
+		total_words += frame_le32(buf + 4 + i * 4);
+	if ((size_t) table_bytes + total_words * 8 > cap)
 		return -1;
 	if (read_all(fd, buf + table_bytes, total_words * 8) !=
 	    (ssize_t)(total_words * 8))

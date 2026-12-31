@@ -57,19 +57,19 @@ jobs:
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
       # capnp must be on PATH before `meson setup`: find_program bakes the
       # path into CAPNP_CLI, and the CapnpCli tests GTEST_SKIP without it.
-      # `-> stream` imports /capnp/stream.capnp from the 1.6.1 install
+      # `-> stream` imports /capnp/stream.capnp from the 1.4.0 install
       # (and is vendored under compiler/capnp for the same layout).
-      - name: Cache Cap'n Proto 1.6.1
+      - name: Cache Cap'n Proto 1.4.0
         if: runner.os != 'Windows'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/capnp-1.6.1
-          key: capnp-1.6.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp.sh') }}
-      - name: Install Cap'n Proto 1.6.1
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
+      - name: Install Cap'n Proto 1.4.0
         if: runner.os != 'Windows'
         env:
-          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.6.1
-        run: bash scripts/install-capnp.sh
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=release ${{ matrix.meson_opts }}
       - name: Build
@@ -105,8 +105,8 @@ jobs:
           # One-shot corpus replay, not unbounded AFL/libFuzzer.
           mkdir -p fuzz/in
           if [ ! -s fuzz/in/Person.bin ]; then
-            if ! capnp --version 2>&1 | grep -Eq 'version 1\.6\.1($|[^0-9])'; then
-              bash scripts/install-capnp.sh
+            if ! capnp --version 2>&1 | grep -Eq 'version 1\.4\.0($|[^0-9])'; then
+              bash scripts/install-capnp-140.sh
             fi
             capnp encode -Icompiler tests/addressbook.capnp Person < fuzz/Person.txt > fuzz/in/Person.bin
           fi
@@ -171,15 +171,15 @@ jobs:
           rt="libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
           sudo apt-get install -y "$rt"
       # Same stream schema import as the meson job.
-      - name: Cache Cap'n Proto 1.6.1
+      - name: Cache Cap'n Proto 1.4.0
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/capnp-1.6.1
-          key: capnp-1.6.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp.sh') }}
-      - name: Install Cap'n Proto 1.6.1
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
+      - name: Install Cap'n Proto 1.4.0
         env:
-          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.6.1
-        run: bash scripts/install-capnp.sh
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: meson setup build -Dbuildtype=debugoptimized -Db_sanitize=address,undefined -Db_lundef=false -Denable_tests=enabled
       - name: Unit tests are registered
@@ -223,16 +223,16 @@ jobs:
           python-version: "3.12"
       - name: Install meson ninja
         run: pip install --no-cache-dir meson==1.12.1 ninja==1.13.2
-      # 1.6.1 ships the C++ RPC library the peer server links.
-      - name: Cache Cap'n Proto 1.6.1
+      # 1.4.0 ships the C++ RPC library the peer server links.
+      - name: Cache Cap'n Proto 1.4.0
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/capnp-1.6.1
-          key: capnp-1.6.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp.sh') }}
-      - name: Install Cap'n Proto 1.6.1
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
+      - name: Install Cap'n Proto 1.4.0
         env:
-          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.6.1
-        run: bash scripts/install-capnp.sh
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
+        run: bash scripts/install-capnp-140.sh
       # Byte equality against our own encoders says nothing about whether
       # the reference implementation will talk to us. This bootstraps a
       # real EzRpcServer and calls it.
@@ -255,15 +255,15 @@ jobs:
           persist-credentials: false
       - name: Install autotools
         run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ make
-      - name: Cache Cap'n Proto 1.6.1
+      - name: Cache Cap'n Proto 1.4.0
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/capnp-1.6.1
-          key: capnp-1.6.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp.sh') }}
-      - name: Install Cap'n Proto 1.6.1
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
+      - name: Install Cap'n Proto 1.4.0
         env:
-          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.6.1
-        run: bash scripts/install-capnp.sh
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: |
           autoreconf -fi
@@ -282,15 +282,15 @@ jobs:
           persist-credentials: false
       - name: Install CMake and GTest
         run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libgtest-dev
-      - name: Cache Cap'n Proto 1.6.1
+      - name: Cache Cap'n Proto 1.4.0
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/capnp-1.6.1
-          key: capnp-1.6.1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp.sh') }}
-      - name: Install Cap'n Proto 1.6.1
+          path: ${{ runner.temp }}/capnp-1.4.0
+          key: capnp-1.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-capnp-140.sh') }}
+      - name: Install Cap'n Proto 1.4.0
         env:
-          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.6.1
-        run: bash scripts/install-capnp.sh
+          CAPNP_CACHE: ${{ runner.temp }}/capnp-1.4.0
+        run: bash scripts/install-capnp-140.sh
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build
