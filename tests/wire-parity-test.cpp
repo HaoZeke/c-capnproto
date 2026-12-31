@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -2460,4 +2462,46 @@ TEST(WireParity, TwoCopiesOfOneSourceAreSeparate) {
 	EXPECT_EQ(0x88, capn_read8(capn_getp(s, 1, 1), 0));
 	capn_free(&src);
 	capn_free(&dst);
+}
+
+struct copy_job {
+	std::vector<uint8_t> frame;
+	int rc;
+};
+
+static void *copy_job_run(void *p) {
+	copy_job *j = (copy_job *) p;
+	struct capn src, dst;
+	j->rc = -2;
+	if (capn_init_mem(&src, j->frame.data(), j->frame.size(), 0) != 0)
+		return NULL;
+	src.nesting_limit = 30000;
+	capn_init_malloc(&dst);
+	j->rc = capn_set_root(&dst, capn_getp(capn_root(&src), 0, 1));
+	capn_free(&src);
+	capn_free(&dst);
+	return NULL;
+}
+
+TEST(WireParity, DeepCopyRunsOnA64KiBStack) {
+	/* Reader nesting limit 30000. C++ 1.6.1 copies a chain of 20000
+	 * structs and refuses a struct whose pointer is itself. Its
+	 * copy recurses and needs more than 8 MiB of stack for that. */
+	copy_job jobs[2];
+	jobs[0].frame = framed_struct_chain(20000);
+	jobs[1].frame = one_segment({CP_SP(0, 0, 1), CP_SP(-1, 0, 1)});
+	for (copy_job &j : jobs) {
+		pthread_attr_t at;
+		pthread_t th;
+		size_t stack = 64 * 1024;
+		if (stack < (size_t) PTHREAD_STACK_MIN)
+			stack = (size_t) PTHREAD_STACK_MIN;
+		ASSERT_EQ(0, pthread_attr_init(&at));
+		ASSERT_EQ(0, pthread_attr_setstacksize(&at, stack));
+		ASSERT_EQ(0, pthread_create(&th, &at, copy_job_run, &j));
+		ASSERT_EQ(0, pthread_join(th, NULL));
+		pthread_attr_destroy(&at);
+	}
+	EXPECT_EQ(0, jobs[0].rc);
+	EXPECT_EQ(-1, jobs[1].rc);
 }
