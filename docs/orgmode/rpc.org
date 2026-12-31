@@ -161,6 +161,11 @@ settle it with =capn_rpc_resolve=, =capn_rpc_resolve_import=, or
 =capn_rpc_resolve_exception=. =capn_rpc_promise_state= reports whether
 a Resolve has been applied to an import.
 
+=capn_rpc_resolve_exception_type= rejects with a chosen exception type.
+A Return exception that this vat relays for a forwarded call keeps its
+type. A type above 3 becomes 0, and the reason gains the prefix
+"remote exception: " once, as in Cap'n Proto C++ 1.6.1.
+
 A dispatch that returns =CAPN_RPC_PENDING= keeps the results pointer.
 You record =capn_rpc_current_question= and =capn_rpc_current_generation=
 before you return. Later you fill that pointer, or the pointer from

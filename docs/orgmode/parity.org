@@ -90,7 +90,7 @@ See https://capnproto.org/rpc.html.
 | Level 1 bootstrap, call, return, finish, release | supported | in-process frames and a blocking fd transport | tests/rpc-client-test.cpp |
 | Promise pipelining | supported | a path of 9 steps is sent. =PipelineLongerThanEightOps= expects that length | tests/rpc-client-test.cpp |
 | Incoming =Resolve= | supported | =handle_resolve= applies the message. A promise with calls to a local capability sends =Disembargo= | tests/rpc-client-test.cpp |
-| Outgoing promises | supported | =capn_rpc_resolve= and =capn_rpc_resolve_import=. =capn_rpc_resolve_exception= too | tests/rpc-client-test.cpp |
+| Outgoing promises | supported | =capn_rpc_resolve= and =capn_rpc_resolve_import=. =capn_rpc_resolve_exception= and =capn_rpc_resolve_exception_type= too. Relayed and rejected exceptions keep types 0 to 3. Other types send 0, as in 1.6.1 | tests/rpc-client-test.cpp |
 | Level 2 persistence | partial | =Persistent.save= is ordinary dispatch; the application stores SturdyRefs | tests/rpc-client-test.cpp |
 | Level 3 three-party handoff | partial | Provide and Accept are framed. Embargo and =thirdPartyHosted= vines are framed. The application dials the third vat | tests/rpc-handoff-test.cpp |
 | Level 4 Join | supported | reference equality across vats. =tests/rpc-join-test.cpp= checks a joined pair, an unresolvable part, and an embargoed accept. This tree answers =Join= | tests/rpc-join-test.cpp |

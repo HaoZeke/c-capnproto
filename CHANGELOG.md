@@ -22,6 +22,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `ListAccess.SetvChangesOnlyTheRequestedElements` calls `capn_setv8`, `capn_setv16`, `capn_setv32` and `capn_setv64` on a list of that width and on a composite list, with guard words before, between and after, and checks that only the requested elements change.
 - The composite values it reads back with `getv` match `capnp convert binary:text` from C++ 1.6.1.
 - `Stream.StreamAndPackedReadersStopAt511Segments` checks that `capn_init_fp`, `capn_init_fd` and packed `capn_init_mem` read 511 segments and refuse 512 and 513, as C++ 1.6.1 `InputStreamMessageReader` and `PackedMessageReader` do.
+- `capn_rpc_resolve_exception_type` rejects an exported promise with an `Exception.Type`, and types above 3 send 0.
 
 ### Changed
 
@@ -52,6 +53,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Fixed
 
+- A relayed Return exception keeps its type instead of becoming 0, and types above 3 become 0 as in Cap'n Proto C++ 1.6.1.
+- A relayed Return exception reason gains the prefix "remote exception: " once, as in Cap'n Proto C++ 1.6.1.
 - `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
 - 64 brackets still parse when the innermost is empty, so a chain of 62 `(n = ...)` links around `(v = 1)` parses and a chain of 63 fails.
 - JSON nesting is unchanged.

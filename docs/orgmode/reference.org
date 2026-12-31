@@ -193,6 +193,7 @@ Outside a kernel build it also inlines =capn_to_f32=, =capn_to_f64=,
 =capn_rpc_send_abort=, =capn_rpc_is_aborted=, =capn_rpc_set_bootstrap=,
 =capn_rpc_export=, =capn_rpc_export_promise=, =capn_rpc_resolve=,
 =capn_rpc_resolve_import=, =capn_rpc_resolve_exception=,
+=capn_rpc_resolve_exception_type=,
 =capn_rpc_promise_state=, =capn_rpc_handle=, =capn_rpc_send_bootstrap=,
 =capn_rpc_send_call=, =capn_rpc_send_pipelined_call=,
 =capn_rpc_new_export_cap=, =capn_rpc_new_import_cap=,
@@ -1156,6 +1157,14 @@ Returns 0 on success.
 =int capn_rpc_resolve_exception(struct capn_rpc_conn *c, int promise_id, const char *reason)=
 
 Reject a promise. Queued calls are answered with =reason=.
+Returns 0 on success.
+
+=int capn_rpc_resolve_exception_type(struct capn_rpc_conn *c, int promise_id, int type, const char *reason)=
+
+Reject a promise with an rpc.capnp =Exception.Type=: 0 failed,
+1 overloaded, 2 disconnected or 3 unimplemented.
+The Resolve and the Returns of queued calls carry that type.
+Any other value sends 0, as Cap'n Proto C++ 1.6.1 does.
 Returns 0 on success.
 
 =int capn_rpc_promise_state(const struct capn_rpc_conn *c, uint32_t import_id, int *broken, int *to_export, uint32_t *target)=

@@ -63,7 +63,7 @@ static void *table_grow(void *table, int *cap, size_t item_size, int max_cap)
 
 static int queue_frame(struct capn_rpc_conn *c, int export_id,
                        const uint8_t *data, size_t len);
-static void flush_reject(struct capn_rpc_conn *c, int export_id,
+static void flush_reject(struct capn_rpc_conn *c, int export_id, unsigned type,
                          const char *reason);
 static void lift_embargo(struct capn_rpc_conn *c, uint32_t embargo_id);
 static void relay_on_return(struct capn_rpc_conn *c, uint32_t local_qid,
@@ -700,8 +700,15 @@ static void write_cap_payload(struct capn_segment *cs, struct Payload *pl,
 	slot->len = 0;
 }
 
-static int return_exception(struct capn_rpc_conn *c, uint32_t qid,
-                            const char *reason, int transmit)
+/* rpc.capnp Exception.Type has 4 values. Others read as failed, as in
+ * rpc.c++ toException. */
+static unsigned exception_type(unsigned type)
+{
+	return type <= Exception_Type_unimplemented ? type : Exception_Type_failed;
+}
+
+static int return_exception_type(struct capn_rpc_conn *c, uint32_t qid,
+                                 unsigned type, const char *reason, int transmit)
 {
 	struct capn msg;
 	struct Message m;
@@ -726,7 +733,7 @@ static int return_exception(struct capn_rpc_conn *c, uint32_t qid,
 	 * them into the message. A segment here would treat the literal
 	 * as already resident and the peer would read an empty reason. */
 	ex.reason.seg = NULL;
-	ex.type = Exception_Type_failed;
+	ex.type = (enum Exception_Type) exception_type(type);
 	write_Exception(&ex, ep);
 
 	rp = new_Return(cs);
@@ -751,6 +758,12 @@ static int return_exception(struct capn_rpc_conn *c, uint32_t qid,
 	if (rc == 0 && !transmit)
 		deliver_tail(c, qid);
 	return rc;
+}
+
+static int return_exception(struct capn_rpc_conn *c, uint32_t qid,
+                            const char *reason, int transmit)
+{
+	return return_exception_type(c, qid, Exception_Type_failed, reason, transmit);
 }
 
 static int send_return_exception(struct capn_rpc_conn *c, uint32_t qid,
@@ -1668,7 +1681,7 @@ static void handle_release(struct capn_rpc_conn *c, Release_ptr rp)
 	}
 	if (rel.referenceCount == (uint32_t) c->exports[rel.id].refcount) {
 		if (c->exports[rel.id].promise)
-			flush_reject(c, (int) rel.id, "promise released");
+			flush_reject(c, (int) rel.id, Exception_Type_failed, "promise released");
 		memset(&c->exports[rel.id], 0, sizeof c->exports[rel.id]);
 	} else {
 		c->exports[rel.id].refcount -= (int) rel.referenceCount;
@@ -3556,14 +3569,16 @@ static int reflect_send(struct capn_rpc_conn *c, int pipelined,
 	return 0;
 }
 
-static void flush_reject(struct capn_rpc_conn *c, int export_id, const char *reason)
+static void flush_reject(struct capn_rpc_conn *c, int export_id, unsigned type,
+                         const char *reason)
 {
 	int i;
 
 	while ((i = oldest_queued(c, 0, export_id, 0)) >= 0) {
 		uint32_t qid;
 		if (frame_question_id(c->queued[i].frame, c->queued[i].len, &qid) == 0)
-			send_return_exception(c, qid, reason ? reason : "promise released");
+			return_exception_type(c, qid, type,
+			                      reason ? reason : "promise released", 1);
 		free(c->queued[i].frame);
 		memset(&c->queued[i], 0, sizeof c->queued[i]);
 	}
@@ -3624,21 +3639,32 @@ static int send_copied_return(struct capn_rpc_conn *c, uint32_t remote_qid,
 	}
 	read_Return(&r, m._return);
 	if (r.which == Return_exception) {
+		static const char prefix[] = "remote exception: ";
+		const size_t plen = sizeof prefix - 1;
 		struct Exception ex;
 		char *reason = NULL;
+		size_t len, at = 0;
+		unsigned type;
 		int ret;
 		memset(&ex, 0, sizeof ex);
 		if (r.exception.p.type != CAPN_NULL)
 			read_Exception(&ex, r.exception);
-		if (ex.reason.str != NULL && ex.reason.len > 0) {
-			reason = (char *) malloc((size_t) ex.reason.len + 1);
-			if (reason != NULL) {
-				memcpy(reason, ex.reason.str, (size_t) ex.reason.len);
-				reason[ex.reason.len] = '\0';
-			}
+		type = exception_type((unsigned) ex.type);
+		/* rpc.c++ toException prefixes the reason once, and fromException
+		 * sends it on with the clamped type. */
+		len = ex.reason.str != NULL && ex.reason.len > 0 ? (size_t) ex.reason.len : 0;
+		if (len < plen || memcmp(ex.reason.str, prefix, plen) != 0)
+			at = plen;
+		reason = (char *) malloc(at + len + 1);
+		if (reason != NULL) {
+			memcpy(reason, prefix, at);
+			if (len > 0)
+				memcpy(reason + at, ex.reason.str, len);
+			reason[at + len] = '\0';
 		}
 		capn_free(&in);
-		ret = send_return_exception(c, remote_qid, reason ? reason : "failed");
+		ret = return_exception_type(c, remote_qid, type,
+		                            reason ? reason : "remote exception: ", 1);
 		free(reason);
 		if (ret == 0)
 			flush_questions(c, remote_qid);
@@ -4216,7 +4242,7 @@ static int send_resolve_id(struct capn_rpc_conn *c, uint32_t promise_id,
 }
 
 static int send_resolve_exception(struct capn_rpc_conn *c, uint32_t promise_id,
-                                  const char *reason)
+                                  unsigned type, const char *reason)
 {
 	struct capn msg;
 	struct Message m;
@@ -4238,7 +4264,7 @@ static int send_resolve_exception(struct capn_rpc_conn *c, uint32_t promise_id,
 	ex.reason.str = reason;
 	ex.reason.len = (int) strlen(reason);
 	ex.reason.seg = NULL;
-	ex.type = Exception_Type_failed;
+	ex.type = (enum Exception_Type) exception_type(type);
 	ep = new_Exception(cs);
 	write_Exception(&ex, ep);
 	r.promiseId = promise_id;
@@ -4309,10 +4335,11 @@ int capn_rpc_resolve_import(struct capn_rpc_conn *c, int promise_id,
 	                       import_id);
 }
 
-int capn_rpc_resolve_exception(struct capn_rpc_conn *c, int promise_id,
-                               const char *reason)
+int capn_rpc_resolve_exception_type(struct capn_rpc_conn *c, int promise_id,
+                                    int type, const char *reason)
 {
 	struct capn_rpc_export *ex;
+	unsigned t = type < 0 ? Exception_Type_failed : exception_type((unsigned) type);
 
 	if (promise_index(c, promise_id, &ex) != 0)
 		return -1;
@@ -4320,8 +4347,14 @@ int capn_rpc_resolve_exception(struct capn_rpc_conn *c, int promise_id,
 		reason = "failed";
 	ex->promise = 0;
 	ex->broken = 1;
-	flush_reject(c, promise_id, reason);
-	return send_resolve_exception(c, (uint32_t) promise_id, reason);
+	flush_reject(c, promise_id, t, reason);
+	return send_resolve_exception(c, (uint32_t) promise_id, t, reason);
+}
+
+int capn_rpc_resolve_exception(struct capn_rpc_conn *c, int promise_id,
+                               const char *reason)
+{
+	return capn_rpc_resolve_exception_type(c, promise_id, Exception_Type_failed, reason);
 }
 
 int capn_rpc_promise_state(const struct capn_rpc_conn *c, uint32_t import_id,
