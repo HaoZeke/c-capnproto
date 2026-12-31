@@ -11,6 +11,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 ### Added
 
 - `CITATION.cff`, `codemeta.json` and the citation BibTeX entries record the concept DOI 10.5281/zenodo.25823088.
+- `CITATION.cff` also carries that DOI in the top-level `doi` field, which GitHub's "Cite this repository" reads.
 
 ## [0.5.1] - 2026-12-31
 
