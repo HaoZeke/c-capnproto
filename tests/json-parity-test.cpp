@@ -1084,3 +1084,57 @@ TEST(TextParity, IntegerLiteralsWrapModulo2To64) {
     capn_free(&c);
   }
 }
+
+namespace {
+
+std::string node_chain(int wraps, const char *inner) {
+  std::string s = inner;
+  for (int i = 0; i < wraps; i++)
+    s = "(kids = [" + s + "])";
+  return s;
+}
+
+std::string next_chain(int wraps, const char *inner) {
+  std::string s = inner;
+  for (int i = 0; i < wraps; i++)
+    s = "(next = " + s + ")";
+  return s;
+}
+
+}  // namespace
+
+// Cap'n Proto C++ 1.6.1 lexes text with at most 64 nested brackets of
+// tokens: a bracket at depth 64 may only be empty. Accept and reject
+// come from C++ 1.6.1 TextCodec.
+TEST(TextParity, NestingStopsAtSixtyFourBrackets) {
+  struct Row {
+    const struct capn_dyn_struct *s;
+    std::string text;
+    int fails;
+  };
+  const Row rows[] = {
+      {&Node_dyn, node_chain(31, "(label = \"x\")"), 0},
+      {&Node_dyn, node_chain(31, "()"), 0},
+      {&Node_dyn, node_chain(32, "(label = \"x\")"), 1},
+      {&Node_dyn, node_chain(32, "()"), 1},
+      {&Node_dyn, node_chain(31, "(kids = [])"), 0},
+      {&Node_dyn, node_chain(31, "(kids = [ ])"), 0},
+      {&Node_dyn, node_chain(31, "(kids = [ # c\n ])"), 0},
+      {&Node_dyn, node_chain(31, "(label = \"a\", kids = [])"), 0},
+      {&Node_dyn, node_chain(31, "(kids = [()])"), 1},
+      {&RecEmpty_dyn, next_chain(62, "(a = 1)"), 0},
+      {&RecEmpty_dyn, next_chain(63, "()"), 0},
+      {&RecEmpty_dyn, next_chain(63, "(a = 1)"), 1},
+      {&RecEmpty_dyn, next_chain(64, "()"), 1},
+  };
+  for (const Row &r : rows) {
+    struct capn c;
+    capn_ptr st;
+    int rc = decode_text(r.s, r.text.c_str(), &c, &st);
+    if (r.fails)
+      EXPECT_NE(0, rc) << r.text.size() << " bytes";
+    else
+      EXPECT_EQ(0, rc) << r.text.size() << " bytes " << err.message;
+    capn_free(&c);
+  }
+}
