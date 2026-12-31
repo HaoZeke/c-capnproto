@@ -288,7 +288,8 @@ CAPN_EXPORT void capn_resolve(capn_ptr *p);
  * "Schema mismatch" error. */
 CAPN_EXPORT void capn_resolve_struct(capn_ptr *p);
 /* C++ readCapabilityPointer accepts null and a capability pointer.
- * Any other kind is a schema mismatch. */
+ * Any other kind is a schema mismatch, and so is a capability reached
+ * through a far pointer: C++ reads only the word in the slot. */
 CAPN_EXPORT void capn_resolve_interface(capn_ptr *p);
 CAPN_EXPORT void capn_resolve_struct_list(capn_ptr *p);
 /* List(T) for any other T, whose schema.capnp ElementSize is `elem`.

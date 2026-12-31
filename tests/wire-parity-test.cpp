@@ -221,6 +221,75 @@ TEST(WireParity, DoubleFarCapabilityReadsTheIndex) {
 	capn_free(&c);
 }
 
+static void expect_far_cap(const std::vector<uint8_t> &fr, int far) {
+	/* C++ 1.6.1 readCapabilityPointer does not follow a far pointer:
+	 * getI() throws "Schema mismatch". copyPointer follows it and
+	 * writes the capability in place of the far pointer. */
+	const uint8_t copied[24] = {
+		0, 0, 0, 0, 2, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 1, 0,
+		3, 0, 0, 0, 0, 0, 0, 0,
+	};
+	struct capn c, dst;
+
+	ASSERT_EQ(0, capn_init_mem(&c, fr.data(), fr.size(), 0));
+	capn_ptr root = capn_getp(capn_root(&c), 0, 1);
+	ASSERT_EQ(CAPN_STRUCT, root.type);
+	capn_ptr any = capn_getp(root, 0, 1);
+	EXPECT_EQ(CAPN_INTERFACE, any.type);
+	EXPECT_EQ(0u, any.cap_idx);
+	EXPECT_EQ(1, capn_ok(&c));
+
+	capn_ptr iface = capn_getp(root, 0, 1);
+	capn_resolve_interface(&iface);
+	EXPECT_EQ(far ? CAPN_NULL : CAPN_INTERFACE, iface.type);
+	EXPECT_EQ(far ? 0 : 1, capn_ok(&c));
+	capn_clear_err(&c);
+
+	iface = capn_getp(root, 0, 0);
+	capn_resolve_interface(&iface);
+	EXPECT_EQ(far ? CAPN_NULL : CAPN_INTERFACE, iface.type);
+	EXPECT_EQ(far ? 0 : 1, capn_ok(&c));
+	capn_clear_err(&c);
+
+	capn_init_malloc(&dst);
+	ASSERT_EQ(0, capn_setp(capn_root(&dst), 0, root));
+	std::vector<uint8_t> out = write_frame(&dst, 0);
+	ASSERT_EQ(sizeof copied, out.size());
+	EXPECT_EQ(0, memcmp(copied, out.data(), sizeof copied));
+	capn_free(&dst);
+	capn_free(&c);
+}
+
+TEST(WireParity, FarPointerToACapabilityIsASchemaMismatch) {
+	std::vector<uint8_t> direct = {
+		0, 0, 0, 0, 0, 0, 1, 0,
+		3, 0, 0, 0, 0, 0, 0, 0,
+	};
+	/* Same-segment far to word 3, whose pad is capability 0. */
+	std::vector<uint8_t> far = {
+		0, 0, 0, 0, 0, 0, 1, 0,
+		0x1a, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0,
+		3, 0, 0, 0, 0, 0, 0, 0,
+	};
+	/* Double far to segment 1 word 0. The pad is a far pointer to
+	 * segment 1 word 2 and a capability tag with index 0. */
+	std::vector<uint8_t> s0 = {
+		0, 0, 0, 0, 0, 0, 1, 0,
+		0x06, 0, 0, 0, 1, 0, 0, 0,
+	};
+	std::vector<uint8_t> s1 = {
+		0x12, 0, 0, 0, 1, 0, 0, 0,
+		3, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0,
+	};
+
+	expect_far_cap(frame_segs({direct}), 0);
+	expect_far_cap(frame_segs({far}), 1);
+	expect_far_cap(frame_segs({s0, s1}), 1);
+}
+
 TEST(WireParity, CanonicalFormRefusesACapability) {
 	/* Root capability, then a struct whose only pointer is one.
 	 * C++ 1.4.0 refuses both with "Cannot create a canonical

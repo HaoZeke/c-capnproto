@@ -559,6 +559,9 @@ static capn_ptr read_ptr(struct capn_segment *s, char *d, int rem) {
 		if (!charged_root_word && charge_traversal(s->capn, 8, 0) != 0)
 			goto err;
 		ret.type = CAPN_INTERFACE;
+		/* A capability has no object, so has_ptr_tag records that
+		 * its word was a far landing pad. */
+		ret.has_ptr_tag = from_far;
 		ret.len = 0;
 		ret.cap_idx = U32(val >> 32);
 		ret.seg = s;
@@ -784,10 +787,13 @@ void capn_resolve_struct(capn_ptr *p) {
 }
 
 /* layout.c++ WireHelpers::readCapabilityPointer. A null word is a
- * null capability. A struct or list in that slot is a schema mismatch. */
+ * null capability. A struct or list in that slot is a schema mismatch,
+ * and so is a far pointer: C++ reads only the word in the slot. */
 void capn_resolve_interface(capn_ptr *p) {
 	capn_resolve(p);
-	if (p->type != CAPN_NULL && p->type != CAPN_INTERFACE)
+	if (p->type == CAPN_INTERFACE && p->has_ptr_tag)
+		schema_mismatch(p);
+	else if (p->type != CAPN_NULL && p->type != CAPN_INTERFACE)
 		schema_mismatch(p);
 }
 

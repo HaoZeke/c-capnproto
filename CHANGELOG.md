@@ -39,6 +39,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capnpc-c` requires a group node's `scopeId` to name a struct node, and refuses 0.
 - A group field whose type names a plain struct is refused with status 2, where `capnpc-c` used to run without end.
 - `capnpc-c` grows a struct to the size of a larger group inside it, up the scope chain, as Cap'n Proto C++ 1.6.1 does.
+- `capn_resolve_interface` rejects a capability reached through a far or double-far pointer, as C++ 1.6.1 `readCapabilityPointer` does.
+- That capability becomes `CAPN_NULL` and sets `decode_err`, so a generated interface getter returns null for it.
+- `capn_getp` still returns the capability and `capn_setp` still copies it as a capability pointer, as C++ 1.6.1 `copyPointer` does.
 
 ## [0.5.1] - 2026-12-31
 

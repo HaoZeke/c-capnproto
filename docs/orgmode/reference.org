@@ -479,6 +479,11 @@ Any other kind becomes =CAPN_NULL= and sets =decode_err=.
 
 Accept null or a capability pointer.
 Any other kind sets =decode_err=.
+A capability reached through a far or double-far pointer also becomes
+=CAPN_NULL= and sets =decode_err=.
+C++ =readCapabilityPointer= reads only the word in the slot.
+=capn_getp= still returns that capability, and =capn_setp= copies it as
+a capability pointer.
 
 =void capn_resolve_struct_list(capn_ptr *p)=
 
