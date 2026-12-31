@@ -751,6 +751,12 @@ TEST_F(RpcClient, PeerAbortFailsOutstandingQuestionsAndStopsTheConnection)
 	EXPECT_TRUE(capn_rpc_is_answered(&client, q));
 	EXPECT_TRUE(capn_rpc_is_failed(&client, q));
 
+	/* The client answers with 1 Abort, and the aborted vat ignores it. */
+	ASSERT_EQ(1u, wire.to_vat.size());
+	EXPECT_EQ(Message_abort, frame_which(wire.to_vat[0]));
+	EXPECT_EQ(-1, capn_rpc_handle(&vat, wire.to_vat[0].data(), wire.to_vat[0].size()));
+	wire.to_vat.clear();
+
 	/* Nothing more is accepted, and nothing is sent back. */
 	capn_rpc_send_bootstrap(&vat);
 	size_t before = wire.to_client.size();
@@ -3608,4 +3614,74 @@ TEST_F(RpcClient, RejectedPromiseKeepsTheTypeAs161)
 		pump(&client, wire.to_client);
 		EXPECT_TRUE(capn_rpc_is_failed(&client, q));
 	}
+}
+
+/* Rows from Cap'n Proto C++ 1.6.1 receiving 1 Abort from a raw peer: it
+ * sends 1 Abort back with the type clamped to 0 to 3 and the reason
+ * prefixed once, then reads nothing more. */
+TEST_F(RpcClient, ReceivedAbortIsAnsweredOnceAs161)
+{
+	const RelayRow rows[] = {
+		{0, "bye", 0, "remote exception: bye"},
+		{1, "bye", 1, "remote exception: bye"},
+		{2, "bye", 2, "remote exception: bye"},
+		{3, "bye", 3, "remote exception: bye"},
+		{4, "bye", 0, "remote exception: bye"},
+		{65535, "bye", 0, "remote exception: bye"},
+		{1, "remote exception: bye", 1, "remote exception: bye"},
+		{0, "", 0, "remote exception: "},
+	};
+	for (size_t row = 0; row < sizeof rows / sizeof rows[0]; row++) {
+		if (row > 0) {
+			TearDown();
+			SetUp();
+		}
+		uint32_t q = capn_rpc_send_bootstrap(&client);
+		ASSERT_NE((uint32_t)-1, q);
+		wire.to_vat.clear();
+		std::vector<uint8_t> f = exception_frame(1, 0, rows[row].type, rows[row].reason);
+		EXPECT_EQ(0, capn_rpc_handle(&client, f.data(), f.size())) << row;
+		EXPECT_TRUE(capn_rpc_is_aborted(&client));
+		EXPECT_TRUE(capn_rpc_is_failed(&client, q));
+		ASSERT_EQ(1u, wire.to_vat.size()) << row;
+		ExcSeen s;
+		ASSERT_TRUE(frame_exception(wire.to_vat[0], &s)) << row;
+		EXPECT_EQ(Message_abort, s.which);
+		EXPECT_EQ(rows[row].want_type, s.type) << row;
+		EXPECT_EQ(std::string(rows[row].want_reason), s.reason) << row;
+	}
+}
+
+/* 1.6.1 sends 1 Abort when the peer sends 2. */
+TEST_F(RpcClient, SecondAbortIsNotAnswered)
+{
+	std::vector<uint8_t> f = exception_frame(1, 0, 2, "bye");
+	EXPECT_EQ(0, capn_rpc_handle(&client, f.data(), f.size()));
+	EXPECT_EQ(-1, capn_rpc_handle(&client, f.data(), f.size()));
+	ASSERT_EQ(1u, wire.to_vat.size());
+	ExcSeen s;
+	ASSERT_TRUE(frame_exception(wire.to_vat[0], &s));
+	EXPECT_EQ(2u, s.type);
+	EXPECT_EQ("remote exception: bye", s.reason);
+}
+
+TEST_F(RpcClient, AbortBetweenTwoVatsStops)
+{
+	capn_rpc_send_bootstrap(&client);
+	settle();
+	ASSERT_EQ(0, capn_rpc_send_abort(&vat, "going away"));
+	ASSERT_EQ(1u, wire.to_client.size());
+	pump(&client, wire.to_client);
+	ASSERT_EQ(1u, wire.to_vat.size());
+	ExcSeen s;
+	ASSERT_TRUE(frame_exception(wire.to_vat[0], &s));
+	EXPECT_EQ("remote exception: going away", s.reason);
+	pump(&vat, wire.to_vat);
+	EXPECT_TRUE(wire.to_client.empty());
+	for (int i = 0; i < 8; i++)
+		settle();
+	EXPECT_TRUE(wire.to_vat.empty());
+	EXPECT_TRUE(wire.to_client.empty());
+	EXPECT_TRUE(capn_rpc_is_aborted(&vat));
+	EXPECT_TRUE(capn_rpc_is_aborted(&client));
 }

@@ -55,6 +55,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 - A relayed Return exception keeps its type instead of becoming 0, and types above 3 become 0 as in Cap'n Proto C++ 1.6.1.
 - A relayed Return exception reason gains the prefix "remote exception: " once, as in Cap'n Proto C++ 1.6.1.
+- A received Abort is answered with 1 Abort that carries its type and prefixed reason, as Cap'n Proto C++ 1.6.1 does.
+- A second Abort gets no reply, so 2 vats never exchange more than 2 Aborts.
 - `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
 - 64 brackets still parse when the innermost is empty, so a chain of 62 `(n = ...)` links around `(v = 1)` parses and a chain of 63 fails.
 - JSON nesting is unchanged.

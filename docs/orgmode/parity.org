@@ -95,7 +95,7 @@ See https://capnproto.org/rpc.html.
 | Level 3 three-party handoff | partial | Provide and Accept are framed. Embargo and =thirdPartyHosted= vines are framed. The application dials the third vat | tests/rpc-handoff-test.cpp |
 | Level 4 Join | supported | reference equality across vats. =tests/rpc-join-test.cpp= checks a joined pair, an unresolvable part, and an embargoed accept. This tree answers =Join= | tests/rpc-join-test.cpp |
 | Streaming methods | supported | =capn_rpc_stream_send= honors the flow-control window | tests/rpc-client-test.cpp |
-| Abort and exceptions | supported | =capn_rpc_send_abort= fails outstanding questions | tests/rpc-client-test.cpp |
+| Abort and exceptions | supported | =capn_rpc_send_abort= fails outstanding questions. A received Abort gets 1 Abort back, as in 1.6.1 | tests/rpc-client-test.cpp |
 | Live C++ peer | supported | the meson target =rpc_interop_cpp= talks to =EzRpcServer= | interop/run_rpc_interop.sh |
 
 * Text and JSON

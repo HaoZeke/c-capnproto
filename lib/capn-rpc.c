@@ -707,6 +707,29 @@ static unsigned exception_type(unsigned type)
 	return type <= Exception_Type_unimplemented ? type : Exception_Type_failed;
 }
 
+static const char remote_prefix[] = "remote exception: ";
+
+/* rpc.c++ toException: the reason with "remote exception: " in front,
+ * unless it already starts with that. NULL when malloc fails. */
+static char *remote_reason(const struct Exception *ex)
+{
+	const size_t plen = sizeof remote_prefix - 1;
+	size_t len = ex->reason.str != NULL && ex->reason.len > 0 ? (size_t) ex->reason.len : 0;
+	size_t at = 0;
+	char *reason;
+
+	if (len < plen || memcmp(ex->reason.str, remote_prefix, plen) != 0)
+		at = plen;
+	reason = (char *) malloc(at + len + 1);
+	if (reason == NULL)
+		return NULL;
+	memcpy(reason, remote_prefix, at);
+	if (len > 0)
+		memcpy(reason + at, ex->reason.str, len);
+	reason[at + len] = '\0';
+	return reason;
+}
+
 static int return_exception_type(struct capn_rpc_conn *c, uint32_t qid,
                                  unsigned type, const char *reason, int transmit)
 {
@@ -3639,32 +3662,20 @@ static int send_copied_return(struct capn_rpc_conn *c, uint32_t remote_qid,
 	}
 	read_Return(&r, m._return);
 	if (r.which == Return_exception) {
-		static const char prefix[] = "remote exception: ";
-		const size_t plen = sizeof prefix - 1;
 		struct Exception ex;
-		char *reason = NULL;
-		size_t len, at = 0;
+		char *reason;
 		unsigned type;
 		int ret;
 		memset(&ex, 0, sizeof ex);
 		if (r.exception.p.type != CAPN_NULL)
 			read_Exception(&ex, r.exception);
+		/* rpc.c++ toException and fromException pass it on with the
+		 * clamped type and the prefixed reason. */
 		type = exception_type((unsigned) ex.type);
-		/* rpc.c++ toException prefixes the reason once, and fromException
-		 * sends it on with the clamped type. */
-		len = ex.reason.str != NULL && ex.reason.len > 0 ? (size_t) ex.reason.len : 0;
-		if (len < plen || memcmp(ex.reason.str, prefix, plen) != 0)
-			at = plen;
-		reason = (char *) malloc(at + len + 1);
-		if (reason != NULL) {
-			memcpy(reason, prefix, at);
-			if (len > 0)
-				memcpy(reason + at, ex.reason.str, len);
-			reason[at + len] = '\0';
-		}
+		reason = remote_reason(&ex);
 		capn_free(&in);
 		ret = return_exception_type(c, remote_qid, type,
-		                            reason ? reason : "remote exception: ", 1);
+		                            reason ? reason : remote_prefix, 1);
 		free(reason);
 		if (ret == 0)
 			flush_questions(c, remote_qid);
@@ -5621,7 +5632,7 @@ static void handle_unimplemented(struct capn_rpc_conn *c, Message_ptr orig)
 	}
 }
 
-int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)
+static int send_abort_type(struct capn_rpc_conn *c, unsigned type, const char *reason)
 {
 	struct capn msg;
 	struct Message m;
@@ -5641,7 +5652,7 @@ int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)
 	ep = new_Exception(cs);
 	ex.reason.str = reason;
 	ex.reason.len = (int)strlen(reason);
-	ex.type = Exception_Type_failed;
+	ex.type = (enum Exception_Type) type;
 	write_Exception(&ex, ep);
 
 	mp = new_Message(cs);
@@ -5654,6 +5665,11 @@ int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)
 	capn_free(&msg);
 	connection_abort(c);
 	return rc;
+}
+
+int capn_rpc_send_abort(struct capn_rpc_conn *c, const char *reason)
+{
+	return send_abort_type(c, Exception_Type_failed, reason);
 }
 
 int capn_rpc_is_aborted(const struct capn_rpc_conn *c)
@@ -5732,11 +5748,23 @@ int capn_rpc_handle(struct capn_rpc_conn *c, const uint8_t *data, size_t len)
 		 * other would loop for ever. */
 		handle_unimplemented(c, m.unimplemented);
 		break;
-	case Message_abort:
+	case Message_abort: {
 		/* The peer is giving up on the connection: nothing it asked is
-		 * coming back, and nothing more will be accepted from it. */
-		connection_abort(c);
+		 * coming back, and nothing more will be accepted from it.
+		 * rpc.c++ handleAbort throws toException(abort), and disconnect
+		 * sends that exception back in 1 Abort. An aborted connection
+		 * handles no more messages, so the reply is never answered. */
+		struct Exception ex;
+		char *reason;
+		memset(&ex, 0, sizeof ex);
+		if (m.abort.p.type != CAPN_NULL)
+			read_Exception(&ex, m.abort);
+		reason = remote_reason(&ex);
+		send_abort_type(c, exception_type((unsigned) ex.type),
+		                reason ? reason : remote_prefix);
+		free(reason);
 		break;
+	}
 	default:
 		/* The obsolete save/delete messages. */
 		rc = send_unimplemented(c, mp);

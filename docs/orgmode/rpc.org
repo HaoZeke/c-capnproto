@@ -361,3 +361,9 @@ handled the frame.
 A not-yet-answered question becomes answered and failed.
 It stores no Return on the sender and on the receiver.
 =capn_rpc_handle= on an aborted connection returns -1.
+The receiver sends 1 =Abort= back, as Cap'n Proto C++ 1.6.1 does.
+That reply keeps types 0 to 3 and sends 0 for any other type.
+Its reason gains the prefix "remote exception: " once.
+The first side handles no more frames, so it never answers the reply.
+A send callback that writes to a socket should ignore =SIGPIPE=.
+The peer may close right after its Abort.

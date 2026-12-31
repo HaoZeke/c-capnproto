@@ -1214,6 +1214,7 @@ Send =Abort=.
 Each not-yet-answered question on this connection becomes answered and failed.
 It stores no Return.
 Returns the send callback's result.
+A received =Abort= sends 1 =Abort= back through the send callback.
 
 =int capn_rpc_is_aborted(const struct capn_rpc_conn *c)=
 
