@@ -671,6 +671,7 @@ Returns 0 on success and -1 when =off= is out of range.
 
 Copy =sz= elements starting at =off= into =data=.
 Returns the count copied, or -1 on an error.
+=capn_getv1= writes only the requested bits, so the bits of the last byte past the count keep their old value.
 =capn_getv1= requires a byte-aligned =off=.
 
 =int capn_setv1(capn_list1 p, int off, const uint8_t *data, int sz)=

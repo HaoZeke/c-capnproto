@@ -21,6 +21,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - The test sets `UBSAN_OPTIONS=halt_on_error=1`, so a misaligned store in the header writer fails it under UBSan.
 - `ListAccess.SetvChangesOnlyTheRequestedElements` calls `capn_setv8`, `capn_setv16`, `capn_setv32` and `capn_setv64` on a list of that width and on a composite list, with guard words before, between and after, and checks that only the requested elements change.
 - The composite values it reads back with `getv` match `capnp convert binary:text` from C++ 1.6.1.
+- `ListAccess.BitVectorsChangeOnlyTheRequestedBits` does the same for `capn_setv1` and `capn_getv1` on a bit list of 40, with guard words around the list, guard bytes around the read buffer, and the negative, unaligned and past-end offsets that return -1.
 - `Stream.StreamAndPackedReadersStopAt511Segments` checks that `capn_init_fp`, `capn_init_fd` and packed `capn_init_mem` read 511 segments and refuse 512 and 513, as C++ 1.6.1 `InputStreamMessageReader` and `PackedMessageReader` do.
 - `capn_rpc_resolve_exception_type` rejects an exported promise with an `Exception.Type`, and types above 3 send 0.
 
@@ -60,6 +61,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Fixed
 
+- `capn_getv1` leaves the bits of the caller's last byte past the requested count as they were, as `capn_setv1` does in the list.
+- Before, it copied the whole last byte and overwrote up to 7 bits of the caller's buffer.
+- A NULL `data` with a nonzero count returns -1 from `capn_getv1`, as it does from `capn_setv1`.
 - A relayed Return exception keeps its type instead of becoming 0, and types above 3 become 0 as in Cap'n Proto C++ 1.6.1.
 - A relayed Return exception reason gains the prefix "remote exception: " once, as in Cap'n Proto C++ 1.6.1.
 - A received Abort is answered with 1 Abort that carries its type and prefixed reason, as Cap'n Proto C++ 1.6.1 does.

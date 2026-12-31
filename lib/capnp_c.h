@@ -412,7 +412,8 @@ CAPN_EXPORT int capn_set_data(capn_ptr p, int off, capn_data tgt);
  * off specifies how far into the list to start
  * sz indicates the number of elements to get
  * The function returns the number of elements read or -1 on an error.
- * off must be byte aligned for capn_getv1
+ * off must be byte aligned for capn_getv1. capn_getv1 leaves the bits of
+ * the last byte of data past the count unchanged.
  */
 CAPN_EXPORT int capn_get1(capn_list1 p, int off);
 CAPN_EXPORT uint8_t capn_get8(capn_list8 p, int off);

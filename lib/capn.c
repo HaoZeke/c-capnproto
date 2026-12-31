@@ -3468,7 +3468,7 @@ int capn_set1(capn_list1 l, int off, int val) {
 
 int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 	/* Note we only support aligned reads */
-	int n;
+	int n, whole;
 	capn_ptr p;
 	capn_resolve(&l.p);
 	p = l.p;
@@ -3479,7 +3479,7 @@ int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 	n = sz < p.len - off ? sz : p.len - off;
 	if (n == 0)
 		return 0;
-	if (!p.data)
+	if (!p.data || !data)
 		return -1;
 	{
 		size_t have = bit_list_nbytes(&p);
@@ -3500,7 +3500,16 @@ int capn_getv1(capn_list1 l, int off, uint8_t *data, int sz) {
 		copy_bytes = ((size_t) n + 7u) / 8u;
 		if (copy_bytes > have)
 			copy_bytes = have;
-		memcpy(data, p.data + byte_off, copy_bytes);
+		whole = n / 8;
+		if ((size_t) whole > copy_bytes)
+			whole = (int) copy_bytes;
+		memcpy(data, p.data + byte_off, (size_t) whole);
+		if ((n & 7) && (size_t) whole < copy_bytes) {
+			/* Leave the caller's bits past the last element alone. */
+			uint8_t keep = (uint8_t) (0xff << (n & 7));
+			uint8_t src = (uint8_t) p.data[byte_off + (size_t) whole];
+			data[whole] = (uint8_t) ((data[whole] & keep) | (src & ~keep));
+		}
 	}
 	return n;
 }

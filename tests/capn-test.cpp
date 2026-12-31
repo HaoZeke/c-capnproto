@@ -1515,6 +1515,59 @@ static void setv_guarded(int (*setv)(L, int, const T *, int),
   }
 }
 
+/* The width 1 form of setv_guarded. A bit list of 40 sits between 2
+ * guard words, and the read goes into a buffer with a guard byte on each
+ * side. Only the requested bits change on either side. */
+TEST(ListAccess, BitVectorsChangeOnlyTheRequestedBits) {
+  Session ctx;
+  struct capn_segment *seg = capn_root(&ctx.capn).seg;
+  capn_ptr before = capn_new_list(seg, 1, 8, 0);
+  capn_list1 l = capn_new_list1(seg, 40);
+  capn_ptr after = capn_new_list(seg, 1, 8, 0);
+  ASSERT_EQ(CAPN_BIT_LIST, l.p.type);
+  memset(before.data, 0xA5, 8);
+  memset(l.p.data, 0x5A, 5);
+  memset(after.data, 0xA5, 8);
+  std::vector<uint8_t> want(seg->data, seg->data + seg->len);
+  const size_t at = (size_t) (l.p.data - seg->data);
+  const uint8_t src[4] = {0x11, 0x22, 0x3c, 0x44};
+
+  EXPECT_EQ(20, capn_setv1(l, 8, src, 20));
+  want[at + 1] = 0x11;
+  want[at + 2] = 0x22;
+  want[at + 3] = (uint8_t) ((0x5A & 0xf0) | (0x3c & 0x0f));
+  EXPECT_EQ(8, capn_setv1(l, 32, src, 20));
+  want[at + 4] = 0x11;
+  EXPECT_EQ(0, capn_setv1(l, 40, src, 1));
+  EXPECT_EQ(-1, capn_setv1(l, 48, src, 1));
+  EXPECT_EQ(-1, capn_setv1(l, -8, src, 1));
+  EXPECT_EQ(-1, capn_setv1(l, 3, src, 1));
+  EXPECT_EQ(-1, capn_setv1(l, 0, src, -1));
+  EXPECT_EQ(want, std::vector<uint8_t>(seg->data, seg->data + seg->len));
+
+  uint8_t out[8];
+  memset(out, 0xC3, sizeof out);
+  EXPECT_EQ(20, capn_getv1(l, 8, out + 1, 20));
+  EXPECT_EQ(0xC3, out[0]);
+  EXPECT_EQ(0x11, out[1]);
+  EXPECT_EQ(0x22, out[2]);
+  EXPECT_EQ((0xC3 & 0xf0) | (0x3c & 0x0f), out[3]);
+  for (int i = 4; i < 8; i++)
+    EXPECT_EQ(0xC3, out[i]) << i;
+  memset(out, 0xC3, sizeof out);
+  EXPECT_EQ(8, capn_getv1(l, 32, out + 1, 20));
+  EXPECT_EQ(0x11, out[1]);
+  EXPECT_EQ(0xC3, out[0]);
+  EXPECT_EQ(0xC3, out[2]);
+  memset(out, 0xC3, sizeof out);
+  EXPECT_EQ(0, capn_getv1(l, 40, out + 1, 1));
+  EXPECT_EQ(-1, capn_getv1(l, 48, out + 1, 1));
+  EXPECT_EQ(-1, capn_getv1(l, -8, out + 1, 1));
+  EXPECT_EQ(-1, capn_getv1(l, 3, out + 1, 1));
+  EXPECT_EQ(-1, capn_getv1(l, 0, out + 1, -1));
+  EXPECT_EQ(0xC3, out[1]);
+}
+
 TEST(ListAccess, SetvChangesOnlyTheRequestedElements) {
   setv_guarded<uint8_t, capn_list8>(capn_setv8, capn_getv8, "8");
   setv_guarded<uint16_t, capn_list16>(capn_setv16, capn_getv16, "16");
@@ -1551,7 +1604,7 @@ TEST(ListAccess, BitVectorsStayWithinTheRequestedCount) {
   memset(out, 0xaa, sizeof(out));
   EXPECT_EQ(12, capn_getv1(l, 0, out, 12));
   EXPECT_EQ(0xff, out[0]);
-  EXPECT_EQ(0x0f, out[1]);
+  EXPECT_EQ(0xaf, out[1]) << "bits 12 to 15 of the caller's byte changed";
   EXPECT_EQ(0xaa, out[2]) << "read past the requested twelve bits";
 
   /* A partial last byte must not clobber the bits after it. */
