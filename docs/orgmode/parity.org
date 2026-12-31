@@ -148,5 +148,11 @@ The trust model is =SECURITY.md=.
 =capnpc-c= checks each struct node of the request the way the Cap'n Proto C++ 1.6.1 =SchemaLoader= does for =capnpc-c++=.
 A slot or union discriminant that ends past its section is refused, with the bound computed in 64 bits.
 A group field must name a group whose =scopeId= is the struct holding the field.
+A group node's =scopeId= must be nonzero and must name a struct.
+A union needs at least 2 members, and its =discriminantCount= must equal the number of fields with a discriminant value.
+Each discriminant value must be below that count and appear once.
 The plugin prints the node name and the reason and exits with status 2.
-=tests/cgr-validate-check.sh= changes a request in 7 ways that =capnpc-c++= 1.6.1 refuses and 1.4.0 accepts.
+A group larger than its scope grows the scope, and every scope above it, to the group's size, as 1.6.1 does.
+=tests/cgr-validate-check.sh= changes a request in 16 ways that =capnpc-c++= 1.6.1 refuses.
+1.4.0 accepts 10 of them.
+A 17th change gives a group 9 data words, and both 1.6.1 and =capnpc-c= then size its struct at 9 words.

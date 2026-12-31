@@ -1,6 +1,7 @@
 // Reads a CodeGeneratorRequest for tests/cgr-validate.capnp on stdin,
 // applies one named change, and writes it to stdout.
-// Cap'n Proto C++ 1.6.1 capnpc-c++ refuses each changed request.
+// Cap'n Proto C++ 1.6.1 capnpc-c++ refuses each changed request except
+// group-big, where it grows S to the 9 data words of S.g.
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <capnp/schema.capnp.h>
@@ -33,6 +34,21 @@ int main(int argc, char **argv) {
   else if (mode == "group-scope") Sg.setScopeId(T.getId());
   else if (mode == "group-shared") field(T, "h").getGroup().setTypeId(Sg.getId());
   else if (mode == "group-not-group") field(S, "g").getGroup().setTypeId(T.getId());
+  else if (mode == "disc-offset-max") Su.getStruct().setDiscriminantOffset(0xffffffffu);
+  else if (mode == "disc-offset-past") Su.getStruct().setDiscriminantOffset(
+      S.getStruct().getDataWordCount() * 4u);
+  else if (mode == "u64-offset-wrap") field(S, "a").getSlot().setOffset(0x7fffffffu);
+  else if (mode == "u64-offset-past") field(S, "a").getSlot().setOffset(
+      S.getStruct().getDataWordCount());
+  else if (mode == "disc-count-more") T.getStruct().setDiscriminantCount(2);
+  else if (mode == "disc-count-less") Su.getStruct().setDiscriminantCount(3);
+  else if (mode == "disc-count-one") {
+    Su.getStruct().setDiscriminantCount(1);
+    field(Su, "q").setDiscriminantValue(0xffff);
+  }
+  else if (mode == "group-scope-zero") Sg.setScopeId(0);
+  else if (mode == "group-flag") Sg.getStruct().setIsGroup(false);
+  else if (mode == "group-big") Sg.getStruct().setDataWordCount(9);
   else if (mode != "none") return 2;
   kj::FdOutputStream os(1);
   writeMessage(os, out);

@@ -1021,14 +1021,32 @@ static void validate_struct(struct node *n) {
 	struct Node *nd = &n->n;
 	uint64_t data_bits = (uint64_t) nd->_struct.dataWordCount * 64u;
 	uint64_t ptrs = nd->_struct.pointerCount;
+	int nfields = capn_len(nd->_struct.fields);
+	unsigned ndisc = nd->_struct.discriminantCount, nplain = 0;
+	unsigned char *seen = NULL;
 	int j;
 
-	if (nd->_struct.discriminantCount > 0 &&
-	    ((uint64_t) nd->_struct.discriminantOffset + 1u) * 16u > data_bits)
-		schema_fail(nd, "union discriminant is out-of-bounds");
-	for (j = 0; j < capn_len(nd->_struct.fields); j++) {
+	if (ndisc > 0) {
+		if (ndisc == 1)
+			schema_fail(nd, "union must have at least two members");
+		if (ndisc > (unsigned) nfields)
+			schema_fail(nd, "struct can't have more union fields than total fields");
+		if (((uint64_t) nd->_struct.discriminantOffset + 1u) * 16u > data_bits)
+			schema_fail(nd, "union discriminant is out-of-bounds");
+		seen = calloc(ndisc, 1);
+		if (!seen)
+			schema_fail(nd, "out of memory");
+	}
+	for (j = 0; j < nfields; j++) {
 		struct Field f;
 		get_Field(&f, nd->_struct.fields, j);
+		if (f.discriminantValue != 0xFFFF) {
+			if (f.discriminantValue >= ndisc || seen[f.discriminantValue])
+				schema_fail(nd, "invalid discriminantValue");
+			seen[f.discriminantValue] = 1;
+		} else if (++nplain > (unsigned) nfields - ndisc) {
+			schema_fail(nd, "discriminantCount did not match fields");
+		}
 		if (f.which == Field_slot) {
 			struct Type t;
 			uint64_t bits = 0, is_ptr = 0, off = f.slot.offset;
@@ -1051,6 +1069,39 @@ static void validate_struct(struct node *n) {
 				schema_fail(nd, "group field's type is not a group scoped to this struct");
 		}
 	}
+	if (nd->_struct.isGroup) {
+		const struct node *sc = nd->scopeId ? find_node_mayfail(nd->scopeId) : NULL;
+		if (!sc || sc->n.which != Node__struct)
+			schema_fail(nd, "group node's scope must be a struct");
+	}
+	free(seen);
+}
+
+/* A group shares its scope's storage, so each scope grows to hold its
+ * groups, up to the top-level struct. Sizes only grow and are bounded,
+ * so the loop ends even on a scope cycle. */
+static void grow_group_scopes(struct node *structs) {
+	struct node *n;
+	int grew;
+
+	do {
+		grew = 0;
+		for (n = structs; n != NULL; n = n->next) {
+			struct node *sc;
+
+			if (!n->n._struct.isGroup)
+				continue;
+			sc = find_node(n->n.scopeId);
+			if (sc->n._struct.dataWordCount < n->n._struct.dataWordCount) {
+				sc->n._struct.dataWordCount = n->n._struct.dataWordCount;
+				grew = 1;
+			}
+			if (sc->n._struct.pointerCount < n->n._struct.pointerCount) {
+				sc->n._struct.pointerCount = n->n._struct.pointerCount;
+				grew = 1;
+			}
+		}
+	} while (grew);
 }
 
 static const char *xor_member(struct field *f) {
@@ -2796,6 +2847,7 @@ int main() {
 	}
 	for (n = all_structs; n != NULL; n = n->next)
 		validate_struct(n);
+	grow_group_scopes(all_structs);
 
 	for (n = all_files; n != NULL; n = n->next) {
 		struct str b = STR_INIT;

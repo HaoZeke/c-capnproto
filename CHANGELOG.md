@@ -35,6 +35,10 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capnpc-c` refuses a request whose slot or union discriminant offset ends past its section, with the bound computed in 64 bits.
 - `capnpc-c` refuses a group field unless its type is a group scoped to the struct holding the field.
 - Both exit with status 2, where `capnpc-c` used to emit wrapped offsets or crash; `capnpc-c++` 1.6.1 refuses the same requests.
+- `capnpc-c` refuses a union with 1 member, a `discriminantCount` that differs from the number of union fields, and a repeated or out-of-range discriminant value.
+- `capnpc-c` requires a group node's `scopeId` to name a struct node, and refuses 0.
+- A group field whose type names a plain struct is refused with status 2, where `capnpc-c` used to run without end.
+- `capnpc-c` grows a struct to the size of a larger group inside it, up the scope chain, as Cap'n Proto C++ 1.6.1 does.
 
 ## [0.5.1] - 2026-12-31
 
