@@ -127,7 +127,7 @@ The walk-through, including the command that generates C into `build/tutorial`, 
 | Interop | `docs/orgmode/interop.org` | `capnp` CLI and the sibling runtimes |
 | RPC | `docs/orgmode/rpc.org` | Levels 1 through 4 |
 | Reference | `docs/orgmode/reference.org` | Public types and every `CAPN_EXPORT` function |
-| Parity | `docs/orgmode/parity.org` | Cap'n Proto 1.6.1 coverage |
+| Parity | `docs/orgmode/parity.org` | Cap'n Proto 1.4.0 coverage |
 | Contributing | `docs/orgmode/contributing.org` | Tests, fuzzing, versions |
 | Citing and badges | `docs/orgmode/citing.org` | Citation metadata, self-hosted badges, machine-readable guides |
 | Security | `SECURITY.md` | Trust model and `capn_validate` |

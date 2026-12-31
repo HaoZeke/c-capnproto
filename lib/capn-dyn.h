@@ -202,23 +202,6 @@ CAPN_EXPORT int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_
  * $Json.flatten is left as a nested object. */
 #define CAPN_DYN_PLAIN 2
 
-/* Malformed input. The printers set decode_err in the session to 1 when
- * a read fails, and go on with the rest of the message.
- * The 2 text printers return a document for every input. They leave out
- * a pointer that fails to read, and stop a chain at the nesting limit.
- * capn_dyn_to_json returns a document in the same way after a traversal
- * or nesting stop and after a pointer of the wrong kind. It returns NULL
- * for a pointer outside the message, a broken composite list tag, a
- * cycle, out of memory, and a set AnyPointer or capability field, which
- * JsonCodec fails on, and sets decode_err to 1 then too.
- * Text prints a set AnyPointer field as <opaque pointer> and leaves its
- * target unread.
- * Either sign means the output omits part of the message. Clear
- * decode_err before the call to test it after.
- * Cap'n Proto C++ 1.6.1 TextCodec, JsonCodec and kj::str throw on each
- * of those inputs. `capnp decode` and `capnp convert` print the
- * document with defaults in place of the failed pointers, then an error. */
-
 /* Single-line text format, as `capnp decode --short` prints it. Returns
  * a malloc'd string, or NULL on out of memory. */
 CAPN_EXPORT char *capn_dyn_to_text(const struct capn_dyn_struct *s, capn_ptr st);
@@ -250,16 +233,6 @@ CAPN_EXPORT int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *
 CAPN_EXPORT int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *text,
                        size_t len, struct capn_segment *seg, capn_ptr *out,
                        struct capn_dyn_error *err);
-
-/* Threads. The printers and builders keep no global state, so calls on
- * different sessions may run at the same time. The printers may also run
- * on several threads over one reader session, as a Cap'n Proto C++ message
- * reader may, when the session has no `lookup` callback, so every segment
- * is linked before the first read. They share the traversal budget, which
- * moves with relaxed atomics on GCC and Clang, and they set decode_err
- * the same way. A builder writes its segment, so 2 builders need 2
- * sessions. capn_ok and capn_clear_err read and clear decode_err with plain
- * accesses, so call them only after the reader threads have joined. */
 
 #ifdef __cplusplus
 }

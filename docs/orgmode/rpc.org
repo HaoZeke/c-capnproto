@@ -161,11 +161,6 @@ settle it with =capn_rpc_resolve=, =capn_rpc_resolve_import=, or
 =capn_rpc_resolve_exception=. =capn_rpc_promise_state= reports whether
 a Resolve has been applied to an import.
 
-=capn_rpc_resolve_exception_type= rejects with a chosen exception type.
-A Return exception that this vat relays for a forwarded call keeps its
-type. A type above 3 becomes 0, and the reason gains the prefix
-"remote exception: " once, as in Cap'n Proto C++ 1.6.1.
-
 A dispatch that returns =CAPN_RPC_PENDING= keeps the results pointer.
 You record =capn_rpc_current_question= and =capn_rpc_current_generation=
 before you return. Later you fill that pointer, or the pointer from
@@ -253,7 +248,7 @@ or a =partNum= outside that count is rejected on its own. The vat holds
 part arrives. The results are a =JoinResult=. On a match, exactly 1 of
 those Returns carries the capability. A part that does not name a
 capability this vat hosts fails the set, and those Returns carry no
-capability. Cap'n Proto C++ 1.6.1 answers =Join= with unimplemented, so
+capability. Cap'n Proto C++ 1.4.0 answers =Join= with unimplemented, so
 a C++ peer does not complete this exchange.
 
 * Generated stubs
@@ -361,9 +356,3 @@ handled the frame.
 A not-yet-answered question becomes answered and failed.
 It stores no Return on the sender and on the receiver.
 =capn_rpc_handle= on an aborted connection returns -1.
-The receiver sends 1 =Abort= back, as Cap'n Proto C++ 1.6.1 does.
-That reply keeps types 0 to 3 and sends 0 for any other type.
-Its reason gains the prefix "remote exception: " once.
-The first side handles no more frames, so it never answers the reply.
-A send callback that writes to a socket should ignore =SIGPIPE=.
-The peer may close right after its Abort.

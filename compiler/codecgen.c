@@ -25,7 +25,7 @@ static void fail(int code, const char *fmt, ...) {
   exit(code);
 }
 
-const char *get_text_annotation(Annotation_list l, uint64_t id) {
+const char *get_text_annotation(Annotation_list l, unsigned long id) {
   int i;
 
   for (i = capn_len(l) - 1; i >= 0; i--) {

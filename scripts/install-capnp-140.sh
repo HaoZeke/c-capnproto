@@ -1,23 +1,12 @@
 #!/usr/bin/env bash
-# Install Cap'n Proto C++ into /usr/local.
-# The reference is 1.6.1, the default. The C++ oracles and
-# JsonAnn.BudgetOracle140 run against it.
-# Pass 1.4.0 to build the previous reference for comparison.
-#
-# Usage: install-capnp.sh [version]
+# Install Cap'n Proto C++ 1.4.0 into /usr/local.
+# JsonAnn.BudgetOracle140 and the C++ oracles run for this version.
 set -euo pipefail
 
-want=${1:-1.6.1}
+want=1.4.0
 prefix=/usr/local
-case "$want" in
-  1.6.1) sum=7df1c88ff3923b90355186751f6cbe0a4720965229c86602ab2dc24dd0e7ac50 ;;
-  1.4.0) sum=fa02378ad522b318916b9ad928d1372fc9abd43dd1f4f0392e50450f5c87828f ;;
-  *)
-    echo "install-capnp.sh: no checksum for capnp ${want}" >&2
-    exit 1
-    ;;
-esac
-url=https://capnproto.org/capnproto-c++-${want}.tar.gz
+sum=fa02378ad522b318916b9ad928d1372fc9abd43dd1f4f0392e50450f5c87828f
+url=https://capnproto.org/capnproto-c++-1.4.0.tar.gz
 
 as_root() {
   if [[ "$(id -u)" -eq 0 ]]; then
@@ -88,7 +77,7 @@ build() {
 
 install_stage() {
   as_root mkdir -p "$prefix"
-  as_root cp -Rf "${stage}${prefix}/." "${prefix}/"
+  as_root cp -R "${stage}${prefix}/." "${prefix}/"
 }
 
 refresh_ld() {

@@ -43,8 +43,6 @@ fuzz/in/*
 !fuzz/in/Person.bin
 !fuzz/in/cap-index-frame.bin
 !fuzz/in/dyn-cap-16.bin
-!fuzz/in/huge-segment-table.bin
-!fuzz/in/many-segments.bin
 fuzz/out
 fuzz/read-mem*
 fuzz/read-fp*

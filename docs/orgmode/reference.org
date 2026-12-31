@@ -22,19 +22,19 @@ These names are in =lib/capnp_c.h= unless the line names another header.
 A generated header stops the build when that value differs.
 
 =struct capn= is one session.
-You set =lookup=, =create=, and =user=.
-=capn_init_malloc= fills =create=.
+You set =lookup=, =create=, =create_local=, and =user=.
+=capn_init_malloc= fills =create= and =create_local=.
 =traversal_limit= of 0 selects =CAPN_TRAVERSAL_DEFAULT=.
 =nesting_limit= of 0 selects =CAPN_NESTING_DEFAULT=.
 You set either field after init and before a read or =capn_validate=.
 =decode_err= is the sticky flag =capn_ok= reads.
 =traversal_used= counts bytes a walk has charged.
-A nonzero =dup_copy= makes a deep copy refuse a capability.
-=capn_write_flat= sets it on its scratch session.
+=dup_copy= of 0 keeps the alias-or-refuse copy.
+A nonzero =dup_copy= duplicates a shared object and copies an overlapping pointer.
+A cycle still fails.
 =segnum=, =copy=, =segtree=, =seglist=, =lastseg=, =copylist=,
 =dup_busy=, =dup_at=, =dup_nbusy=, and =dup_cap= belong to the library.
-=create_local=, =copy=, =copylist=, the four =dup_= fields after =dup_copy=, and =struct capn_dup_key= are unused.
-They keep the layout of =struct capn=.
+=struct capn_dup_key= is one object a duplicating copy is still walking.
 
 =struct capn_segment= is one segment.
 =id= is the segment id a far pointer stores.
@@ -168,8 +168,7 @@ Later sections give the arguments and the return value.
 =capn_new_list64=, =capn_init_malloc=, =capn_init_fp=, =capn_init_mem=,
 =capn_init_fp_max=, =capn_init_mem_max=, =capn_init_fd=, =capn_size=,
 =capn_write_fp=, =capn_write_fd=, =capn_write_mem=, =capn_write_flat=,
-=capn_write_flat_packed=, =capn_init_flat=, =capn_init_flat_packed=,
-=capn_free=, and =capn_reset_copy=.
+=capn_write_flat_packed=, =capn_free=, and =capn_reset_copy=.
 
 The same header inlines =capn_read8=, =capn_read16=, =capn_read32=,
 =capn_read64=, =capn_write1=, =capn_write8=, =capn_write16=,
@@ -193,7 +192,6 @@ Outside a kernel build it also inlines =capn_to_f32=, =capn_to_f64=,
 =capn_rpc_send_abort=, =capn_rpc_is_aborted=, =capn_rpc_set_bootstrap=,
 =capn_rpc_export=, =capn_rpc_export_promise=, =capn_rpc_resolve=,
 =capn_rpc_resolve_import=, =capn_rpc_resolve_exception=,
-=capn_rpc_resolve_exception_type=,
 =capn_rpc_promise_state=, =capn_rpc_handle=, =capn_rpc_send_bootstrap=,
 =capn_rpc_send_call=, =capn_rpc_send_pipelined_call=,
 =capn_rpc_new_export_cap=, =capn_rpc_new_import_cap=,
@@ -260,12 +258,12 @@ The step belongs to that session, so a second session does not continue it.
 
 =void capn_free(struct capn *c)=
 
-Free segment bodies.
+Free segment bodies and the copy tree.
 The caller owns the =struct capn= storage itself.
 
 =void capn_reset_copy(struct capn *c)=
 
-A deep copy keeps no copy tree, so this frees nothing a copy made.
+Free segments allocated for a deep copy and clear the copy tree.
 The message segments stay.
 
 =void capn_append_segment(struct capn *c, struct capn_segment *s)=
@@ -296,11 +294,6 @@ Byte count of the unpacked stream, including the segment table.
 Packed output can be larger, so this size is only a bound for
 =capn_write_mem= with the packed flag clear.
 It returns -1 when the session has no segments.
-The segment table is counted in =size_t=, so 2^30 segments give a
-table of 4294967304 bytes.
-A table that =size_t= cannot hold, 2^30 - 2 or more segments on a
-32-bit host, returns -1 here and from =capn_write_mem=, =capn_write_fp=
-and =capn_write_fd=.
 
 =int64_t capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int packed)=
 
@@ -309,9 +302,6 @@ A packed flag of 0 writes the unpacked framing.
 Any other value writes the packed codec.
 Returns the byte count, or -1 when the session has no segments or =sz=
 is too small.
-The packed form uses =p= as scratch for the unpacked segment table,
-so bytes past the returned count, up to =sz=, can change.
-=p= can be at any address; =tests/write-mem-odd-test.c= writes at offsets 0 to 7.
 
 =int capn_write_fp(struct capn *c, FILE *f, int packed)=
 
@@ -319,8 +309,6 @@ Write the stream to a =FILE*=.
 The packed flag matches =capn_write_mem=.
 A successful write returns the byte count as an =int=.
 A null =FILE*= returns -1.
-An unpacked stream longer than =INT_MAX= bytes returns -1 before any byte is written.
-A packed stream that turns out longer than =INT_MAX= bytes is written whole and returns -1.
 A kernel build returns -1.
 
 =int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed)=
@@ -329,7 +317,6 @@ Write the stream through a callback with the shape of POSIX =write=.
 The callback must be non-NULL. Passing NULL is undefined. It crashes today.
 Returns the byte count when the bytes are written.
 It returns -1 when the session has no segments or a write fails.
-A stream longer than =INT_MAX= bytes returns -1 as =capn_write_fp= does.
 
 =int64_t capn_write_flat(struct capn *c, uint8_t *p, size_t sz)=
 
@@ -367,26 +354,6 @@ Returns 0 on success and -1 on a short read or a rejected frame.
 
 =capn_init_fp= with the same cap rule as =capn_init_mem_max=.
 
-=int capn_init_flat(struct capn *c, const uint8_t *p, size_t sz)=
-
-Copy flat bytes, one segment and no segment table, out of =p=.
-These are the bytes =capnp convert flat:binary= reads and =capn_write_flat= writes.
-Every whole word becomes segment 0.
-That tool drops 1 to 7 trailing bytes, and so does this call.
-Fewer than 8 bytes give a segment of 0 words.
-A root read on it returns =CAPN_NULL= and sets =decode_err=.
-A segment larger than 64 MiB returns -1, the =capn_init_mem= cap.
-Returns 0 on success.
-The caller's buffer can be reused after the call.
-=capn_validate= walks the pointer graph after it.
-
-=int capn_init_flat_packed(struct capn *c, const uint8_t *p, size_t sz)=
-
-Unpack flat-packed bytes, the input of =capnp convert flat-packed:binary=, into segment 0.
-A tag whose bytes run past =sz= returns -1.
-The 64 MiB cap applies to the unpacked size, checked before the allocation.
-A zero run after the root adds zero words to the segment.
-
 =int capn_init_fd(struct capn *c, ssize_t (*read_fd)(int fd, void *p, size_t count), int fd, int packed)=
 
 Read one framed message through a callback with the shape of POSIX =read=.
@@ -415,16 +382,6 @@ The data pointer stays the same.
 A slot that already holds a pointer copies the object.
 A composite list element is copied.
 An object from another message is copied.
-A copy follows every pointer again, as C++ 1.6.1 =copyPointer= does.
-Two pointers to one object give 2 copies.
-Two sets from one source give 2 separate copies.
-The copy reads the source with that session's nesting limit and charges its traversal budget.
-A source in a standalone segment, whose =capn= is NULL, is charged against a 64 MiB default per call.
-A cycle reaches the nesting limit and returns -1.
-After -1 the slot points at the levels copied before the refusal, as C++ 1.6.1 leaves them.
-A composite list takes 1 stack entry for all its elements.
-A shared graph returns -1 when it spends the budget, and =capn_ok= on the source is 0.
-The walk keeps one stack entry per level on the heap, so a deep source needs no C stack.
 A capability pointer stores its index.
 An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.
@@ -437,75 +394,71 @@ A null replacement of that claim returns -1 and leaves the pointer.
 A non-null replacement of an old body that starts outside the segment is stored.
 A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
-A claim 1 word past the end is refused the same way.
-C++ 1.6.1 faults with signal 11 when the bytes past that segment are unmapped.
-When those bytes are mapped, C++ 1.6.1 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
-That write is outside the segment, and parity.org records the refusal here as an exception.
-A far claim that ends at the end of its segment is cleared.
+C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.
+When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
 A 100-word far claim in an 816-byte segment clears offsets 0 through 815.
 Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
 The following word keeps the bytes it held.
-C++ 1.6.1 =clear= zeros that fitting body.
+C++ 1.4.0 =clear= zeros that fitting body.
 A list element that points at itself is written as a near self-pointer.
 A composite list element set to itself keeps its bytes.
-C++ 1.6.1 =setWithCaveats= keeps those bytes.
+C++ 1.4.0 =setWithCaveats= keeps those bytes.
 A text element =hi= set to itself keeps length 2.
 Both bytes are 0.
-C++ 1.6.1 =set= leaves that text length 2 with both bytes 0.
+C++ 1.4.0 =set= leaves that text length 2 with both bytes 0.
 A data byte set to itself becomes 0.
-C++ 1.6.1 =set= leaves that data byte 0.
+C++ 1.4.0 =set= leaves that data byte 0.
 A pointer-list struct byte set to itself becomes 0.
-C++ 1.6.1 =set= leaves that struct byte 0.
+C++ 1.4.0 =set= leaves that struct byte 0.
 A struct pointer set to the object it names is rewritten.
 The old body is cleared.
 The new pointer carries that struct's data size and pointer count.
 The slot offset is the distance to where the copy lands.
 An 8-byte struct with nothing after it yields =0x0000000100000004= on a little-endian host.
 A 16-byte struct with nothing after it yields =0x0000000200000008=.
-C++ 1.6.1 =initAsAnyStruct(1, 0)= with nothing after it writes =0x0000000100000000=.
-C++ 1.6.1 =initAsAnyStruct(2, 0)= with nothing after it writes =0x0000000200000000=.
-C++ 1.6.1 =set(asReader())= writes =0x0000000100000004= for that 8-byte struct.
-C++ 1.6.1 =set(asReader())= writes =0x0000000200000008= for that 16-byte struct.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= with nothing after it writes =0x0000000100000000=.
+C++ 1.4.0 =initAsAnyStruct(2, 0)= with nothing after it writes =0x0000000200000000=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000004= for that 8-byte struct.
+C++ 1.4.0 =set(asReader())= writes =0x0000000200000008= for that 16-byte struct.
 A one-word struct followed by an 8-byte sibling yields =0x0000000100000008=.
 That sibling byte stays =0x22=.
-C++ 1.6.1 =initAsAnyStruct(1, 0)= with that sibling writes =0x0000000100000000=.
-C++ 1.6.1 =set(asReader())= writes =0x0000000100000008= for that 8-byte sibling.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= with that sibling writes =0x0000000100000000=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000008= for that 8-byte sibling.
 A two-word struct followed by a one-word sibling yields =0x000000020000000c=.
-C++ 1.6.1 =initAsAnyStruct(2, 0)= with that sibling writes =0x0000000200000000=.
-C++ 1.6.1 =set(asReader())= writes =0x000000020000000c= for that one-word sibling.
+C++ 1.4.0 =initAsAnyStruct(2, 0)= with that sibling writes =0x0000000200000000=.
+C++ 1.4.0 =set(asReader())= writes =0x000000020000000c= for that one-word sibling.
 Pointer 0 of a 0-data 2-pointer struct yields =0x000000010000000c=.
 That pointer names a one-word struct. Pointer 1 names a one-word struct.
 That pointer-1 byte stays =0x22=.
-C++ 1.6.1 =initAsAnyStruct(1, 0)= on =Msg.unused= writes =0x0000000100000004=.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on =Msg.unused= writes =0x0000000100000004=.
 =initOne()= leaves that word.
-C++ 1.6.1 =set(asReader())= writes =0x000000010000000c= for that pointer.
+C++ 1.4.0 =set(asReader())= writes =0x000000010000000c= for that pointer.
 An 8-byte struct with a gap struct in front yields =0x0000000100000008=.
 A 16-byte struct with a gap struct in front yields =0x000000020000000c=.
 The old body byte is 0.
 The gap byte stays =0x11=.
-C++ 1.6.1 =adoptOne= leaves =0x0000000100000004= for that 8-byte layout.
-C++ 1.6.1 =adoptOne= leaves =0x0000000200000004= for that 16-byte layout.
-C++ 1.6.1 =Msg.setOne= writes =0x0000000100000008= for that 8-byte layout.
-C++ 1.6.1 =Msg.setOne= writes =0x000000020000000c= for that 16-byte layout.
+C++ 1.4.0 =adoptOne= leaves =0x0000000100000004= for that 8-byte layout.
+C++ 1.4.0 =adoptOne= leaves =0x0000000200000004= for that 16-byte layout.
+C++ 1.4.0 =Msg.setOne= writes =0x0000000100000008= for that 8-byte layout.
+C++ 1.4.0 =Msg.setOne= writes =0x000000020000000c= for that 16-byte layout.
 An empty struct's slot stays =0xfffffffc=.
 A sibling leaves that empty slot =0xfffffffc=.
-C++ 1.6.1 =initAsAnyStruct(0, 0)= writes =0xfffffffc=.
-C++ 1.6.1 leaves that empty slot =0xfffffffc=.
+C++ 1.4.0 =initAsAnyStruct(0, 0)= writes =0xfffffffc=.
+C++ 1.4.0 leaves that empty slot =0xfffffffc=.
 A far pointer set to its struct becomes the near pointer =0x0000000100000000= when the root segment has room.
 The far object's old body byte is 0.
-C++ 1.6.1 =set(asReader())= writes that near pointer.
+C++ 1.4.0 =set(asReader())= writes that near pointer.
 A full root segment of 501 words leaves the far pointer =0x0000000100000012=.
 The filler is 4000 bytes.
-C++ 1.6.1 =initAsAnyStruct(1, 0)= on that full segment writes =0x0000000100000002=.
-C++ 1.6.1 =set(asReader())= writes =0x0000000100000012= for that full segment.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on that full segment writes =0x0000000100000002=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000100000012= for that full segment.
 A 1-word first segment writes =0x0000000200000002=.
 The self-set of that struct writes =0x0000000200000012=.
-C++ 1.6.1 =initAsAnyStruct(1, 0)= on a 1-word first segment writes =0x0000000200000002=.
-C++ 1.6.1 =set(asReader())= writes =0x0000000200000012=.
-Those C++ 1.6.1 words are the stdout of =tests/cpp14-oracle.cc=, recorded in =tests/cpp14-oracle.out=.
-C++ 1.4.0 writes the same words and also faults with signal 11 on that guard page.
+C++ 1.4.0 =initAsAnyStruct(1, 0)= on a 1-word first segment writes =0x0000000200000002=.
+C++ 1.4.0 =set(asReader())= writes =0x0000000200000012=.
+Those C++ 1.4.0 words are the stdout of =tests/cpp14-oracle.cc=, recorded in =tests/cpp14-oracle.out=.
 Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh= and compares that file.
 Another capnp version exits 77. A missing pkg-config exits 77.
 Returns 0 when the slot is updated.
@@ -525,11 +478,6 @@ Any other kind becomes =CAPN_NULL= and sets =decode_err=.
 
 Accept null or a capability pointer.
 Any other kind sets =decode_err=.
-A capability reached through a far or double-far pointer also becomes
-=CAPN_NULL= and sets =decode_err=.
-C++ =readCapabilityPointer= reads only the word in the slot.
-=capn_getp= still returns that capability, and =capn_setp= copies it as
-a capability pointer.
 
 =void capn_resolve_struct_list(capn_ptr *p)=
 
@@ -656,10 +604,6 @@ A count of 0 is an empty non-null list.
 =uint64_t capn_get64(capn_list64 p, int off)=
 
 Read one element. An out-of-range index reads as 0.
-=capn_get1= on a list of 1-byte to 8-byte elements reads bit =off= of
-the list body, as C++ 1.6.1 reads =List(Bool)= from that list.
-=capn_set1= writes that bit.
-On a composite list both use bit 0 of element =off=.
 
 =int capn_set1(capn_list1 p, int off, int v)=
 =int capn_set8(capn_list8 p, int off, uint8_t v)=
@@ -679,7 +623,6 @@ Returns 0 on success and -1 when =off= is out of range.
 
 Copy =sz= elements starting at =off= into =data=.
 Returns the count copied, or -1 on an error.
-=capn_getv1= writes only the requested bits, so the bits of the last byte past the count keep their old value.
 =capn_getv1= requires a byte-aligned =off=.
 
 =int capn_setv1(capn_list1 p, int off, const uint8_t *data, int sz)=
@@ -691,9 +634,6 @@ Returns the count copied, or -1 on an error.
 Write =sz= elements from =data=.
 The caller's bytes are copied into the list.
 Returns the count written, or -1 on an error.
-A count past the end is cut to the elements left.
-A negative =off= or =sz=, or an =off= past the count, returns -1 and writes nothing.
-On a composite list each value goes to the start of its element, the field C++ 1.6.1 reads for a =List(UInt16)= and the other widths.
 =capn_setv1= requires a byte-aligned =off=.
 
 =capn_len= reads the element count of a wrapper whose member is =p=.
@@ -834,14 +774,11 @@ Returns 1 unless =f= is a union member that is not the active one.
 
 Read a scalar with the schema default applied.
 Bool is 0 or 1. Integers are zero-extended. Floats are IEEE bits.
-A slot whose offset ends past the data section reads the default.
-The bound is computed in 64 bits, as in the Cap'n Proto C++ 1.6.1 =SchemaLoader=.
 
 =int capn_dyn_set_bits(capn_ptr st, const struct capn_dyn_field *f, uint64_t bits)=
 
 Store raw bits into a scalar field.
 A scalar field returns the result of the matching =capn_write*= call.
-A slot whose offset ends past the data section returns -1 and writes nothing.
 A non-scalar field returns 0.
 
 =int capn_dyn_set_which(const struct capn_dyn_struct *s, capn_ptr st, const struct capn_dyn_field *f)=
@@ -879,17 +816,11 @@ integer. The field's width selects the conversion.
 Malloc a single-line text form, the same shape as =capnp decode --short=.
 Returns null when allocation fails. The caller frees the string.
 An enum descriptor whose =n= is =INT_MIN= is malformed and returns null.
-On a malformed message it still returns a document, leaves out each pointer that fails to read, and sets =decode_err= to 1.
-=capn_dyn_to_json= returns null and sets =decode_err= for a pointer outside the message, a broken composite list tag, or a cycle.
-It returns a document with =decode_err= set for a traversal or nesting stop and for a pointer of the wrong kind.
-Clear =decode_err= before a call to test it after.
-Cap'n Proto C++ 1.6.1 =TextCodec= and =JsonCodec= throw on all of these inputs, and =capnp decode= prints defaults in place of the failed pointers before its error.
 
 =char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
 
 Malloc the multi-line text form, the same shape as =capnp decode=
 without =--short=. The caller frees the string.
-Each level indents by 2 spaces with no upper bound, as Cap'n Proto C++ 1.6.1 does.
 It returns null in the same cases as =capn_dyn_to_text=.
 
 =char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st, int flags)=
@@ -946,12 +877,8 @@ Pretty output of a fork is written in one buffer.
 An allocation failure on that buffer returns no document, and decode_err is 1.
 A struct whose group contains a second group encodes that chain in full.
 A struct in a one-field list chain may store an integer beside the list.
-A set AnyPointer, AnyStruct, AnyList or Capability field returns no document, and decode_err is 1.
-Cap'n Proto C++ 1.6.1 JsonCodec has no encoding for those fields and fails on them.
-An active union arm of those kinds returns no document even when it is null, since the annotation handler encodes every active arm.
-With =CAPN_DYN_PLAIN=, a null active arm other than the first is =null=, and a null first arm is left out.
-Text prints a set field of those kinds as =<opaque pointer>= and leaves the target unread, so an out-of-bounds target is no error.
-A far pointer whose landing pad is out of bounds is left out of text and sets decode_err.
+A set AnyPointer stays out of the object, and the fields beside it remain.
+decode_err stays 0 on that object.
 A wire read of a list chain past that budget returns no document.
 Depths 64, 70, and 130 of a wire fork keep 1504 compact bytes, hash 3542452716, and 9440 spaced bytes, hash 3709321796.
 The 62-struct wire fork returns no document.
@@ -1000,12 +927,6 @@ Returns 0 and stores the struct in =out=.
 The caller still calls =capn_set_root=.
 Returns -1 and fills =err= when =err= is not null.
 =err->offset= is a byte index into the input, or -1 when unknown.
-A token inside 64 brackets fails with =value nests too deeply=, as in the Cap'n Proto C++ 1.6.1 lexer.
-64 brackets parse only when the innermost is empty.
-An integer literal wraps modulo 2^64 before the range check, so =18446744073709551617= is 1 in an =Int32= field and =-18446744073709551617= is -1.
-Decimal, octal and hex literals wrap the same way, and a float field takes the wrapped integer.
-A data literal =0x"..."= takes a lowercase =x= and at least 1 byte as pairs of hex digits.
-White space may sit between pairs but not inside one, so =0x""= and =0x"0 0"= fail.
 
 =int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *json, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 
@@ -1014,33 +935,10 @@ Build a struct from JSON. The return and the =err= struct match
 =capn_set_root= is still required.
 Repeated JSON keys fail with =duplicate JSON key= in the cases where
 =capn_dyn_to_json= returns null for them.
-A JSON string for a Float32 or Float64 field is read as kj =parseAs<double>= reads it.
-That is =strtod= in the process locale, and when =strtod= stops at a =.=, =strtod= again with that =.= replaced by the locale's radix.
-Under de_DE, ="0,75"= and ="0.75"= are both 0.75, and ="1,5.25"= fails.
-Leading white space is skipped, and the whole rest of the string must be the number.
-Hex floats, =nan= and =inf= in any case are accepted.
-An empty string, trailing white space, and any other trailing byte fail.
-JSON =null= for a float is NaN.
-A JSON string for an integer field is read with =strtoll= or =strtoull= over the whole string, as kj =parseAs= reads it.
-A JSON string keeps raw control bytes 0x01 to 0x1f and 0x7f, as Cap'n Proto C++ 1.6.1 JsonCodec does.
-A zero byte ends the JSON input, as it does for Cap'n Proto C++ 1.6.1 JsonCodec.
-Bytes after it are not read, so a value it cuts short fails.
-Leading white space and a =+= sign are accepted, base 16 applies only after =0x= or =-0x= at the start, and an unsigned string may not start with =-=.
-Other numbers in both decoders, and both printers, use a =.= radix under any process locale.
-
-The printers and builders keep no global state, so calls on different sessions may run at the same time.
-The printers may also run on several threads over one reader session when it has no =lookup= callback.
-Those threads share the traversal budget, which moves with relaxed atomics under GCC and Clang.
-A failed pointer read is classified through a private meter, so the session's limit and =lookup= stay as the caller set them.
 
 JSON field names and flatten follow the annotation ids of
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
-A =$Json.base64= or =$Json.hex= field takes =null=, =true=, =false= or a number as empty data, as a Cap'n Proto C++ 1.6.1 release build does.
-An array or an object for such a field fails.
-A discriminator selects its union member wherever it sits in the object, and an unknown discriminator string leaves the union alone.
-A second known discriminator for the same union fails, as Cap'n Proto C++ 1.6.1 does.
-=tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.6.1.
-The JSON codec source is the same in 1.4.0 and 1.6.1.
+=tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.4.0.
 
 * RPC
 
@@ -1205,14 +1103,6 @@ Returns 0 on success.
 Reject a promise. Queued calls are answered with =reason=.
 Returns 0 on success.
 
-=int capn_rpc_resolve_exception_type(struct capn_rpc_conn *c, int promise_id, int type, const char *reason)=
-
-Reject a promise with an rpc.capnp =Exception.Type=: 0 failed,
-1 overloaded, 2 disconnected or 3 unimplemented.
-The Resolve and the Returns of queued calls carry that type.
-Any other value sends 0, as Cap'n Proto C++ 1.6.1 does.
-Returns 0 on success.
-
 =int capn_rpc_promise_state(const struct capn_rpc_conn *c, uint32_t import_id, int *broken, int *to_export, uint32_t *target)=
 
 Returns 1 when a Resolve has been applied to =import_id=.
@@ -1260,7 +1150,6 @@ Send =Abort=.
 Each not-yet-answered question on this connection becomes answered and failed.
 It stores no Return.
 Returns the send callback's result.
-A received =Abort= sends 1 =Abort= back through the send callback.
 
 =int capn_rpc_is_aborted(const struct capn_rpc_conn *c)=
 
