@@ -699,6 +699,7 @@ struct ScopedLocale {
   std::string dir;
   std::string old_locpath;
   bool had_locpath = false;
+  bool set_locpath = false;
   bool ok = false;
   explicit ScopedLocale(std::initializer_list<const char *> names) {
     saved = setlocale(LC_ALL, NULL);
@@ -707,6 +708,8 @@ struct ScopedLocale {
         ok = true;
         return;
       }
+#if defined(__GLIBC__)
+    // Only glibc reads a locale that localedef wrote under LOCPATH.
     const char *name = *names.begin();
     char tmpl[] = "/tmp/capn-locale-XXXXXX";
     if (mkdtemp(tmpl) == NULL)
@@ -722,12 +725,14 @@ struct ScopedLocale {
       old_locpath = lp;
     }
     setenv("LOCPATH", dir.c_str(), 1);
+    set_locpath = true;
     ok = setlocale(LC_ALL, name) != NULL;
+#endif
   }
   // LOCPATH goes back first: under glibc a set LOCPATH hides the system
   // locales, so the saved locale would not load again.
   ~ScopedLocale() {
-    if (!dir.empty()) {
+    if (set_locpath) {
       if (had_locpath)
         setenv("LOCPATH", old_locpath.c_str(), 1);
       else
