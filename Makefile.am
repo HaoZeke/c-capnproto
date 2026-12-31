@@ -175,6 +175,7 @@ EXTRA_DIST += \
 	tests/uses-nested.capnp \
 	interop/frame_le.h \
 	tests/frame-le-test.c \
+	tests/frame-read-test.c \
 	interop/mirror.capnp \
 	interop/reflect_client.c++ \
 	interop/reflect_server.c \
