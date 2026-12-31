@@ -234,6 +234,16 @@ CAPN_EXPORT int capn_dyn_from_text(const struct capn_dyn_struct *s, const char *
                        size_t len, struct capn_segment *seg, capn_ptr *out,
                        struct capn_dyn_error *err);
 
+/* Threads. The printers and builders keep no global state, so calls on
+ * different sessions may run at the same time. The printers may also run
+ * on several threads over one reader session, as a Cap'n Proto C++ message
+ * reader may, when the session has no `lookup` callback, so every segment
+ * is linked before the first read. They share the traversal budget, which
+ * moves with relaxed atomics on GCC and Clang, and they set decode_err
+ * the same way. A builder writes its segment, so 2 builders need 2
+ * sessions. capn_ok and capn_clear_err read and clear decode_err with plain
+ * accesses, so call them only after the reader threads have joined. */
+
 #ifdef __cplusplus
 }
 #endif

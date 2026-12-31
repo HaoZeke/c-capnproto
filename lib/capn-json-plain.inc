@@ -489,7 +489,7 @@ static int capn_json_word_zero(const capn_ptr *st, unsigned off,
 
 		if (c == NULL || (uint32_t) (w >> 32) >= c->segnum) {
 			if (c != NULL)
-				c->decode_err = 1;
+				decode_err_set(c);
 			if (js != NULL && js->stop < 2)
 				js->stop = 2;
 			return 1;

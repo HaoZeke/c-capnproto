@@ -1005,6 +1005,11 @@ An empty string, trailing white space, and any other trailing byte fail.
 JSON =null= for a float is NaN.
 Other numbers in both decoders, and both printers, use a =.= radix under any process locale.
 
+The printers and builders keep no global state, so calls on different sessions may run at the same time.
+The printers may also run on several threads over one reader session when it has no =lookup= callback.
+Those threads share the traversal budget, which moves with relaxed atomics under GCC and Clang.
+A failed pointer read is classified through a private meter, so the session's limit and =lookup= stay as the caller set them.
+
 JSON field names and flatten follow the annotation ids of
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
 A =$Json.base64= or =$Json.hex= field takes =null=, =true=, =false= or a number as empty data, as a Cap'n Proto C++ 1.6.1 release build does.

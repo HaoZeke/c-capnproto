@@ -13,6 +13,14 @@
 #include <ftw.h>
 #include <sys/stat.h>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <unistd.h>
+#endif
+#if defined(_POSIX_THREADS) && _POSIX_THREADS > 0
+#include <pthread.h>
+#define JSON_TEST_THREADS 1
+#endif
+
 extern "C" {
 #include "capn-dyn.h"
 #include "capnp_c.h"
@@ -1283,3 +1291,130 @@ TEST(JsonParity, SecondDiscriminatorFails) {
     capn_free(&c);
   }
 }
+
+#ifdef JSON_TEST_THREADS
+namespace {
+
+struct SharedReader {
+  capn_ptr good;
+  capn_ptr bad;
+  capn_ptr wrong;
+  std::string want;
+  std::string want_wrong_json;
+  std::string want_wrong_text;
+  int failures;
+};
+
+struct ThreadArg {
+  SharedReader *r;
+  int seed;
+  int failures;
+};
+
+void *json_reader_thread(void *p) {
+  ThreadArg *a = static_cast<ThreadArg *>(p);
+  for (int i = 0; i < 400; i++) {
+    char *got = capn_dyn_to_json(&Node_dyn, (i + a->seed) % 2 ? a->r->bad : a->r->good, 0);
+    if ((i + a->seed) % 2) {
+      if (got != NULL)
+        a->failures++;
+    } else if (got == NULL || a->r->want != got) {
+      a->failures++;
+    }
+    free(got);
+    free(capn_dyn_to_text(&Node_dyn, (i + a->seed) % 2 ? a->r->bad : a->r->good));
+    got = capn_dyn_to_json(&Node_dyn, a->r->wrong, 0);
+    if (got == NULL || a->r->want_wrong_json != got)
+      a->failures++;
+    free(got);
+    got = capn_dyn_to_text(&Node_dyn, a->r->wrong);
+    if (got == NULL || a->r->want_wrong_text != got)
+      a->failures++;
+    free(got);
+
+    struct capn own;
+    capn_ptr st;
+    struct capn_dyn_error e;
+    const char *json = "{\"label\":\"t\",\"n\":7}";
+    capn_init_malloc(&own);
+    if (capn_dyn_from_json(&Node_dyn, json, strlen(json), capn_root(&own).seg, &st, &e) != 0) {
+      a->failures++;
+    } else {
+      char *back = capn_dyn_to_json(&Node_dyn, st, CAPN_DYN_COMPACT);
+      if (back == NULL || strcmp(back, json) != 0)
+        a->failures++;
+      free(back);
+    }
+    capn_free(&own);
+  }
+  return NULL;
+}
+
+}  // namespace
+
+// capn_dyn_to_json and capn_dyn_to_text may run on several threads over
+// one reader, as a
+// Cap'n Proto C++ message reader may. A pointer the reader cannot follow
+// is classified without writing the session, so the traversal limit and
+// the lookup callback stay as the caller set them while other threads read.
+// A label that is a struct pointer sets decode_err on every thread, so a
+// ThreadSanitizer build reports any plain store to it.
+TEST(JsonThreads, OneReaderOnFourThreads) {
+  struct capn c;
+  capn_ptr root;
+  const char *json =
+      "{\"kids\":[{\"label\":\"a\",\"n\":1},{\"label\":\"b\",\"n\":2},{\"label\":\"c\",\"n\":3}]}";
+  capn_init_malloc(&c);
+  ASSERT_EQ(0, capn_dyn_from_json(&Node_dyn, json, strlen(json), capn_root(&c).seg, &root, &err))
+      << err.message;
+  const struct capn_dyn_field *kids = need(&Node_dyn, "kids");
+  capn_ptr list = capn_getp(root, (int) kids->offset, 1);
+  ASSERT_EQ(3, list.len);
+  SharedReader r;
+  r.good = capn_getp(list, 0, 1);
+  r.bad = capn_getp(list, 1, 1);
+  r.wrong = capn_getp(list, 2, 1);
+  const struct capn_dyn_field *label = need(&Node_dyn, "label");
+  ASSERT_EQ(0, capn_setp(r.wrong, (int) label->offset, capn_new_struct(r.wrong.seg, 8, 0)));
+  r.failures = 0;
+  uint64_t word = capn_flip64(((uint64_t) 1 << 22) | 1 | ((uint64_t) 2 << 32) | ((uint64_t) 1 << 35));
+  memcpy(r.bad.data + r.bad.datasz, &word, sizeof word);
+
+  const size_t limit = (size_t) 1 << 40;
+  c.traversal_limit = limit;
+  char *want = capn_dyn_to_json(&Node_dyn, r.good, 0);
+  ASSERT_TRUE(want != NULL);
+  r.want = want;
+  free(want);
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&Node_dyn, r.bad, 0));
+  c.decode_err = 0;
+  char *wrong = capn_dyn_to_json(&Node_dyn, r.wrong, 0);
+  ASSERT_TRUE(wrong != NULL);
+  EXPECT_EQ(1, c.decode_err);
+  r.want_wrong_json = wrong;
+  free(wrong);
+  c.decode_err = 0;
+  wrong = capn_dyn_to_text(&Node_dyn, r.wrong);
+  ASSERT_TRUE(wrong != NULL);
+  EXPECT_EQ(1, c.decode_err);
+  r.want_wrong_text = wrong;
+  free(wrong);
+
+  enum { N = 4 };
+  pthread_t th[N];
+  ThreadArg args[N];
+  for (int i = 0; i < N; i++) {
+    args[i].r = &r;
+    args[i].seed = i;
+    args[i].failures = 0;
+    ASSERT_EQ(0, pthread_create(&th[i], NULL, json_reader_thread, &args[i]));
+  }
+  for (int i = 0; i < N; i++) {
+    pthread_join(th[i], NULL);
+    EXPECT_EQ(0, args[i].failures) << "thread " << i;
+  }
+  EXPECT_EQ(limit, c.traversal_limit);
+  EXPECT_TRUE(c.lookup == NULL);
+  capn_free(&c);
+}
+#endif

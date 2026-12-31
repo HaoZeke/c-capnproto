@@ -321,7 +321,7 @@ static void check_dyn_ptr(capn_ptr *p, const struct capn_dyn_type *t)
 	case CAPN_DYN_DATA:
 		if (p->type != CAPN_LIST || p->datasz != 1) {
 			if (p->seg && p->seg->capn)
-				p->seg->capn->decode_err = 1;
+				decode_err_set(p->seg->capn);
 			memset(p, 0, sizeof *p);
 		}
 		break;
@@ -791,52 +791,36 @@ static void check_after_brand(capn_ptr *p, const struct capn_dyn_type *t,
 static int capn_json_load_word(const capn_ptr *st, unsigned off, uint64_t *w);
 
 /* 1 when a failed follow is a bounds or tag error.
- * The limit is lifted for one read_ptr. traversal_used,
- * traversal_limit, and lookup are put back afterward.
- * lookup is NULL for that read, so a segment the real budget
- * never reached stays unlinked. traversal_used rewinds to the
- * value from before the public read, so the lifted read charges
- * the pad once when the result is compared with the real limit.
- * A null result whose lifted charge is above the real limit is a
+ * The word is read again through a meter. The meter has no limit and
+ * links no segment through lookup, so a segment the real budget never
+ * reached stays unlinked. The meter starts from the value of
+ * traversal_used before the public read, so the pad is charged once
+ * when the sum is compared with the real limit.
+ * A null result whose metered charge is above the real limit is a
  * traversal stop. Any other null is a bounds error.
- * decode_err stays as the reads set it. read_ptr writes it on the
- * error path and leaves it unread on entry.
- * A session is single-thread. A second thread can
- * observe the lifted limit and the NULL lookup and restore them,
- * leaving the limit off.
- * A segment with no session reads once and skips the lift.
- * read_ptr runs once, with a negative hop count. */
+ * The session is not written, so readers on other threads that share
+ * it see no change. decode_err stays as the public read set it.
+ * A segment with no session reads once with the meter alone.
+ * The read runs once, with a negative hop count. */
 static int json_hard(const capn_ptr *p, int off, size_t used_before)
 {
 	struct capn *c;
+	struct capn_meter m;
 	char *at;
 	capn_ptr got;
-	size_t used = 0;
-	size_t limit = 0;
 	size_t lifted;
 	size_t eff;
-	char saved_lookup[sizeof c->lookup];
 
 	c = p->seg->capn;
 	at = p->data + p->datasz + (size_t) off * 8u;
-	if (c != NULL) {
-		used = c->traversal_used;
-		limit = c->traversal_limit;
-		memcpy(saved_lookup, &c->lookup, sizeof saved_lookup);
-		c->traversal_limit = ~(size_t) 0;
-		c->traversal_used = used_before;
-		c->lookup = NULL;
-	}
-	got = read_ptr(p->seg, at, -1);
+	m.used = 0;
+	got = read_ptr_at(p->seg, at, -1, &m);
 	if (c == NULL)
 		return got.type == CAPN_NULL;
-	lifted = c->traversal_used;
-	c->traversal_used = used;
-	c->traversal_limit = limit;
-	memcpy(&c->lookup, saved_lookup, sizeof saved_lookup);
-	eff = limit ? limit : CAPN_TRAVERSAL_DEFAULT;
 	if (got.type != CAPN_NULL)
 		return 0;
+	lifted = m.used > (size_t) -1 - used_before ? (size_t) -1 : used_before + m.used;
+	eff = c->traversal_limit ? c->traversal_limit : CAPN_TRAVERSAL_DEFAULT;
 	if (lifted > eff)
 		return 0;
 	return 1;
@@ -914,7 +898,7 @@ static capn_ptr json_getp(capn_ptr st, int off, int resolve, int *cut,
 		size_t used_before = 0;
 
 		if (st.seg != NULL && st.seg->capn != NULL)
-			used_before = st.seg->capn->traversal_used;
+			used_before = traversal_load(st.seg->capn);
 		p = capn_getp(st, off, resolve);
 		json_classify(&st, off, p.type == CAPN_NULL, kc, edge, used_before);
 	}
@@ -959,7 +943,7 @@ static void json_take(const capn_ptr *pp, int off, int mode,
 		size_t used_before = 0;
 
 		if (p.seg != NULL && p.seg->capn != NULL)
-			used_before = p.seg->capn->traversal_used;
+			used_before = traversal_load(p.seg->capn);
 		if (mode == 1) {
 		/* Text uses the struct's nesting budget.
 		 * The read charges traversal. */
@@ -1928,7 +1912,7 @@ static void json_value_body(struct jctx *j, const struct capn_dyn_type *t,
 				 * decode_err is 1 and the prefix stays. */
 				if (ev.cut == 1 && et->kind == CAPN_DYN_STRUCT) {
 					if (list.seg != NULL && list.seg->capn != NULL)
-						list.seg->capn->decode_err = 1;
+						decode_err_set(list.seg->capn);
 					break;
 				}
 				if (i)
@@ -3082,7 +3066,7 @@ static struct piece json_pretty_list(struct capn_jstate *js, const struct capn_d
 			 * decode_err is 1 and the prefix stays. */
 			if (ev.cut == 1 && et->kind == CAPN_DYN_STRUCT) {
 				if (list.seg != NULL && list.seg->capn != NULL)
-					list.seg->capn->decode_err = 1;
+					decode_err_set(list.seg->capn);
 				break;
 			}
 			elems[filled] = json_pretty_value(js, et, efr, &ev, sub, &child, 0, down,
@@ -4469,7 +4453,7 @@ capn_json_encode_body(const struct capn_dyn_struct *s, capn_ptr *st, int flags,
 		out = NULL;
 	}
 	if (out == NULL && session != NULL)
-		session->decode_err = 1;
+		decode_err_set(session);
 	oa_free(&state->names);
 	oa_free(&state->keys);
 	oa_free(&state->flat);
