@@ -78,11 +78,14 @@ def hold(cap):
     return (cap >> 1) + (cap >> 3)
 
 
-def sb_cap(n):
+def sb_cap(n, start=16):
+    """sb_reserve in lib/capn-json-plain.inc: the first block is 256
+    bytes for the root document buffer and 16 bytes for piece buffers,
+    doubling until it holds n and the NUL."""
     if n <= 0:
         return 0
     need = n + 1
-    cap = 256
+    cap = start
     while cap < need:
         cap *= 2
     return cap
@@ -279,7 +282,7 @@ class World:
         if n <= 0:
             return
         self.doc_len += n
-        cap = sb_cap(self.doc_len)
+        cap = sb_cap(self.doc_len, 256)
         if cap != self.doc:
             self.doc = cap
             self.consider()
@@ -583,7 +586,7 @@ def emit_bytes(w, count, digits, dest):
     return None
 
 
-def emit_struct(w, msg, sch_id, data, rem, dest, indent, has_prefix, top):
+def emit_struct(w, msg, sch_id, data, rem, dest, indent, has_prefix, top, root=False):
     """Encode one struct. dest is add_doc for compact, None for pretty."""
     if w.bad or data == 0 or sch_id not in msg.schemas:
         return None
@@ -594,7 +597,7 @@ def emit_struct(w, msg, sch_id, data, rem, dest, indent, has_prefix, top):
         return None
     if dest is not None:
         return emit_compact(w, msg, sch_id, data, rem, dest, top)
-    return emit_pretty(w, msg, sch_id, data, rem, indent, has_prefix, top)
+    return emit_pretty(w, msg, sch_id, data, rem, indent, has_prefix, top, root)
 
 
 def emit_compact(w, msg, sch_id, data, rem, dest, top):
@@ -761,7 +764,7 @@ def count_flatten(w, msg, sch_id, data):
             w.memo.walk(msg, f.st, sch_id, set())
 
 
-def emit_pretty(w, msg, sch_id, data, rem, indent, has_prefix, top):
+def emit_pretty(w, msg, sch_id, data, rem, indent, has_prefix, top, root=False):
     pushed = False
     if top and not w.path.has(data):
         if w.path.push(data) > 0:
@@ -786,7 +789,7 @@ def emit_pretty(w, msg, sch_id, data, rem, indent, has_prefix, top):
             w.path.leave(data)
         return None
     total, multi = join_len(pieces, child_multi, indent, has_prefix)
-    cap = w.alloc(sb_cap(total))
+    cap = w.alloc(sb_cap(total, 256 if root else 16))
     for p in pieces:
         w.free(p.cap)
     w.free(arr)
@@ -860,7 +863,7 @@ def predict(text):
     w = World(msg.spaced, msg.plain, msg.nest)
     if msg.spaced:
         piece = emit_struct(
-            w, msg, msg.root_sch, msg.root, msg.nest, None, 0, 0, True)
+            w, msg, msg.root_sch, msg.root, msg.nest, None, 0, 0, True, True)
         length = 0 if w.bad or piece is None else piece.n
     else:
         emit_struct(

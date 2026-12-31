@@ -1,4 +1,5 @@
-/* Requested-byte peak of a spaced group cycle of 64.
+/* Requested-byte peak of a spaced group cycle of 64, and of a spaced
+ * List(Int32) below.
  * The counter is armed around capn_dyn_to_json.
  * On develop f169f2cf, gcc 13.3.0 and clang 18.1.3 with -O2 -DNDEBUG,
  * this counter records 2944. The path set adds the live-table bound
@@ -230,7 +231,61 @@ static int group64(void)
 	return 0;
 }
 
+/* A spaced List(Int32) of LIST_N elements of at most 3 digits. Each
+ * element keeps a piece and its string buffer, which starts at 16
+ * bytes. The joined list doubles from 16 to LIST_JOIN. The ceiling
+ * allows a second block of that size. With gcc 13.3 -O2 on LP64 this
+ * counter records 40208. A 256-byte start adds 240 bytes per
+ * element and exceeds the ceiling. */
+enum { LIST_N = 1000, LIST_JOIN = 8192 };
+
+static int list_pieces(void)
+{
+	static struct capn_dyn_type elem;
+	struct capn_dyn_field f;
+	struct capn_dyn_struct s;
+	struct capn c;
+	capn_ptr root;
+	capn_list32 l;
+	size_t ceiling = (size_t) LIST_N * (16 + sizeof(char *) + sizeof(size_t)) +
+	                 2 * (size_t) LIST_JOIN;
+	char *out;
+	size_t got;
+	int i;
+
+	memset(&elem, 0, sizeof elem);
+	elem.kind = CAPN_DYN_INT32;
+	zfield(&f, "v", CAPN_DYN_LIST);
+	f.type.elem = &elem;
+	zstruct(&s, "L", 1, &f, 1);
+	capn_init_malloc(&c);
+	root = capn_new_struct(capn_root(&c).seg, 0, 1);
+	l = capn_new_list32(root.seg, LIST_N);
+	if (root.data == NULL || l.p.data == NULL)
+		return 3;
+	for (i = 0; i < LIST_N; i++)
+		capn_set32(l, i, (uint32_t) i);
+	if (capn_setp(root, 0, l.p) != 0)
+		return 3;
+	arm();
+	out = capn_dyn_to_json(&s, root, 0);
+	armed = 0;
+	got = peak;
+	if (out == NULL || slot_overflow || got == 0 || got > ceiling) {
+		fprintf(stderr, "list pieces peak %zu doc %zu overflow %d ceiling %zu\n",
+		        got, out ? strlen(out) : 0, slot_overflow, ceiling);
+		free(out);
+		capn_free(&c);
+		return 1;
+	}
+	free(out);
+	capn_free(&c);
+	return 0;
+}
+
 int main(void)
 {
-	return group64();
+	int rc = group64();
+
+	return rc ? rc : list_pieces();
 }

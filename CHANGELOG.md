@@ -8,6 +8,24 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
+### Added
+
+- `LICENSE` at the repository root carries the MIT text of `COPYING`.
+
+### Changed
+
+- `capn_setp` allocates its two copy stacks only when it copies or clears a non-null slot.
+- At the default nesting limit of 64 those stacks are 2 malloc calls and 6336 bytes on LP64.
+- A set that only stores a pointer allocates neither stack, as in a generated setter or `capn_set_text` into an empty slot.
+- A set that skips those stacks, such as a store into an empty slot, no longer returns -1 when the stack allocation would fail.
+- JSON and text encoding start each piece buffer at 16 bytes instead of 256.
+- The document buffer still starts at 256 bytes.
+- Spaced JSON and `capn_dyn_to_text_pretty` keep one piece buffer per list element.
+- A spaced 100000-element List(Int32) peaks at 4,248,592 requested bytes instead of 28,248,592.
+- Compact JSON and one-line text make the same allocator calls as before.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
@@ -593,7 +611,8 @@ First feature release on the HaoZeke fork after the v0.1.0 baseline.
 HaoZeke fork baseline of the unmaintained
 opensourcerouting/c-capnproto tree.
 
-[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.0...main
+[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.1...main
+[0.5.1]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.2...v0.4.3

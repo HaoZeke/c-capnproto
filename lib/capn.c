@@ -3181,7 +3181,7 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 }
 
 int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
-	struct capn_ptr *to, *from;
+	struct capn_ptr *to = NULL, *from = NULL;
 	struct capn *src;
 	char *data = NULL;
 	size_t nb = 0;
@@ -3219,11 +3219,9 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	    (size_t) cap + 2 > (size_t) -1 / sizeof(*to))
 		return -1;
 	cap += 2;
+	/* A path that copies allocates to and from before its first
+	 * store, so a failed allocation leaves the slot unchanged. */
 	nb = (size_t) cap * sizeof(*to);
-	to = (struct capn_ptr *) capn_alloc(nb);
-	from = (struct capn_ptr *) capn_alloc(nb);
-	if (!to || !from)
-		goto done;
 
 	far_tgt = tgt;
 	capn_resolve(&tgt);
@@ -3242,6 +3240,10 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			rc = 0;
 			goto done;
 		}
+		to = (struct capn_ptr *) capn_alloc(nb);
+		from = (struct capn_ptr *) capn_alloc(nb);
+		if (!to || !from)
+			goto done;
 		/* setWithCaveats zeroes each old pointer, then copies.
 		 * A later failure leaves the words already stored at zero. */
 		if (p.ptrs && p.seg && el) {
@@ -3304,6 +3306,10 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		 * null and does not copy. */
 		if (p.seg && bounds_ok(p.seg, data, 8) &&
 		    capn_flip64(*(uint64_t *) data) != 0) {
+			to = (struct capn_ptr *) capn_alloc(nb);
+			from = (struct capn_ptr *) capn_alloc(nb);
+			if (!to || !from)
+				goto done;
 			if (tgt.type == CAPN_NULL ||
 			    (tgt.type != CAPN_INTERFACE && !tgt.data))
 				return finish_null(p.seg, data, to, from);
@@ -3351,17 +3357,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 				    tgt.data == NULL) {
 					memset(&tgt, 0, sizeof tgt);
 				} else if (tgt.seg->capn == p.seg->capn) {
-					from[0] = tgt;
-					from[0].nesting_valid = 1;
-					from[0].nesting = session_nesting(src);
-					/* capn_root is the pointer word, not the
-					 * object. The object is the next check. */
-					if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 &&
-					    tgt.data == tgt.seg->data)
-						from[0].nesting++;
-					if (copy_ptr(p.seg, data, to, from, &dep, fresh, 0))
-						goto done;
-					break;
+					goto deep_copy;
 				}
 			}
 		}
@@ -3370,6 +3366,11 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			rc = err;
 			goto done;
 		}
+	deep_copy:
+		to = (struct capn_ptr *) capn_alloc(nb);
+		from = (struct capn_ptr *) capn_alloc(nb);
+		if (!to || !from)
+			goto done;
 
 		/* Depth first copy the source whilst using a pointer stack to
 		 * maintain the ptr to set and size left to copy at each level.
