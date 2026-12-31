@@ -592,3 +592,45 @@ TEST(TextParse, NestingDepthMatchesLexer) {
 		    << r.wraps << " wraps of " << r.inner;
 	}
 }
+
+/* A slot offset past a one-word struct reads 0 and refuses a set, with
+ * no byte outside the struct touched. Cap'n Proto C++ 1.6.1 SchemaLoader
+ * rejects each of these fields ("field offset out-of-bounds") and accepts
+ * the in-range ones; 1.4.0 accepted the offsets whose 32-bit product
+ * wrapped, such as a UInt64 at 0x20000000 or a Bool at 0xffffffff. */
+TEST(DynOffset, SlotPastTheStructIsAbsent) {
+	struct Row {
+		uint8_t kind;
+		uint32_t offset;
+		int fits;
+	};
+	const Row rows[] = {
+	    {CAPN_DYN_BOOL, 63u, 1},           {CAPN_DYN_BOOL, 64u, 0},
+	    {CAPN_DYN_BOOL, 0x80000000u, 0},   {CAPN_DYN_BOOL, 0xffffffffu, 0},
+	    {CAPN_DYN_UINT8, 7u, 1},           {CAPN_DYN_UINT8, 0x20000000u, 0},
+	    {CAPN_DYN_UINT8, 0xffffffffu, 0},  {CAPN_DYN_UINT16, 3u, 1},
+	    {CAPN_DYN_UINT16, 0x10000000u, 0}, {CAPN_DYN_UINT16, 0xffffffffu, 0},
+	    {CAPN_DYN_UINT32, 1u, 1},          {CAPN_DYN_UINT32, 0x0fffffffu, 0},
+	    {CAPN_DYN_UINT32, 0xffffffffu, 0}, {CAPN_DYN_UINT64, 0u, 1},
+	    {CAPN_DYN_UINT64, 1u, 0},          {CAPN_DYN_UINT64, 0x20000000u, 0},
+	    {CAPN_DYN_UINT64, 0x7fffffffu, 0}, {CAPN_DYN_UINT64, 0xffffffffu, 0},
+	};
+	for (const Row &r : rows) {
+		struct capn_dyn_field f;
+		set_field(&f, "x", scalar(r.kind), r.offset);
+		Session sess;
+		capn_ptr root = capn_root(&sess.c);
+		capn_ptr st = capn_new_struct(root.seg, 1, 0);
+		ASSERT_EQ(0, capn_setp(root, 0, st));
+		unsigned char before[16];
+		memcpy(before, st.seg->data, sizeof before);
+		EXPECT_EQ(r.fits ? 0 : -1, capn_dyn_set_bits(st, &f, ~(uint64_t) 0))
+		    << int(r.kind) << " " << r.offset;
+		EXPECT_EQ(0, memcmp(before, st.seg->data, 8)) << "root pointer changed";
+		EXPECT_EQ(r.fits ? 0 : 1, capn_dyn_get_bits(st, &f) == 0)
+		    << int(r.kind) << " " << r.offset;
+		if (!r.fits) {
+			EXPECT_EQ(0, memcmp(before + 8, st.seg->data + 8, 8));
+		}
+	}
+}

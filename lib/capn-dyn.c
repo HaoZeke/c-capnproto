@@ -191,9 +191,21 @@ static int scalar_width(int kind)
 	}
 }
 
+/* The bound Cap'n Proto C++ 1.6.1 SchemaLoader puts on a slot, in 64
+ * bits so a huge descriptor offset cannot wrap the int byte offset. */
+static int scalar_fits(capn_ptr st, int width, uint32_t offset)
+{
+	return st.datasz > 0 &&
+	       ((uint64_t) offset + 1u) * (uint64_t) width <= (uint64_t) st.datasz * 8u;
+}
+
 static uint64_t read_scalar(capn_ptr st, int kind, uint32_t offset)
 {
-	switch (scalar_width(kind)) {
+	int width = scalar_width(kind);
+
+	if (width > 0 && !scalar_fits(st, width, offset))
+		return 0;
+	switch (width) {
 	case 1: return (capn_read8(st, (int) (offset / 8)) >> (offset % 8)) & 1u;
 	case 8: return capn_read8(st, (int) offset);
 	case 16: return capn_read16(st, (int) offset * 2);
@@ -212,8 +224,12 @@ uint64_t capn_dyn_get_bits(capn_ptr st, const struct capn_dyn_field *f)
 int capn_dyn_set_bits(capn_ptr st, const struct capn_dyn_field *f, uint64_t bits)
 {
 	uint64_t raw = bits ^ f->default_bits;
+	int width = scalar_width(f->type.kind);
+
 	capn_resolve(&st);
-	switch (scalar_width(f->type.kind)) {
+	if (width > 0 && !scalar_fits(st, width, f->offset))
+		return -1;
+	switch (width) {
 	case 1: return capn_write1(st, (int) f->offset, (int) (raw & 1));
 	case 8: return capn_write8(st, (int) f->offset, (uint8_t) raw);
 	case 16: return capn_write16(st, (int) f->offset * 2, (uint16_t) raw);

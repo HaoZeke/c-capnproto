@@ -774,11 +774,14 @@ Returns 1 unless =f= is a union member that is not the active one.
 
 Read a scalar with the schema default applied.
 Bool is 0 or 1. Integers are zero-extended. Floats are IEEE bits.
+A slot whose offset ends past the data section reads the default.
+The bound is computed in 64 bits, as in the Cap'n Proto C++ 1.6.1 =SchemaLoader=.
 
 =int capn_dyn_set_bits(capn_ptr st, const struct capn_dyn_field *f, uint64_t bits)=
 
 Store raw bits into a scalar field.
 A scalar field returns the result of the matching =capn_write*= call.
+A slot whose offset ends past the data section returns -1 and writes nothing.
 A non-scalar field returns 0.
 
 =int capn_dyn_set_which(const struct capn_dyn_struct *s, capn_ptr st, const struct capn_dyn_field *f)=

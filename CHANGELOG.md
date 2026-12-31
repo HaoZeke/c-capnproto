@@ -18,6 +18,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
 - 64 brackets still parse when the innermost is empty, so a chain of 62 `(n = ...)` links around `(v = 1)` parses and a chain of 63 fails.
 - JSON nesting is unchanged.
+- `capn_dyn_get_bits` and `capn_dyn_set_bits` check a descriptor slot offset against the data section in 64 bits.
+- A Bool at offset 0x80000000 used to write before the struct, and a UInt64 at 0x20000000 wrapped the int byte offset.
+- Such a slot now reads the default and refuses a set with -1, the fields the Cap'n Proto C++ 1.6.1 `SchemaLoader` rejects.
 
 ## [0.5.1] - 2026-12-31
 
