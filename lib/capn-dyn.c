@@ -5378,16 +5378,17 @@ static struct vnode *parse_text(struct pctx *c)
 	}
 	if (ch == '"')
 		return parse_string(c, 0);
-	if (ch == '0' && c->pos + 2 < c->len && (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
+	if (ch == '0' && c->pos + 2 < c->len && c->p[c->pos + 1] == 'x' &&
 	    c->p[c->pos + 2] == '"') {
-		/* 0x"de ad be ef": bytes as hex pairs. */
+		/* 0x"de ad be ef": at least 1 byte as hex pairs. The lowercase x
+		 * and the nonempty body follow kj::parse::doubleQuotedHexBinary. */
 		struct sbuf buf;
 		size_t o = 0;
 		c->pos += 3;
 		memset(&buf, 0, sizeof buf);
 		while (c->pos < c->len && c->p[c->pos] != '"') {
 			int hi, lo;
-			if (c->p[c->pos] == ' ' || c->p[c->pos] == '\t' || c->p[c->pos] == '\n') {
+			if (c->p[c->pos] != '\0' && strchr(" \f\n\r\t\v", c->p[c->pos]) != NULL) {
 				c->pos++;
 				continue;
 			}
@@ -5409,6 +5410,11 @@ static struct vnode *parse_text(struct pctx *c)
 		if (c->pos >= c->len) {
 			free(buf.p);
 			perr(c, start, "unterminated data literal");
+			return NULL;
+		}
+		if (o == 0) {
+			free(buf.p);
+			perr(c, start, "empty hex data literal");
 			return NULL;
 		}
 		c->pos++;

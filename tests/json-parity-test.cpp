@@ -1164,3 +1164,54 @@ TEST(TextParity, PrettyIndentHasNoClip) {
   free(got);
   capn_free(&c);
 }
+
+// Cap'n Proto C++ 1.6.1 lexes 0x"..." with kj::parse::doubleQuotedHexBinary:
+// a lowercase x, at least 1 byte, and white space only between pairs.
+// Each expectation is the d field that C++ 1.6.1 TextCodec decodes, or
+// nullptr where it reports a parse error.
+TEST(TextParity, HexDataLiteralsNeedOneByte) {
+  struct Row {
+    const char *in;
+    const char *d;
+  };
+  const Row rows[] = {
+      {"0x\"\"", nullptr},          {"0x\" \"", nullptr},
+      {"0x\"00\"", "\"\\000\""},    {"0x\"0\"", nullptr},
+      {"0x\"0 0\"", nullptr},       {"0x\"AB\"", "\"\\253\""},
+      {"0X\"AB\"", nullptr},        {"0x\"\f01\v\"", "\"\\001\""},
+      {"0x\"01 \"", "\"\\001\""},   {"0x\" 01\"", "\"\\001\""},
+      {"0x\"aB\"", "\"\\253\""},    {"0x\"0 1\"", nullptr},
+      {"0x\"01 # c\n02\"", nullptr}, {"0x\"\n\"", nullptr},
+      {"0x\"\r01\r\"", "\"\\001\""},
+      {"0x\"01 \r\n 02\"", "\"\\001\\002\""},
+  };
+  for (const Row &r : rows) {
+    std::string text = std::string("(d = ") + r.in + ")";
+    struct capn c;
+    capn_ptr st;
+    int rc = decode_text(&Defaults_dyn, text.c_str(), &c, &st);
+    if (r.d == nullptr) {
+      EXPECT_NE(0, rc) << text;
+    } else {
+      ASSERT_EQ(0, rc) << text << " " << err.message;
+      char *got = capn_dyn_to_text(&Defaults_dyn, st);
+      ASSERT_TRUE(got != NULL);
+      EXPECT_NE(nullptr, strstr(got, (std::string("d = ") + r.d + ",").c_str())) << got;
+      free(got);
+    }
+    capn_free(&c);
+  }
+
+  struct capn c;
+  capn_ptr st;
+  EXPECT_NE(0, decode_text(&Lists_dyn, "(d = [0x\"\", 0x\"01\"])", &c, &st));
+  capn_free(&c);
+  EXPECT_NE(0, decode_text(&Lists_dyn, "(d = [0X\"00\"])", &c, &st));
+  capn_free(&c);
+  ASSERT_EQ(0, decode_text(&Lists_dyn, "(d = [0x\"00\", 0x\"01\"])", &c, &st)) << err.message;
+  char *got = capn_dyn_to_text(&Lists_dyn, st);
+  ASSERT_TRUE(got != NULL);
+  EXPECT_STREQ("(d = [\"\\000\", \"\\001\"])", got);
+  free(got);
+  capn_free(&c);
+}

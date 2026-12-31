@@ -90,6 +90,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Before, a literal of 2^64 or more failed; now `(i32 = 18446744073709551617)` stores 1.
 - A negative literal whose wrapped magnitude is 0, such as `-0`, is 0 in an unsigned field.
 - `capn_dyn_to_text_pretty` indents past column 80 instead of stopping at 79 spaces, so deep values match Cap'n Proto C++ 1.6.1 output.
+- `capn_dyn_from_text` rejects an empty data literal such as `0x""` or `0x" "` and the uppercase prefix `0X"..."`, as Cap'n Proto C++ 1.6.1 does.
+- White space between hex pairs in a data literal may be form feed, carriage return or vertical tab as well as space, tab and newline.
 
 ## [0.5.1] - 2026-12-31
 

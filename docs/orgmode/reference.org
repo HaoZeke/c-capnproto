@@ -985,6 +985,9 @@ A token inside 64 brackets fails with =value nests too deeply=, as in the Cap'n 
 64 brackets parse only when the innermost is empty.
 An integer literal wraps modulo 2^64 before the range check, so =18446744073709551617= is 1 in an =Int32= field and =-18446744073709551617= is -1.
 Decimal, octal and hex literals wrap the same way, and a float field takes the wrapped integer.
+A data literal =0x"..."= takes a lowercase =x= and at least 1 byte as pairs of hex digits.
+White space may sit between pairs but not inside one, so =0x""= and =0x"0 0"= fail.
+A value may nest in at most 64 parentheses and brackets, and one at depth 64 must be empty.
 
 =int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *json, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 
