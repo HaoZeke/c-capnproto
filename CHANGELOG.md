@@ -80,6 +80,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_set1` on such a list writes that same bit; a composite list still uses bit 0 of each element.
 - A union tag of 0xffff selects no union member in `capn_dyn_to_json`, as in Cap'n Proto C++ 1.6.1.
 - Before, JSON repeated the first non-union field or wrote it as the union member.
+- `capn_dyn_from_json` reads a JSON string for a Float32 or Float64 field as `parseAs<double>` in Cap'n Proto C++ 1.6.1 reads it.
+- Before, only `NaN`, `Infinity`, `-Infinity`, `nan`, `inf` and `-inf` were accepted.
+- `" 1.5"`, `"1e3"`, `"0x1p3"` and `"INF"` are numbers, and `"1.5 "` and `""` fail.
+- JSON `null` for a float field is NaN instead of an error.
+- Under a process locale whose radix is a comma, the JSON string `"0,75"` reads as 0.75, as in Cap'n Proto C++ 1.6.1.
+- JSON numbers that are not quoted, text numbers and printed numbers use a `.` radix under any process locale.
 
 ## [0.5.1] - 2026-12-31
 

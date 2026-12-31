@@ -1,10 +1,17 @@
 /* Checks JSON encode and decode against Cap'n Proto 1.4.0 compat/json.c++. */
 
 #include <gtest/gtest.h>
+#include <clocale>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <string>
+
+#include <ftw.h>
+#include <sys/stat.h>
 
 extern "C" {
 #include "capn-dyn.h"
@@ -560,3 +567,256 @@ TEST(JsonParity, UnionTagFfffSelectsNoMember) {
   free(t);
   capn_free(&c);
 }
+
+// A JSON string for Float32 or Float64 is read as kj parseAs<double>
+// reads it, which in the C locale is strtod over the whole string. Expected bits
+// come from Cap'n Proto C++ 1.6.1 JsonCodec with handleByAnnotation.
+TEST(JsonParity, QuotedFloatsParseLikeStrtod) {
+  struct Row {
+    const char *json;
+    int fails;
+    uint64_t bits;
+  };
+  static const Row rows[] = {
+      {"{\"f64\":\"1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\"1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\"1e3\"}", 0, 0x408f400000000000ull},
+      {"{\"f32\":\"1e3\"}", 0, 0x447a0000u},
+      {"{\"f64\":\" 1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\" 1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\"1.5 \"}", 1, 0},
+      {"{\"f32\":\"1.5 \"}", 1, 0},
+      {"{\"f64\":\"0x1p3\"}", 0, 0x4020000000000000ull},
+      {"{\"f32\":\"0x1p3\"}", 0, 0x41000000u},
+      {"{\"f64\":\"0X1P-2\"}", 0, 0x3fd0000000000000ull},
+      {"{\"f32\":\"0X1P-2\"}", 0, 0x3e800000u},
+      {"{\"f64\":\"\"}", 1, 0},
+      {"{\"f32\":\"\"}", 1, 0},
+      {"{\"f64\":\" \"}", 1, 0},
+      {"{\"f32\":\" \"}", 1, 0},
+      {"{\"f64\":\"1.5x\"}", 1, 0},
+      {"{\"f32\":\"1.5x\"}", 1, 0},
+      {"{\"f64\":\"nan\"}", 0, 0x7ff8000000000000ull},
+      {"{\"f32\":\"nan\"}", 0, 0x7fc00000u},
+      {"{\"f64\":\"NaN\"}", 0, 0x7ff8000000000000ull},
+      {"{\"f32\":\"NaN\"}", 0, 0x7fc00000u},
+      {"{\"f64\":\"NAN\"}", 0, 0x7ff8000000000000ull},
+      {"{\"f32\":\"NAN\"}", 0, 0x7fc00000u},
+      {"{\"f64\":\"inf\"}", 0, 0x7ff0000000000000ull},
+      {"{\"f32\":\"inf\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"-inf\"}", 0, 0xfff0000000000000ull},
+      {"{\"f32\":\"-inf\"}", 0, 0xff800000u},
+      {"{\"f64\":\"Infinity\"}", 0, 0x7ff0000000000000ull},
+      {"{\"f32\":\"Infinity\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"-Infinity\"}", 0, 0xfff0000000000000ull},
+      {"{\"f32\":\"-Infinity\"}", 0, 0xff800000u},
+      {"{\"f64\":\"INFINITY\"}", 0, 0x7ff0000000000000ull},
+      {"{\"f32\":\"INFINITY\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"infinity\"}", 0, 0x7ff0000000000000ull},
+      {"{\"f32\":\"infinity\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"+1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\"+1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\"-0\"}", 0, 0x8000000000000000ull},
+      {"{\"f32\":\"-0\"}", 0, 0x80000000u},
+      {"{\"f64\":\"\\t1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\"\\t1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\"\\n1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\"\\n1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\"\\u000b1.5\"}", 0, 0x3ff8000000000000ull},
+      {"{\"f32\":\"\\u000b1.5\"}", 0, 0x3fc00000u},
+      {"{\"f64\":\".5\"}", 0, 0x3fe0000000000000ull},
+      {"{\"f32\":\".5\"}", 0, 0x3f000000u},
+      {"{\"f64\":\"5.\"}", 0, 0x4014000000000000ull},
+      {"{\"f32\":\"5.\"}", 0, 0x40a00000u},
+      {"{\"f64\":\"0x\"}", 1, 0},
+      {"{\"f32\":\"0x\"}", 1, 0},
+      {"{\"f64\":\"1,5\"}", 1, 0},
+      {"{\"f32\":\"1,5\"}", 1, 0},
+      {"{\"f64\":\"1e\"}", 1, 0},
+      {"{\"f32\":\"1e\"}", 1, 0},
+      {"{\"f64\":\"1e999\"}", 0, 0x7ff0000000000000ull},
+      {"{\"f32\":\"1e999\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"-1e999\"}", 0, 0xfff0000000000000ull},
+      {"{\"f32\":\"-1e999\"}", 0, 0xff800000u},
+      {"{\"f64\":\"1e-400\"}", 0, 0x0000000000000000ull},
+      {"{\"f32\":\"1e-400\"}", 0, 0x00000000u},
+      {"{\"f64\":\"3.4028236e38\"}", 0, 0x47effffff514a7bcull},
+      {"{\"f32\":\"3.4028236e38\"}", 0, 0x7f800000u},
+      {"{\"f64\":\"1_0\"}", 1, 0},
+      {"{\"f32\":\"1_0\"}", 1, 0},
+      {"{\"f64\":\"0x1.8p1\"}", 0, 0x4008000000000000ull},
+      {"{\"f32\":\"0x1.8p1\"}", 0, 0x40400000u},
+      {"{\"f64\":\"1e+3\"}", 0, 0x408f400000000000ull},
+      {"{\"f32\":\"1e+3\"}", 0, 0x447a0000u},
+      {"{\"f64\":\"--1\"}", 1, 0},
+      {"{\"f32\":\"--1\"}", 1, 0},
+      {"{\"f64\":\"0x.8\"}", 0, 0x3fe0000000000000ull},
+      {"{\"f32\":\"0x.8\"}", 0, 0x3f000000u},
+      {"{\"f64\":\"\\u0661\"}", 1, 0},
+      {"{\"f32\":\"\\u0661\"}", 1, 0},
+      {"{\"f64\":null}", 0, 0x7ff8000000000000ull},
+      {"{\"f32\":null}", 0, 0x7fc00000u},
+  };
+  const struct capn_dyn_field *f32 = need(&Defaults_dyn, "f32");
+  const struct capn_dyn_field *f64 = need(&Defaults_dyn, "f64");
+
+  for (const Row &r : rows) {
+    struct capn c;
+    capn_ptr st;
+    int rc = decode(&Defaults_dyn, r.json, &c, &st);
+    if (r.fails) {
+      EXPECT_NE(0, rc) << r.json;
+    } else {
+      EXPECT_EQ(0, rc) << r.json << " " << err.message;
+      if (rc == 0) {
+        const struct capn_dyn_field *f = strstr(r.json, "f32") != NULL ? f32 : f64;
+        EXPECT_EQ(r.bits, capn_dyn_get_bits(st, f)) << r.json;
+      }
+    }
+    capn_free(&c);
+  }
+}
+
+namespace {
+
+// Sets the first of names that loads. When none is installed and
+// localedef is on the path, generates names[0] into a scratch LOCPATH,
+// which glibc reads again on each setlocale.
+int remove_entry(const char *path, const struct stat *, int, struct FTW *) {
+  return remove(path);
+}
+
+struct ScopedLocale {
+  std::string saved;
+  std::string dir;
+  std::string old_locpath;
+  bool had_locpath = false;
+  bool ok = false;
+  explicit ScopedLocale(std::initializer_list<const char *> names) {
+    saved = setlocale(LC_ALL, NULL);
+    for (const char *n : names)
+      if (setlocale(LC_ALL, n) != NULL) {
+        ok = true;
+        return;
+      }
+    const char *name = *names.begin();
+    char tmpl[] = "/tmp/capn-locale-XXXXXX";
+    if (mkdtemp(tmpl) == NULL)
+      return;
+    dir = tmpl;
+    std::string base(name, strcspn(name, "."));
+    std::string cmd = "localedef -i " + base + " -f UTF-8 " + dir + "/" + name +
+                      " >/dev/null 2>&1";
+    if (system(cmd.c_str()) != 0)
+      return;
+    if (const char *lp = getenv("LOCPATH")) {
+      had_locpath = true;
+      old_locpath = lp;
+    }
+    setenv("LOCPATH", dir.c_str(), 1);
+    ok = setlocale(LC_ALL, name) != NULL;
+  }
+  // LOCPATH goes back first: under glibc a set LOCPATH hides the system
+  // locales, so the saved locale would not load again.
+  ~ScopedLocale() {
+    if (!dir.empty()) {
+      if (had_locpath)
+        setenv("LOCPATH", old_locpath.c_str(), 1);
+      else
+        unsetenv("LOCPATH");
+    }
+    if (setlocale(LC_ALL, saved.c_str()) == NULL)
+      ADD_FAILURE() << "could not restore locale " << saved;
+    if (!dir.empty() && nftw(dir.c_str(), remove_entry, 8, FTW_DEPTH | FTW_PHYS) != 0)
+      ADD_FAILURE() << "could not remove " << dir;
+  }
+};
+
+struct LocaleRow {
+  const char *s;
+  int fails;
+  uint64_t bits;
+};
+
+void check_quoted_floats(const LocaleRow *rows, size_t n) {
+  const struct capn_dyn_field *f64 = need(&Defaults_dyn, "f64");
+  for (size_t i = 0; i < n; i++) {
+    std::string doc = std::string("{\"f64\":\"") + rows[i].s + "\"}";
+    struct capn c;
+    capn_ptr st;
+    int rc = decode(&Defaults_dyn, doc.c_str(), &c, &st);
+    if (rows[i].fails) {
+      EXPECT_NE(0, rc) << doc;
+    } else {
+      EXPECT_EQ(0, rc) << doc << " " << err.message;
+      if (rc == 0) {
+        EXPECT_EQ(rows[i].bits, capn_dyn_get_bits(st, f64)) << doc;
+      }
+    }
+    capn_free(&c);
+  }
+}
+
+}  // namespace
+
+// A quoted float goes through kj parseAs<double>, which Cap'n Proto C++
+// 1.6.1 runs as strtod in the process locale and, when that stops at a
+// '.', again with that '.' replaced by the locale's radix. The rows are
+// what C++ 1.6.1 returns under de_DE.UTF-8. Numbers that are not quoted
+// and printed numbers keep the '.' radix.
+TEST(JsonParity, QuotedFloatsFollowTheProcessLocale) {
+  ScopedLocale loc({"de_DE.UTF-8", "de_DE.utf8"});
+  if (!loc.ok)
+    GTEST_SKIP() << "no de_DE locale and no localedef";
+  char probe[16];
+  snprintf(probe, sizeof probe, "%.1f", 1.5);
+  ASSERT_STREQ("1,5", probe);
+  static const LocaleRow rows[] = {
+      {"0.75", 0, 0x3fe8000000000000ull},  {"0,75", 0, 0x3fe8000000000000ull},
+      {",5", 0, 0x3fe0000000000000ull},    {".5", 0, 0x3fe0000000000000ull},
+      {"1,5e3", 0, 0x4097700000000000ull}, {" 1,5", 0, 0x3ff8000000000000ull},
+      {"1,e5", 0, 0x40f86a0000000000ull},  {"1,5 ", 1, 0},
+      {"1,5.25", 1, 0},                    {"1.5,25", 1, 0},
+      {"12,345.6", 1, 0},
+  };
+  check_quoted_floats(rows, sizeof rows / sizeof rows[0]);
+
+  const struct capn_dyn_field *f64 = need(&Defaults_dyn, "f64");
+  struct capn c;
+  capn_ptr st;
+  EXPECT_NE(0, decode(&Defaults_dyn, "{\"f64\":0,75}", &c, &st));
+  capn_free(&c);
+  ASSERT_EQ(0, decode(&Defaults_dyn, "{\"f64\":2.5}", &c, &st)) << err.message;
+  EXPECT_EQ(0x4004000000000000ull, capn_dyn_get_bits(st, f64));
+  char *j = capn_dyn_to_json(&Defaults_dyn, st, CAPN_DYN_COMPACT);
+  ASSERT_NE(nullptr, j);
+  EXPECT_NE(nullptr, strstr(j, "\"f64\":2.5,")) << j;
+  EXPECT_NE(nullptr, strstr(j, "\"f32\":1.5,")) << j;
+  free(j);
+  char *t = capn_dyn_to_text(&Defaults_dyn, st);
+  ASSERT_NE(nullptr, t);
+  EXPECT_NE(nullptr, strstr(t, "f64 = 2.5,")) << t;
+  free(t);
+  capn_free(&c);
+  capn_init_malloc(&c);
+  EXPECT_EQ(0, capn_dyn_from_text(&Defaults_dyn, "(f64 = 0.75)", 12, capn_root(&c).seg, &st, &err))
+      << err.message;
+  EXPECT_EQ(0x3fe8000000000000ull, capn_dyn_get_bits(st, f64));
+  capn_free(&c);
+}
+
+#if defined(__GLIBC__)
+// The glibc ps_AF radix is U+066B, 2 bytes in UTF-8. The rows are what
+// Cap'n Proto C++ 1.6.1 returns under ps_AF.UTF-8.
+TEST(JsonParity, QuotedFloatsTakeAMultiByteRadix) {
+  ScopedLocale loc({"ps_AF.UTF-8", "ps_AF.utf8"});
+  if (!loc.ok)
+    GTEST_SKIP() << "no ps_AF locale and no localedef";
+  static const LocaleRow rows[] = {
+      {"1\xd9\xab" "5", 0, 0x3ff8000000000000ull}, {"\xd9\xab" "5", 0, 0x3fe0000000000000ull},
+      {"0.75", 0, 0x3fe8000000000000ull},          {"0,75", 1, 0},
+      {"1\xd9\xab" "5.0", 1, 0},                   {"1.\xd9\xab" "5", 1, 0},
+  };
+  check_quoted_floats(rows, sizeof rows / sizeof rows[0]);
+}
+#endif

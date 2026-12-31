@@ -388,6 +388,123 @@ int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_t bits)
 	}
 }
 
+/* --- numbers and the locale radix ------------------------------------ */
+
+/* The radix of the process locale, probed once per decode with
+ * snprintf, since localeconv is not thread-safe. rl 0 is unprobed. */
+struct numloc {
+	char rad[8];
+	size_t rl;
+	int oom;
+};
+
+static void numloc_probe(struct numloc *nl)
+{
+	char probe[16];
+	int k;
+
+	if (nl->rl != 0)
+		return;
+	k = snprintf(probe, sizeof probe, "%.1f", 1.5);
+	if (k < 3 || k > 9 || probe[0] != '1' || probe[k - 1] != '5') {
+		nl->rad[0] = '.';
+		nl->rl = 1;
+	} else {
+		memcpy(nl->rad, probe + 1, (size_t) k - 2);
+		nl->rl = (size_t) k - 2;
+	}
+}
+
+/* strtod in the C locale, whatever the process locale. Under another
+ * radix, '.' is swapped for that radix in a copy, and the first byte of
+ * the locale's own radix stops the parse. */
+static double strtod_c(const char *s, char **end, struct numloc *nl)
+{
+	size_t n, i, w, consumed;
+	char *tmp, *tend;
+	double d;
+
+	numloc_probe(nl);
+	if (nl->rl == 1 && nl->rad[0] == '.')
+		return strtod(s, end);
+	n = strlen(s);
+	tmp = n < ((size_t) -1 - 1) / nl->rl ? (char *) malloc(n * nl->rl + 1) : NULL;
+	if (tmp == NULL) {
+		nl->oom = 1;
+		if (end != NULL)
+			*end = (char *) s;
+		return 0;
+	}
+	for (i = 0, w = 0; i < n; i++) {
+		if (s[i] == '.') {
+			memcpy(tmp + w, nl->rad, nl->rl);
+			w += nl->rl;
+		} else {
+			tmp[w++] = s[i] == nl->rad[0] ? '\001' : s[i];
+		}
+	}
+	tmp[w] = '\0';
+	d = strtod(tmp, &tend);
+	consumed = (size_t) (tend - tmp);
+	for (i = 0, w = 0; i < n && w < consumed; i++)
+		w += s[i] == '.' ? nl->rl : 1;
+	free(tmp);
+	if (end != NULL)
+		*end = (char *) s + i;
+	return d;
+}
+
+/* kj NoLocaleStrtod, which parseAs<double> runs on a JSON string: strtod
+ * in the process locale, and when that stops at a '.', strtod again on a
+ * copy with that '.' replaced by the locale's radix. The copy's parse is
+ * kept only when it gets further. */
+static double strtod_kj(const char *s, char **end, struct numloc *nl)
+{
+	size_t n, pre;
+	char *e, *tmp, *tend;
+	double d;
+
+	d = strtod(s, &e);
+	*end = e;
+	if (*e != '.')
+		return d;
+	numloc_probe(nl);
+	n = strlen(s);
+	pre = (size_t) (e - s);
+	tmp = (char *) malloc(n + nl->rl);
+	if (tmp == NULL) {
+		nl->oom = 1;
+		return 0;
+	}
+	memcpy(tmp, s, pre);
+	memcpy(tmp + pre, nl->rad, nl->rl);
+	memcpy(tmp + pre + nl->rl, e + 1, n - pre);
+	d = strtod(tmp, &tend);
+	if ((size_t) (tend - tmp) > pre)
+		*end = (char *) s + (size_t) (tend - tmp) - (nl->rl - 1);
+	free(tmp);
+	return d;
+}
+
+/* Writes the radix of a printed number as '.'. The printed number is
+ * a sign, digits, the radix and an exponent, so the radix is the run of
+ * bytes that are none of those. */
+static void delocalize(char *buf)
+{
+	char *at = buf;
+	char *rest;
+
+	while ((*at >= '0' && *at <= '9') || *at == '-' || *at == '+')
+		at++;
+	if (*at == '\0' || *at == '.' || *at == 'e' || *at == 'E')
+		return;
+	rest = at;
+	while (*rest != '\0' && !(*rest >= '0' && *rest <= '9') && *rest != 'e' && *rest != 'E')
+		rest++;
+	*at = '.';
+	memmove(at + 1, rest, strlen(rest) + 1);
+}
+
 /* --- output buffer --------------------------------------------------- */
 
 static char *empty_string(void)
@@ -428,6 +545,7 @@ static void sb_double(struct sb *b, double v)
 	snprintf(tmp, sizeof tmp, "%.15g", v);
 	if (strtod(tmp, NULL) != v)
 		snprintf(tmp, sizeof tmp, "%.17g", v);
+	delocalize(tmp);
 	e = strchr(tmp, 'e');
 	w = out;
 	for (char *r = tmp; *r; r++) {
@@ -457,6 +575,7 @@ static void sb_float(struct sb *b, float v)
 	snprintf(tmp, sizeof tmp, "%.6g", (double) v);
 	if (strtof(tmp, NULL) != v || (v != 0 && fabsf(v) < 1.17549435e-38f))
 		snprintf(tmp, sizeof tmp, "%.8g", (double) v);
+	delocalize(tmp);
 	e = strchr(tmp, 'e');
 	w = out;
 	for (char *r = tmp; *r; r++) {
@@ -5355,6 +5474,7 @@ struct bctx {
 	char **seen;
 	int nseen, capseen;
 	struct pctx *pc;
+	struct numloc num;
 };
 
 static int berr(struct bctx *b, const struct vnode *at, const char *fmt, ...)
@@ -5407,7 +5527,9 @@ static int json_number_as_int(struct bctx *b, const struct vnode *n, int kind,
 	char *end;
 	double d, minv, maxv;
 
-	d = strtod(n->s, &end);
+	d = strtod_c(n->s, &end, &b->num);
+	if (b->num.oom)
+		return berr(b, n, "out of memory");
 	if (end == n->s || *end != '\0')
 		return berr(b, n, "expected an integer");
 	if (sgn) {
@@ -5537,21 +5659,30 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 			} else if (!b->json && n->s[0] == '+') {
 				return berr(b, n, "expected a number");
 			} else {
-				errno = 0;
-				d = strtod(n->s, &end);
+				d = strtod_c(n->s, &end, &b->num);
+				if (b->num.oom)
+					return berr(b, n, "out of memory");
 				if (*end != '\0')
 					return berr(b, n, "expected a number");
 			}
-		} else if (n->kind == V_STR || n->kind == V_IDENT) {
-			if (!b->json && n->kind == V_IDENT) {
-				if (str_is(n, "nan")) d = NAN;
-				else if (str_is(n, "inf")) d = INFINITY;
-				else if (str_is(n, "-inf")) d = -INFINITY;
-				else return berr(b, n, "expected a number");
-			} else if (str_is(n, "NaN") || str_is(n, "nan")) d = NAN;
-			else if (str_is(n, "Infinity") || str_is(n, "inf")) d = INFINITY;
-			else if (str_is(n, "-Infinity") || str_is(n, "-inf")) d = -INFINITY;
+		} else if (!b->json && n->kind == V_IDENT) {
+			if (str_is(n, "nan")) d = NAN;
+			else if (str_is(n, "inf")) d = INFINITY;
+			else if (str_is(n, "-inf")) d = -INFINITY;
 			else return berr(b, n, "expected a number");
+		} else if (b->json && n->kind == V_NULL) {
+			d = NAN;
+		} else if (b->json && n->kind == V_STR) {
+			/* kj parseAs<double> over the whole string. Leading space
+			 * is skipped. An empty string, trailing space, or any other
+			 * trailing byte fails. */
+			if (n->s == NULL || n->n == 0 || memchr(n->s, '\0', n->n) != NULL)
+				return berr(b, n, "expected a number");
+			d = strtod_kj(n->s, &end, &b->num);
+			if (b->num.oom)
+				return berr(b, n, "out of memory");
+			if (end == n->s || *end != '\0')
+				return berr(b, n, "expected a number");
 		} else {
 			return berr(b, n, "expected a number");
 		}
