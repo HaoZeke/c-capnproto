@@ -3059,10 +3059,15 @@ static int finish_null(struct capn_segment *s, char *data,
 static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 	/* copy struct data */
 	int sz = min(t->datasz, f->datasz);
-	memcpy(t->data, f->data, sz);
-	memset(t->data + sz, 0, t->datasz - sz);
-	t->data += t->datasz;
-	f->data += f->datasz;
+	if (sz > 0)
+		memcpy(t->data, f->data, sz);
+	if (t->datasz > sz)
+		memset(t->data + sz, 0, t->datasz - sz);
+	/* An empty struct may have a NULL data pointer, which takes no offset. */
+	if (t->datasz)
+		t->data += t->datasz;
+	if (f->datasz)
+		f->data += f->datasz;
 
 	/* Every destination pointer is visited. A null or absent source
 	 * pointer is stored as null by the copy loop. */

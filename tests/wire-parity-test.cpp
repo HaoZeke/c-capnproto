@@ -2792,3 +2792,23 @@ TEST(WireParity, CompositeElementCopyKeepsTheNestingLimit) {
 		capn_free(&bld);
 	}
 }
+
+TEST(WireParity, EmptyStructWithNoDataCopiesIntoAnElement) {
+	/* A caller can build an empty struct with no data pointer. The
+	 * copy reads no bytes from it and zeroes the element. */
+	struct capn dst;
+	capn_ptr list, empty;
+
+	capn_init_malloc(&dst);
+	list = capn_new_list(capn_root(&dst).seg, 2, 8, 1);
+	ASSERT_EQ(CAPN_LIST, list.type);
+	memset(list.data, 0x5a, 8);
+	memset(list.data + 16, 0x5a, 8);
+	memset(&empty, 0, sizeof empty);
+	empty.type = CAPN_STRUCT;
+	EXPECT_EQ(0, capn_setp(list, 0, empty));
+	for (int i = 0; i < 16; i++)
+		EXPECT_EQ(0, (uint8_t) list.data[i]) << i;
+	EXPECT_EQ(0x5a, (uint8_t) list.data[16]);
+	capn_free(&dst);
+}
