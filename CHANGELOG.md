@@ -15,6 +15,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_init_flat` and `capn_init_flat_packed` read flat and flat-packed bytes, one segment with no segment table, into an owned segment.
 - They read the input of `capnp convert flat:binary` and `flat-packed:binary`, and they drop 1 to 7 trailing bytes as that tool does.
 - A truncated packed input and a segment larger than 64 MiB return -1.
+- `fuzz/in/huge-segment-table.bin` claims one segment of 4294967295 words, and `fuzz/in/many-segments.bin` claims 65536 segments, both in 16 bytes.
+- The 60 second smoke runs of `fuzz-mem`, `fuzz-fp` and `fuzz-reader` replay both, and the readers refuse them before any allocation for the segments, as C++ 1.6.1 does at framing.
 
 ### Changed
 

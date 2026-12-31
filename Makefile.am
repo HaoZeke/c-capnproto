@@ -299,6 +299,8 @@ EXTRA_DIST += \
 	fuzz/dyn_text.c \
 	fuzz/in/cap-index-frame.bin \
 	fuzz/in/dyn-cap-16.bin \
+	fuzz/in/huge-segment-table.bin \
+	fuzz/in/many-segments.bin \
 	scripts/fuzz-smoke.sh \
 	interop/rpc_server.c \
 	interop/rpc_peer_client.c++

@@ -1547,14 +1547,16 @@ if get_option('fuzz')
     cap_frame = meson.project_source_root() / 'fuzz' / 'in' / 'cap-index-frame.bin'
     dyn16 = meson.project_source_root() / 'fuzz' / 'in' / 'dyn-cap-16.bin'
     rpc_fix = meson.project_source_root() / 'tests' / 'fixtures' / 'rpc-accept.bin'
+    huge_table = meson.project_source_root() / 'fuzz' / 'in' / 'huge-segment-table.bin'
+    many_segs = meson.project_source_root() / 'fuzz' / 'in' / 'many-segments.bin'
     test('fuzz-reader-60s', sh,
-         args: [smoke, '60', fuzz_reader, '--mutate', '3016077', '60', person, cap_frame, dyn16],
+         args: [smoke, '60', fuzz_reader, '--mutate', '3016077', '60', person, cap_frame, dyn16, huge_table, many_segs],
          timeout: 120)
     test('fuzz-mem-60s', sh,
-         args: [smoke, '60', fuzz_mem, '--mutate', '3016077', '60', person],
+         args: [smoke, '60', fuzz_mem, '--mutate', '3016077', '60', person, huge_table, many_segs],
          timeout: 120)
     test('fuzz-fp-60s', sh,
-         args: [smoke, '60', fuzz_fp, '--mutate', '3016077', '60', person],
+         args: [smoke, '60', fuzz_fp, '--mutate', '3016077', '60', person, huge_table, many_segs],
          timeout: 120)
     test('fuzz-rpc-60s', sh,
          args: [smoke, '60', fuzz_rpc, '--mutate', '3016077', '60', cap_frame, rpc_fix],
