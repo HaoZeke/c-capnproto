@@ -17,6 +17,10 @@ authors:
 license: MIT
 version: 0.5.1
 date-released: "2026-12-31"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25823088"
+    description: "The concept DOI of the work."
 repository-code: "https://github.com/HaoZeke/c-capnproto"
 url: "https://c-capnproto.rgoswami.me"
 keywords:
