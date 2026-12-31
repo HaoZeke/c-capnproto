@@ -7,6 +7,10 @@
  */
 
 #include <gtest/gtest.h>
+/* The bundled gtest that autotools builds against predates GTEST_SKIP. */
+#ifndef GTEST_SKIP
+#define GTEST_SKIP() return GTEST_SUCCEED()
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1653,3 +1657,38 @@ TEST(Stream, SegmentTableWriteSizeIsCountedInSizeT) {
   }
   ctx.capn.segnum = real;
 }
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+TEST(Stream, WriteFdRefusesAByteCountPastIntMax) {
+  /* capn_write_fd and capn_write_fp return the byte count as an int.
+   * A 2 GiB segment frames to 2147483656 bytes, which an int cast
+   * turned into -2147483640. The segment is a mapping that is never
+   * touched, and /dev/null does not read it. */
+  const size_t len = (size_t) 1 << 31;
+  void *map = mmap(NULL, len, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (map == MAP_FAILED)
+    GTEST_SKIP() << "no 2 GiB mapping";
+  int fd = open("/dev/null", O_WRONLY);
+  ASSERT_GE(fd, 0);
+  struct capn c;
+  struct capn_segment seg;
+  capn_init_malloc(&c);
+  memset(&seg, 0, sizeof seg);
+  seg.data = (char *) map;
+  seg.len = seg.cap = len;
+  capn_append_segment(&c, &seg);
+  EXPECT_EQ((int64_t) len + 8, capn_size(&c));
+  EXPECT_EQ(-1, capn_write_fd(&c, write, fd, 0));
+  FILE *f = fopen("/dev/null", "wb");
+  ASSERT_NE(nullptr, f);
+  EXPECT_EQ(-1, capn_write_fp(&c, f, 0));
+  fclose(f);
+  close(fd);
+  capn_free(&c);
+  munmap(map, len);
+}
+#endif

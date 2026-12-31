@@ -558,6 +558,8 @@ CAPN_EXPORT int64_t capn_size(struct capn *c);
  * serialized form and returns the number of bytes written.
  * capn_write_fp is a userspace FILE* entry; the prototype stays valid
  * under __KERNEL__ (FILE is void) and the implementation returns -1.
+ * capn_write_fp and capn_write_fd return -1 for a stream longer than
+ * INT_MAX bytes, which their int result cannot hold.
  */
 CAPN_EXPORT int capn_write_fp(struct capn *c, FILE *f, int packed);
 CAPN_EXPORT int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed);

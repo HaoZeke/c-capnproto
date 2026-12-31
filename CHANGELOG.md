@@ -130,6 +130,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Before, the table size of such a session wrapped to 8 bytes in 32 bits.
 - `capn_write_mem` then stored the pad word of that table 4 GiB past the buffer.
 - On a 32-bit host a table that does not fit in `size_t` returns -1.
+- `capn_write_fd` and `capn_write_fp` return -1 for a stream longer than `INT_MAX` bytes, the largest count their `int` result holds.
+- Before, a 2 GiB segment returned -2147483640 after it was written.
+- An unpacked stream of that size is now refused before any byte is written, and a packed one is written and returns -1.
 
 ## [0.5.1] - 2026-12-31
 

@@ -1072,6 +1072,13 @@ int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, siz
 	ret = header_render(c, c->seglist, buf, headerlen, &datasz);
 	if (ret != 0)
 		goto out;
+	/* The byte count is returned as an int. An unpacked stream that
+	 * it cannot hold is refused before any byte is written. */
+	if (!packed && (headersz > (size_t) INT_MAX ||
+			datasz > (size_t) INT_MAX - headersz)) {
+		ret = -1;
+		goto out;
+	}
 
 	if (packed) {
 		size_t headerrem = bufcap - headersz;
@@ -1122,7 +1129,7 @@ int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, siz
 		}
 	}
 
-	ret = (int) datasz;
+	ret = datasz > (size_t) INT_MAX ? -1 : (int) datasz;
 out:
 	free(buf);
 	return ret;
@@ -1173,6 +1180,13 @@ int capn_write_fp(struct capn *c, FILE *f, int packed)
 	ret = header_render(c, c->seglist, buf, headerlen, &datasz);
 	if (ret != 0)
 		goto out;
+	/* The byte count is returned as an int. An unpacked stream that
+	 * it cannot hold is refused before any byte is written. */
+	if (!packed && (headersz > (size_t) INT_MAX ||
+			datasz > (size_t) INT_MAX - headersz)) {
+		ret = -1;
+		goto out;
+	}
 
 	if (packed) {
 		size_t headerrem = bufcap - headersz;
@@ -1225,7 +1239,7 @@ int capn_write_fp(struct capn *c, FILE *f, int packed)
 		goto out;
 	}
 
-	ret = (int) datasz;
+	ret = datasz > (size_t) INT_MAX ? -1 : (int) datasz;
 out:
 	free(buf);
 	return ret;
