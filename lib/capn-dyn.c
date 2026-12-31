@@ -2248,11 +2248,12 @@ static int json_open_slow(struct capn_jstate *js, const struct capn_dyn_struct *
 		 * with the annotation handler, every active union arm. A plain
 		 * encode writes a null active arm as null unless it is the
 		 * default arm. */
-		int set = anyptr_state(st, f);
+		int set;
 		int arm = f->discriminant != CAPN_DYN_NO_DISCRIMINANT;
 
 		if (js == NULL || !capn_dyn_is_active(s, st, f))
 			return JF_SKIP;
+		set = anyptr_state(st, f);
 		if (set != 0 || (arm && !capn_json_plain(js))) {
 			js->bad = 1;
 			return JF_SKIP;
