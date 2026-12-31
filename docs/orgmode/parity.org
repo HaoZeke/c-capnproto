@@ -10,7 +10,7 @@ Each status was checked against this tree.
 The reader tests and the canonical tests name Cap'n Proto C++ 1.4.0
 in their sources. The text tests and the JSON tests do too. =tests/capnp-cli-interop-test.cpp= compares bytes with
 the =capnp= binary Meson found at configure time. The CI workflow
-installs Cap'n Proto 1.4.0 with =scripts/install-capnp-140.sh=.
+installs Cap'n Proto 1.6.1 with =scripts/install-capnp.sh=.
 
 * Language
 

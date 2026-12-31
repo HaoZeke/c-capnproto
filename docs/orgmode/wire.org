@@ -52,8 +52,8 @@ the schema says =List(Struct)=.
 * Live CLI tests
 
 =tests/capnp-cli-interop-test.cpp= runs when Meson finds =capnp= on
-=PATH=. The CI workflow installs Cap'n Proto 1.4.0 with
-=scripts/install-capnp-140.sh=. Reader and codec tests name Cap'n Proto C++ 1.4.0.
+=PATH=. The CI workflow installs Cap'n Proto 1.6.1 with
+=scripts/install-capnp.sh=. Reader and codec tests name Cap'n Proto C++ 1.4.0.
 
 * Far pointers
 

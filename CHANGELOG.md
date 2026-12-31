@@ -19,6 +19,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - 1 of 68 `cpp14-oracle` rows differs between the 2 versions.
 - 1.6.1 refuses the 2-struct group cycle when it loads the schema, where 1.4.0 loaded it and its JSON codec threw.
 - The `cpp14-oracle` check script and `cpp14-partial` check script link the oracle with an rpath to the pkg-config libdir.
+- `scripts/install-capnp-140.sh` is now `scripts/install-capnp.sh`, which installs Cap'n Proto C++ 1.6.1 by default and still builds 1.4.0 when given that version.
 
 ### Fixed
 
