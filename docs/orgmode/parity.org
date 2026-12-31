@@ -37,6 +37,11 @@ See https://capnproto.org/language.html.
 | =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | declared in =compiler/c.capnp=. =tests/fieldgetset-test.cpp=, =tests/reflect-test.cpp=, =tests/rpcstubs-test.cpp=, and =tests/codec-roundtrip-test.cpp= each exercise one | tests/fieldgetset-test.cpp |
 | Official =$Json= annotations | supported | ids from =/capnp/compat/json.capnp= | tests/json-ann-test.cpp |
 
+Float constants keep their bit patterns in the generated C header.
+Cap'n Proto C++ 1.6.1 =capnpc-c++= writes =-0.0= as =-0=, which C++ reads as =+0.0=.
+It writes =nan=, =inf.0f= and =-inf= as bare names, and g++ rejects that header.
+Both are =capnpc-c++= bugs, so =capnpc-c= keeps the bits and differs from that header on purpose.
+
 * Wire
 
 See https://capnproto.org/encoding.html.
