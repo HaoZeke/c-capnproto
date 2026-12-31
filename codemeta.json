@@ -3,7 +3,7 @@
   "@type": "SoftwareSourceCode",
   "name": "c-capnproto",
   "description": "A maintained fork of the original c-capnproto by James McKaskill, via opensourcerouting/c-capnproto. It provides a pure-C Cap'n Proto wire runtime, the capnpc-c schema compiler plugin, dynamic reflection, packed and canonical codecs, and a Level 1-4 RPC vat.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "license": "https://spdx.org/licenses/MIT",
   "url": "https://c-capnproto.rgoswami.me/",
   "codeRepository": "https://github.com/HaoZeke/c-capnproto",

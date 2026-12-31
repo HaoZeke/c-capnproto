@@ -178,7 +178,7 @@ The other files are a different set.
 
 | Piece | Meson | CMake | Autotools |
 |-------+-------+-------+-----------|
-| Library | =<libdir>/libcapnp_c.so=, =<libdir>/libcapnp_c.so.2=, =<libdir>/libcapnp_c.so.0.5.0= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.5.0= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
+| Library | =<libdir>/libcapnp_c.so=, =<libdir>/libcapnp_c.so.2=, =<libdir>/libcapnp_c.so.0.5.1= | static: =lib/libcapnp_c.a=. shared: =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.0.5.1= | =lib/libcapnp_c.a=, =lib/libcapnp_c.la=, =lib/libcapnp_c.so=, =lib/libcapnp_c.so.2=, =lib/libcapnp_c.so.2.0.0= |
 | pkg-config | =<libdir>/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= | =lib/pkgconfig/c-capnproto.pc= |
 | Schema | =share/c-capnproto/c.capnp= | =share/c-capnproto/c.capnp= | =include/capnp/c.capnp= |
 | CMake package | not installed | =lib/cmake/c_capnproto/= config, version, and targets files | not installed |

@@ -8,6 +8,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
+### Added
+
+- `LICENSE` at the repository root carries the MIT text of `COPYING`.
+
 ### Changed
 
 - `capn_setp` allocates its two copy stacks only when it copies or clears a non-null slot.
@@ -605,7 +611,8 @@ First feature release on the HaoZeke fork after the v0.1.0 baseline.
 HaoZeke fork baseline of the unmaintained
 opensourcerouting/c-capnproto tree.
 
-[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.0...main
+[Unreleased]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.1...main
+[0.5.1]: https://github.com/HaoZeke/c-capnproto/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/HaoZeke/c-capnproto/compare/v0.4.2...v0.4.3

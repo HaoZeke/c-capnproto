@@ -73,7 +73,7 @@ The link line on that page records `libdir` with `-rpath`.
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/c-capnproto.git
-revision = v0.5.0
+revision = v0.5.1
 depth = 1
 
 [provide]
