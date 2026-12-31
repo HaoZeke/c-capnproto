@@ -3076,6 +3076,7 @@ static void copy_list_member(capn_ptr* t, capn_ptr *f, int *dep) {
 int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn_ptr *to = NULL, *from = NULL;
 	struct capn *src;
+	struct capn_meter unowned = {0};
 	char *data = NULL;
 	size_t nb = 0;
 	int err, dep = 0, cap, rc = -1;
@@ -3299,7 +3300,15 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		if (fc->type == CAPN_STRUCT && !fc->ptrs)
 			memset(fn, 0, sizeof(*fn));
 		else {
-			*fn = read_ptr(fc->seg, fc->data, -1);
+			/* A standalone segment has no session budget. The
+			 * walk meters it against the default limit. */
+			if (fc->seg && !fc->seg->capn) {
+				*fn = read_ptr_at(fc->seg, fc->data, -1, &unowned);
+				if (unowned.used > CAPN_TRAVERSAL_DEFAULT)
+					goto done;
+			} else {
+				*fn = read_ptr(fc->seg, fc->data, -1);
+			}
 			if (!fn->type && fc->seg && fc->seg->capn &&
 			    fc->seg->capn->decode_err)
 				goto done;

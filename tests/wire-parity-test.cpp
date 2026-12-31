@@ -2684,3 +2684,55 @@ TEST(WireParity, DeepCopyRunsOnA64KiBStack) {
 	EXPECT_EQ(-1, jobs[1].rc);
 	EXPECT_EQ(0, jobs[2].rc);
 }
+
+/* Struct i has 2 pointers to struct i + 1, so the copy reads 2^d
+ * structs. The last struct has no pointers set. */
+static std::vector<uint64_t> binary_dag(int d) {
+	std::vector<uint64_t> w(2 * (size_t) (d + 1), 0);
+	for (int i = 0; i < d; i++) {
+		w[2 * i] = CP_SP(1, 0, 2);
+		w[2 * i + 1] = CP_SP(0, 0, 2);
+	}
+	return w;
+}
+
+static int copy_standalone_dag(int d, size_t *bytes) {
+	std::vector<uint8_t> b = seg_bytes(binary_dag(d));
+	struct capn_segment s;
+	struct capn dst;
+	capn_ptr st;
+	int rc;
+
+	memset(&s, 0, sizeof s);
+	s.data = (char *) b.data();
+	s.len = s.cap = (int) b.size();
+	memset(&st, 0, sizeof st);
+	st.type = CAPN_STRUCT;
+	st.seg = &s;
+	st.data = s.data;
+	st.ptrs = 2;
+	capn_init_malloc(&dst);
+	rc = capn_setp(capn_root(&dst), 0, st);
+	*bytes = 0;
+	for (struct capn_segment *g = dst.seglist; g; g = g->next)
+		*bytes += (size_t) g->len;
+	capn_free(&dst);
+	return rc;
+}
+
+TEST(WireParity, StandaloneSegmentCopyKeepsTheDefaultBudget) {
+	/* C++ 1.6.1 has no reader without a limit. The same graph in a
+	 * message reader with the default 64 MiB limit is refused. */
+	std::vector<uint64_t> w = binary_dag(23);
+	std::vector<uint64_t> framed{CP_SP(0, 0, 2)};
+	size_t bytes;
+
+	framed.insert(framed.end(), w.begin(), w.end());
+	EXPECT_EQ(-1, copy_frame_root(one_segment(framed)));
+	EXPECT_EQ(-1, copy_standalone_dag(23, &bytes));
+	EXPECT_LE(bytes, (size_t) 72 << 20);
+	EXPECT_EQ(0, copy_standalone_dag(8, &bytes));
+	/* 511 structs of 16 bytes, plus the root word and any far pads. */
+	EXPECT_GE(bytes, 8u + 16u * 511u);
+	EXPECT_LE(bytes, 8u + 16u * 511u + 64u);
+}

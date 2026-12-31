@@ -574,6 +574,7 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
     'wire-parity-test',
     wire_parity_test,
     env: capnp_host.found() ? {'CAPNP_CLI': capnp_host.full_path()} : {},
+    timeout: 120,
   )
 
   posix_socket_test = executable(

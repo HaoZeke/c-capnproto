@@ -411,6 +411,7 @@ A copy follows every pointer again, as C++ 1.6.1 =copyPointer= does.
 Two pointers to one object give 2 copies.
 Two sets from one source give 2 separate copies.
 The copy reads the source with that session's nesting limit and charges its traversal budget.
+A source in a standalone segment, whose =capn= is NULL, is charged against the 64 MiB default.
 A cycle reaches the nesting limit and returns -1.
 After -1 the slot points at the levels copied before the refusal, as C++ 1.6.1 leaves them.
 A composite list takes 1 stack entry for all its elements.
