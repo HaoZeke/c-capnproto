@@ -104,22 +104,21 @@ extern "C" {
  * create is used to create or lookup an alternate segment that has at least
  * sz available (ie returned seg->len + sz <= seg->cap)
  *
- * create_local is used to create a segment for the copy tree and should be
- * allocated in the local memory space.
+ * create_local is no longer called. A deep copy keeps no copy tree.
  *
  * Allocated segments must be zero initialized.
  *
  * create and lookup can be NULL if you don't need multiple segments and don't
  * want to support copying
  *
- * seglist and copylist are linked lists which can be used to free up segments
- * on cleanup, but should not be modified by the user.
+ * seglist is a linked list which can be used to free up segments on cleanup,
+ * but should not be modified by the user. copy and copylist stay empty.
  *
  * lookup, create, create_local, and user can be set by the user. Other values
  * should be zero initialized.
  */
 
-/* Identity of an object a duplicating copy is still walking. */
+/* Unused. Kept so struct capn keeps its layout. */
 struct capn_dup_key {
 	char *data;
 	int type;
@@ -149,9 +148,9 @@ struct capn {
 	 * broken (non-null) pointer. Not set for a wire-null pointer word.
 	 * Query with capn_ok; clear with capn_clear_err. */
 	int decode_err;
-	/* When set, a deep copy duplicates a shared object and copies an
-	 * overlapping pointer. A cycle still fails. Zero keeps the
-	 * alias-or-refuse copy. */
+	/* When set, a deep copy refuses a capability. Every deep copy
+	 * duplicates a shared object and copies an overlapping pointer.
+	 * The four fields after it are unused. */
 	int dup_copy;
 	struct capn_dup_key *dup_busy;
 	int *dup_at;
@@ -166,7 +165,7 @@ struct capn {
 #define CAPN_NESTING_DEFAULT 64
 
 /* struct capn_tree is a rb tree header used internally for the segment id
- * lookup and copy tree */
+ * lookup */
 struct capn_tree {
 	struct capn_tree *parent, *link[2];
 	unsigned int red : 1;

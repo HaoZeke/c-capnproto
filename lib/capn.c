@@ -1578,12 +1578,6 @@ static int write_ptr(struct capn_segment *s, char *d, capn_ptr p) {
 	}
 }
 
-struct copy {
-	struct capn_tree hdr;
-	struct capn_ptr to, from;
-	char *fbegin, *fend;
-};
-
 static capn_ptr new_clone(struct capn_segment *s, capn_ptr p) {
 	switch (p.type) {
 	case CAPN_STRUCT:
@@ -1604,15 +1598,6 @@ static capn_ptr new_clone(struct capn_segment *s, capn_ptr p) {
 	default:
 		return p;
 	}
-}
-
-static int is_ptr_equal(const struct capn_ptr *a, const struct capn_ptr *b) {
-	return a->data == b->data
-		&& a->type == b->type
-		&& a->len == b->len
-		&& a->datasz == b->datasz
-		&& a->ptrs == b->ptrs
-		&& a->cap_idx == b->cap_idx;
 }
 
 /* Bytes from data to the end of the segment allocation.
@@ -1688,173 +1673,20 @@ static int clamp_span(const capn_ptr *p, int off, int sz, size_t stride, int *ou
 	return 0;
 }
 
-static int data_size(struct capn_ptr p) {
-	size_t n, stride;
-
-	switch (p.type) {
-	case CAPN_BIT_LIST:
-		n = bit_list_nbytes(&p);
-		break;
-	case CAPN_PTR_LIST:
-		if (p.len < 0 || !mul_size((size_t) p.len, 8, &n))
-			return 0;
-		break;
-	case CAPN_STRUCT:
-		if (!mul_size((size_t) p.ptrs, 8, &n) || n > (size_t) -1 - p.datasz)
-			return 0;
-		n += p.datasz;
-		break;
-	case CAPN_LIST:
-		if (p.len < 0 || !mul_size((size_t) p.ptrs, 8, &stride) ||
-		    stride > (size_t) -1 - p.datasz)
-			return 0;
-		stride += p.datasz;
-		if (!mul_size(stride, (size_t) p.len, &n))
-			return 0;
-		if (p.is_composite_list) {
-			if (n > (size_t) -1 - 8)
-				return 0;
-			n += 8;
-		}
-		break;
-	default:
-		return 0;
-	}
-	/* A size past signed int, or a product that does not fit, is
-	 * zero here. Develop does the same. The copy uses the list
-	 * length, so this is not a cap on the object.
-	 */
-	return n > (size_t) INT_MAX ? 0 : (int) n;
-}
-
-static int dup_busy_hit(struct capn *c, const struct capn_ptr *f)
-{
-	int i;
-
-	if (!c || !c->dup_copy)
-		return 0;
-	for (i = 0; i < c->dup_nbusy; i++) {
-		if (c->dup_busy[i].data == f->data &&
-		    c->dup_busy[i].type == f->type &&
-		    c->dup_busy[i].len == f->len &&
-		    c->dup_busy[i].datasz == (int) f->datasz &&
-		    c->dup_busy[i].ptrs == (int) f->ptrs)
-			return 1;
-	}
-	return 0;
-}
-
-static int dup_busy_grow(struct capn *c)
-{
-	int cap, limit;
-	struct capn_dup_key *busy;
-	int *at;
-
-	if (!c || !c->dup_copy)
-		return -1;
-	limit = session_nesting(c);
-	if (c->dup_nbusy >= limit)
-		return -1;
-	cap = c->dup_cap ? c->dup_cap : CAPN_NESTING_DEFAULT;
-	while (cap <= c->dup_nbusy && cap < limit) {
-		if (cap > INT_MAX / 2) {
-			cap = limit;
-			break;
-		}
-		cap *= 2;
-	}
-	if (cap > limit)
-		cap = limit;
-	if (cap <= c->dup_nbusy ||
-	    (size_t) cap > (size_t) -1 / sizeof(*busy) ||
-	    (size_t) cap > (size_t) -1 / sizeof(*at))
-		return -1;
-	busy = (struct capn_dup_key *) capn_realloc(
-		c->dup_busy, (size_t) cap * sizeof(*busy));
-	if (!busy)
-		return -1;
-	c->dup_busy = busy;
-	at = (int *) capn_realloc(c->dup_at, (size_t) cap * sizeof(*at));
-	if (!at)
-		return -1;
-	c->dup_at = at;
-	c->dup_cap = cap;
-	return 0;
-}
-
-static void dup_unwind(struct capn *c, int depth)
-{
-	if (!c || !c->dup_copy)
-		return;
-	while (c->dup_nbusy > 0 && c->dup_at[c->dup_nbusy - 1] >= depth)
-		c->dup_nbusy--;
-}
-
-static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int fresh, int primed) {
+static int copy_ptr(struct capn_segment *seg, char *data, struct capn_ptr *t, struct capn_ptr *f, int *dep, int primed) {
 	struct capn *c = seg->capn;
-	struct copy *cp = NULL;
-	struct capn_tree **xcp = NULL;
-	/* A capability has no object. Subtracting from a null data
-	 * pointer is undefined even when the offset is zero. */
-	char *fbegin = NULL;
-	char *fend = NULL;
-	if (f->data) {
-		fbegin = f->data - 8 * f->is_composite_list;
-		fend = fbegin + data_size(*f);
-	}
-	int zero_sized = (fend == fbegin)
-		|| (f->type == CAPN_BIT_LIST && f->is_list_member);
-	int dep0 = *dep;
-	int grew = 0;
-	capn_ptr saved = *f;
 
 	/* C++ starts at nestingLimit 64 and refuses the next pointer.
-	 * A struct chain of 64 is copied. A 65th pointer is not. */
+	 * A struct chain of 64 is copied. A 65th pointer is not.
+	 * Every pointer is copied again, as C++ copyPointer does, so a
+	 * cycle reaches this limit and a shared object is read once per
+	 * pointer, charged to the source traversal budget. */
 	if (f->nesting_valid && f->nesting <= 0)
 		return -1;
+	/* A flat re-encode has no capability table. */
+	if (c && c->dup_copy && f->type == CAPN_INTERFACE)
+		return -1;
 
-	/* We always copy list members as it would otherwise be an
-	 * overlapped pointer (the data is owned by the enclosing list).
-	 * We do not bother with the overlapped lookup for zero sized
-	 * structures/lists as they never overlap. Nor do we add them to
-	 * the copy list as there is no data to be shared by multiple
-	 * pointers.
-	 *
-	 * A duplicating copy (flat re-encode) skips the alias tree. A
-	 * second pointer to the same object is copied again. A pointer
-	 * back to an object still being copied is a cycle.
-	 */
-
-	/* fresh: this overwrite already zeroed the old object. Copy into
-	 * new space and do not consult capn->copy. A later set of the
-	 * same source must not alias the copy this set just made. */
-	if (!fresh && c && c->dup_copy) {
-		if (f->type == CAPN_INTERFACE)
-			return -1;
-		if (dup_busy_hit(c, f))
-			return -1;
-		goto dup_clone;
-	}
-
-	if (!fresh)
-		xcp = &c->copy;
-	while (!fresh && *xcp && !zero_sized) {
-		cp = (struct copy*) *xcp;
-		if (fend <= cp->fbegin) {
-			xcp = &cp->hdr.link[0];
-		} else if (cp->fend <= fbegin) {
-			xcp = &cp->hdr.link[1];
-		} else if (is_ptr_equal(f, &cp->from)) {
-			/* we already have a copy so just point to that */
-			return write_ptr(seg, data, cp->to);
-		} else {
-			/* pointer to overlapped data */
-			return -1;
-		}
-	}
-
-	/* no copy found - have to create a new copy */
-dup_clone:
 	/* primed: the caller created this object, then cleared the old
 	 * one, so a shared child is already zero when its bytes are copied. */
 	if (!primed)
@@ -1864,37 +1696,6 @@ dup_clone:
 
 	if (write_ptr(seg, data, *t))
 		return -1;
-
-	/* add the copy to the copy tree so we can look for overlapping
-	 * source pointers and handle recursive structures */
-	if (!fresh && !zero_sized && !(c && c->dup_copy)) {
-		struct copy *n;
-		struct capn_segment *cs = c->copylist;
-
-		/* need to allocate a struct copy */
-		if (!cs || cs->len + (int)sizeof(*n) > cs->cap) {
-			cs = c->create_local ? c->create_local(c->user, sizeof(*n)) : NULL;
-			if (!cs) {
-				/* can't allocate a copy structure */
-				return -1;
-			}
-			cs->next = c->copylist;
-			c->copylist = cs;
-		}
-
-		n = (struct copy*) (cs->data + cs->len);
-		cs->len += sizeof(*n);
-
-		n->from = *f;
-		n->to = *t;
-		n->fbegin = fbegin;
-		n->fend = fend;
-
-		*xcp = &n->hdr;
-		n->hdr.parent = cp ? &cp->hdr : NULL;
-
-		c->copy = capn_tree_insert(c->copy, &n->hdr);
-	}
 
 	/* minimize the number of types the main copy routine has to
 	 * deal with to just CAPN_LIST and CAPN_PTR_LIST. ptr list only
@@ -1911,7 +1712,6 @@ dup_clone:
 			t->type = CAPN_PTR_LIST;
 			t->len = t->ptrs;
 			(*dep)++;
-			grew = 1;
 		}
 		goto copy_done;
 
@@ -1944,7 +1744,6 @@ dup_clone:
 			/* empty list - nothing to copy */
 		} else if (t->ptrs && t->datasz) {
 			(*dep)++;
-			grew = 1;
 		} else if (t->datasz) {
 			size_t nbytes, tr, fr;
 			if (t->len < 0 ||
@@ -1967,14 +1766,12 @@ dup_clone:
 			t->type = CAPN_PTR_LIST;
 			t->len = (int) nptr;
 			(*dep)++;
-			grew = 1;
 		}
 		goto copy_done;
 
 	case CAPN_PTR_LIST:
 		if (t->len) {
 			(*dep)++;
-			grew = 1;
 		}
 		goto copy_done;
 
@@ -1985,17 +1782,6 @@ dup_clone:
 		return -1;
 	}
 copy_done:
-	if (!fresh && grew && c && c->dup_copy) {
-		if (c->dup_nbusy >= c->dup_cap && dup_busy_grow(c))
-			return -1;
-		c->dup_busy[c->dup_nbusy].data = saved.data;
-		c->dup_busy[c->dup_nbusy].type = saved.type;
-		c->dup_busy[c->dup_nbusy].len = saved.len;
-		c->dup_busy[c->dup_nbusy].datasz = (int) saved.datasz;
-		c->dup_busy[c->dup_nbusy].ptrs = (int) saved.ptrs;
-		c->dup_at[c->dup_nbusy] = dep0;
-		c->dup_nbusy++;
-	}
 	return 0;
 }
 
@@ -3191,7 +2977,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 	struct capn *src;
 	char *data = NULL;
 	size_t nb = 0;
-	int err, dep = 0, cap, rc = -1, fresh = 0;
+	int err, dep = 0, cap, rc = -1;
 	capn_ptr far_tgt;
 
 	capn_resolve(&p);
@@ -3268,7 +3054,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		to[0] = p;
 		to[0].data = el;
 		from[0] = tgt;
-		fresh = 1;
 		copy_list_member(to, from, &dep);
 		break;
 	}
@@ -3319,7 +3104,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			if (tgt.type == CAPN_NULL ||
 			    (tgt.type != CAPN_INTERFACE && !tgt.data))
 				return finish_null(p.seg, data, to, from);
-			fresh = 1;
 			*to = new_clone(p.seg, tgt);
 			if (tgt.type != CAPN_NULL && tgt.type != CAPN_INTERFACE &&
 			    !to->data)
@@ -3340,7 +3124,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 			    tgt.data == tgt.seg->data)
 				from[0].nesting++;
-			if (copy_ptr(p.seg, data, to, from, &dep, fresh, 1))
+			if (copy_ptr(p.seg, data, to, from, &dep, 1))
 				goto done;
 			break;
 		}
@@ -3380,10 +3164,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 
 		/* Depth first copy the source whilst using a pointer stack to
 		 * maintain the ptr to set and size left to copy at each level.
-		 * We also maintain a rbtree (capn->copy) of the copies indexed
-		 * by the source data. This way we can detect overlapped
-		 * pointers in the source (and bail) and recursive structures
-		 * (and point to the previous copy).
 		 */
 
 		from[0] = tgt;
@@ -3394,7 +3174,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		if (tgt.type == CAPN_PTR_LIST && tgt.len == 1 && tgt.seg &&
 		    tgt.data == tgt.seg->data)
 			from[0].nesting++;
-		if (copy_ptr(p.seg, data, to, from, &dep, fresh, 0))
+		if (copy_ptr(p.seg, data, to, from, &dep, 0))
 			goto done;
 		break;
 
@@ -3412,8 +3192,6 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 
 		if (!tc->len) {
 			dep--;
-			if (p.seg && p.seg->capn)
-				dup_unwind(p.seg->capn, dep);
 			continue;
 		}
 
@@ -3451,7 +3229,7 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 			}
 			if (!fn->type)
 				memset(tc->data, 0, 8);
-			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, fresh, 0))
+			else if (copy_ptr(tc->seg, tc->data, tn, fn, &dep, 0))
 				goto done;
 			tc->data += 8;
 			tc->len--;

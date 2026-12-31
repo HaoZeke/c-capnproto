@@ -35,6 +35,16 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - The usage guide gives the 62-link text limit that `capn_dyn_from_text` applies.
 - The parity table lists a same-segment far claim past the segment as an exception: C++ 1.6.1 writes past the segment or faults there, and `capn_setp` returns -1 and leaves the bytes.
 - `tests/setp-extent-test.c` checks the boundary: a 2-word claim that ends at the end of a 4-word segment is cleared, and a 3-word claim is refused.
+- A deep copy in `capn_setp` copies each pointer again, as C++ 1.6.1 does, instead of linking a repeated object to its first copy.
+- A cyclic source now returns -1, where C++ 1.6.1 throws "Message is too deeply-nested or contains cycles".
+- Before, a cyclic source returned 0 and linked the copy to itself.
+- Two pointers to one object, two overlapping objects and two sets from one source each give 2 separate copies.
+- Before, an overlapping pointer returned -1.
+- A shared graph is read once per pointer and charged to the source traversal budget.
+- A chain of 23 structs whose 2 pointers both name the next struct spends that budget and returns -1, as in C++ 1.6.1.
+- A copy no longer allocates copy-tree nodes, and `capn_reset_copy` has nothing left to free.
+- A nonzero `dup_copy` now only makes a copy refuse a capability.
+- The 4 tracking fields after `dup_copy` are unused and stay for layout.
 
 ### Fixed
 

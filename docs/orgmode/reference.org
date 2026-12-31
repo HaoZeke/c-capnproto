@@ -29,12 +29,12 @@ You set =lookup=, =create=, =create_local=, and =user=.
 You set either field after init and before a read or =capn_validate=.
 =decode_err= is the sticky flag =capn_ok= reads.
 =traversal_used= counts bytes a walk has charged.
-=dup_copy= of 0 keeps the alias-or-refuse copy.
-A nonzero =dup_copy= duplicates a shared object and copies an overlapping pointer.
-A cycle still fails.
+A nonzero =dup_copy= makes a deep copy refuse a capability.
+=capn_write_flat= sets it on its scratch session.
 =segnum=, =copy=, =segtree=, =seglist=, =lastseg=, =copylist=,
 =dup_busy=, =dup_at=, =dup_nbusy=, and =dup_cap= belong to the library.
-=struct capn_dup_key= is one object a duplicating copy is still walking.
+=create_local=, =copy=, =copylist=, the four =dup_= fields after =dup_copy=, and =struct capn_dup_key= are unused.
+They keep the layout of =struct capn=.
 
 =struct capn_segment= is one segment.
 =id= is the segment id a far pointer stores.
@@ -259,12 +259,12 @@ The step belongs to that session, so a second session does not continue it.
 
 =void capn_free(struct capn *c)=
 
-Free segment bodies and the copy tree.
+Free segment bodies.
 The caller owns the =struct capn= storage itself.
 
 =void capn_reset_copy(struct capn *c)=
 
-Free segments allocated for a deep copy and clear the copy tree.
+A deep copy keeps no copy tree, so this frees nothing a copy made.
 The message segments stay.
 
 =void capn_append_segment(struct capn *c, struct capn_segment *s)=
@@ -406,6 +406,13 @@ The data pointer stays the same.
 A slot that already holds a pointer copies the object.
 A composite list element is copied.
 An object from another message is copied.
+A copy follows every pointer again, as C++ 1.6.1 =copyPointer= does.
+Two pointers to one object give 2 copies.
+Two sets from one source give 2 separate copies.
+The copy reads the source with that session's nesting limit and charges its traversal budget.
+A cycle reaches the nesting limit and returns -1.
+A shared graph returns -1 when it spends the budget, and =capn_ok= on the source is 0.
+The walk keeps one stack entry per level on the heap, so a deep source needs no C stack.
 A capability pointer stores its index.
 An empty struct writes =0xfffffffc=.
 =capn_setp= clears an old object whose bytes fit in its segment.

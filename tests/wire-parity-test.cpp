@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <random>
@@ -1717,7 +1718,7 @@ TEST(WireParity, CopyDepthMatchesTheNestingLimit) {
 	capn_free(&src);
 
 	/* A caller can raise the reader limit. Flat copying must carry it
-	 * through and track every in-progress duplicate at that depth. */
+	 * through and copy at that depth. */
 	std::vector<uint8_t> s70 = framed_struct_chain(70);
 	std::vector<uint8_t> wide(s70.size());
 	ASSERT_EQ(0, capn_init_mem(&src, s70.data(), s70.size(), 0));
@@ -2302,4 +2303,161 @@ TEST(WireParity, FlatReaderKeepsTheSizeCap) {
 	ASSERT_EQ(0, capn_init_flat(&c, big.data(), cap + 7));
 	EXPECT_EQ(cap, c.seglist->len);
 	capn_free(&c);
+}
+
+#define CP_SP(off, dw, pw) ((uint64_t) (uint32_t) ((int32_t) (off) * 4) | \
+	((uint64_t) (dw) << 32) | ((uint64_t) (pw) << 48))
+#define CP_LP(off, es, n) ((uint64_t) (uint32_t) ((int32_t) (off) * 4 + 1) | \
+	((uint64_t) (es) << 32) | ((uint64_t) (n) << 35))
+#define CP_FP(idx, seg) ((uint64_t) ((uint32_t) (idx) * 8u + 2u) | \
+	((uint64_t) (seg) << 32))
+
+static std::vector<uint8_t> seg_bytes(const std::vector<uint64_t> &words) {
+	std::vector<uint8_t> b(words.size() * 8, 0);
+	for (size_t i = 0; i < words.size(); i++)
+		for (int j = 0; j < 8; j++)
+			b[i * 8 + j] = (uint8_t) (words[i] >> (8 * j));
+	return b;
+}
+
+/* Copies the root object of frame into a new message. On success *objs
+ * is the number of distinct objects in the copy and *canon its
+ * canonical word count. */
+static int copy_count(const std::vector<uint8_t> &frame, size_t *objs,
+		      size_t *canon) {
+	struct capn src, dst, cn;
+	int rc;
+	*objs = 0;
+	*canon = 0;
+	if (capn_init_mem(&src, frame.data(), frame.size(), 0) != 0)
+		return -2;
+	capn_init_malloc(&dst);
+	rc = capn_set_root(&dst, capn_getp(capn_root(&src), 0, 1));
+	if (rc == 0) {
+		std::vector<capn_ptr> st{capn_getp(capn_root(&dst), 0, 1)};
+		std::vector<char *> seen;
+		while (!st.empty()) {
+			capn_ptr q = st.back();
+			st.pop_back();
+			if (q.type == CAPN_NULL || std::find(seen.begin(), seen.end(),
+							     q.data) != seen.end())
+				continue;
+			seen.push_back(q.data);
+			int n = q.type == CAPN_STRUCT ? (int) q.ptrs :
+				q.type == CAPN_PTR_LIST ? q.len : 0;
+			for (int i = 0; i < n; i++)
+				st.push_back(capn_getp(q, i, 1));
+		}
+		*objs = seen.size();
+		capn_init_malloc(&cn);
+		if (capn_canonicalize(&dst, &cn) == 0 && cn.seglist)
+			*canon = (size_t) cn.seglist->len / 8;
+		capn_free(&cn);
+	}
+	capn_free(&src);
+	capn_free(&dst);
+	return rc;
+}
+
+TEST(WireParity, CopyRefusesACycle) {
+	/* C++ 1.6.1 `AnyPointer::Builder::set` of each source throws
+	 * "Message is too deeply-nested or contains cycles". */
+	size_t objs, canon;
+	/* A struct whose pointer is itself. */
+	EXPECT_EQ(-1, copy_count(one_segment({CP_SP(0, 0, 1), CP_SP(-1, 0, 1)}),
+				 &objs, &canon));
+	/* Two structs that point at each other. */
+	EXPECT_EQ(-1, copy_count(one_segment({CP_SP(0, 0, 1), CP_SP(0, 0, 1),
+					      CP_SP(-2, 0, 1)}), &objs, &canon));
+	/* Through a pointer list. */
+	EXPECT_EQ(-1, copy_count(one_segment({CP_SP(0, 0, 1), CP_LP(0, 6, 1),
+					      CP_SP(-2, 0, 1)}), &objs, &canon));
+	/* Through a composite list element. */
+	EXPECT_EQ(-1, copy_count(one_segment({CP_SP(0, 0, 1), CP_LP(0, 7, 1),
+					      CP_SP(1, 0, 1), CP_SP(-3, 0, 1)}),
+				 &objs, &canon));
+	/* Through a far pointer each way. */
+	EXPECT_EQ(-1, copy_count(frame_segs({
+		seg_bytes({CP_SP(0, 0, 1), CP_FP(0, 1), CP_SP(-2, 0, 1)}),
+		seg_bytes({CP_SP(0, 0, 1), CP_FP(2, 0)})}), &objs, &canon));
+	/* A double far whose landing pad names the struct that holds it. */
+	EXPECT_EQ(-1, copy_count(frame_segs({
+		seg_bytes({CP_SP(0, 0, 1), CP_FP(0, 1) | 4u}),
+		seg_bytes({CP_FP(1, 0), CP_SP(0, 0, 1)})}), &objs, &canon));
+}
+
+TEST(WireParity, CopyDuplicatesASharedObject) {
+	/* C++ 1.6.1 copies once per pointer. Two pointers to one leaf
+	 * give 3 objects in the copy, and so do a struct and a byte list
+	 * over the same word. Both copies are 5 canonical words. */
+	size_t objs, canon;
+	EXPECT_EQ(0, copy_count(one_segment({CP_SP(0, 0, 2), CP_SP(1, 1, 0),
+					     CP_SP(0, 1, 0), 0x1122334455667788ull}),
+				&objs, &canon));
+	EXPECT_EQ(3u, objs);
+	EXPECT_EQ(5u, canon);
+	EXPECT_EQ(0, copy_count(one_segment({CP_SP(0, 0, 2), CP_SP(1, 1, 0),
+					     CP_LP(0, 2, 8), 0x1122334455667788ull}),
+				&objs, &canon));
+	EXPECT_EQ(3u, objs);
+	EXPECT_EQ(5u, canon);
+}
+
+static std::vector<uint8_t> framed_exp_dag(int d) {
+	/* d + 1 structs. Both pointers of node i point at node i + 1. */
+	std::vector<uint64_t> w(1 + 2 * (size_t) (d + 1), 0);
+	w[0] = CP_SP(0, 0, 2);
+	for (int i = 0; i < d; i++) {
+		w[1 + 2 * i] = CP_SP(1, 0, 2);
+		w[2 + 2 * i] = CP_SP(0, 0, 2);
+	}
+	return one_segment(w);
+}
+
+TEST(WireParity, CopyOfASharedGraphSpendsTheTraversalLimit) {
+	/* C++ 1.6.1 copies depth 10 as 2047 objects. Depth 21 reads
+	 * 8388608 words, the whole default limit, and copies 4194303
+	 * objects. Depth 22 and 40 exceed the limit. */
+	size_t objs, canon;
+	struct capn src, dst;
+	std::vector<uint8_t> f;
+	EXPECT_EQ(0, copy_count(framed_exp_dag(10), &objs, &canon));
+	EXPECT_EQ(2047u, objs);
+	EXPECT_EQ(2047u, canon);
+	f = framed_exp_dag(21);
+	ASSERT_EQ(0, capn_init_mem(&src, f.data(), f.size(), 0));
+	capn_init_malloc(&dst);
+	EXPECT_EQ(0, capn_set_root(&dst, capn_getp(capn_root(&src), 0, 1)));
+	EXPECT_EQ((size_t) 8388608 * 8, src.traversal_used);
+	capn_free(&src);
+	capn_free(&dst);
+	for (int d : {22, 40}) {
+		f = framed_exp_dag(d);
+		ASSERT_EQ(0, capn_init_mem(&src, f.data(), f.size(), 0));
+		capn_init_malloc(&dst);
+		EXPECT_EQ(-1, capn_set_root(&dst, capn_getp(capn_root(&src), 0, 1)));
+		EXPECT_EQ(0, capn_ok(&src));
+		capn_free(&src);
+		capn_free(&dst);
+	}
+}
+
+TEST(WireParity, TwoCopiesOfOneSourceAreSeparate) {
+	/* C++ 1.6.1: set two fields from one reader, write the first
+	 * copy, and the second still reads 0x88. */
+	std::vector<uint8_t> f = one_segment({CP_SP(0, 0, 2), CP_SP(1, 1, 0),
+					      CP_SP(0, 1, 0), 0x1122334455667788ull});
+	struct capn src, dst;
+	capn_ptr leaf, s;
+	ASSERT_EQ(0, capn_init_mem(&src, f.data(), f.size(), 0));
+	leaf = capn_getp(capn_getp(capn_root(&src), 0, 1), 0, 1);
+	capn_init_malloc(&dst);
+	s = capn_new_struct(capn_root(&dst).seg, 0, 2);
+	ASSERT_EQ(0, capn_setp(capn_root(&dst), 0, s));
+	ASSERT_EQ(0, capn_setp(s, 0, leaf));
+	ASSERT_EQ(0, capn_setp(s, 1, leaf));
+	ASSERT_EQ(0, capn_write8(capn_getp(s, 0, 1), 0, 0x99));
+	EXPECT_EQ(0x88, capn_read8(capn_getp(s, 1, 1), 0));
+	capn_free(&src);
+	capn_free(&dst);
 }

@@ -193,8 +193,6 @@ void capn_free(struct capn *c) {
 		free(s->user);
 		s = n;
 	}
-	free(c->dup_busy);
-	free(c->dup_at);
 	capn_reset_copy(c);
 }
 

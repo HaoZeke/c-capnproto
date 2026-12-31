@@ -165,7 +165,7 @@ static void setupStruct(struct capn *ctx) {
 
 }
 
-static void checkStruct(struct capn *ctx) {
+static void checkStruct(struct capn *ctx, bool self_loop = true) {
   capn_ptr ptr = capn_getp(capn_root(ctx), 0, 1);
   EXPECT_EQ(CAPN_STRUCT, ptr.type);
   EXPECT_EQ(16, ptr.datasz);
@@ -239,11 +239,15 @@ static void checkStruct(struct capn *ctx) {
   EXPECT_EQ(0, recurse.datasz);
   EXPECT_EQ(2, recurse.ptrs);
   capn_ptr recurse_mbr = capn_getp(recurse, 0, 1);
-  EXPECT_EQ(CAPN_STRUCT, recurse_mbr.type);
-  EXPECT_EQ(0, recurse_mbr.datasz);
-  EXPECT_EQ(2, recurse_mbr.ptrs);
-  EXPECT_EQ(recurse.seg, recurse_mbr.seg);
-  EXPECT_EQ(recurse.data, recurse_mbr.data);
+  if (self_loop) {
+    EXPECT_EQ(CAPN_STRUCT, recurse_mbr.type);
+    EXPECT_EQ(0, recurse_mbr.datasz);
+    EXPECT_EQ(2, recurse_mbr.ptrs);
+    EXPECT_EQ(recurse.seg, recurse_mbr.seg);
+    EXPECT_EQ(recurse.data, recurse_mbr.data);
+  } else {
+    EXPECT_EQ(CAPN_NULL, recurse_mbr.type);
+  }
   EXPECT_EQ(CAPN_NULL, capn_getp(recurse, 1, 1).type);
 }
 
@@ -449,14 +453,20 @@ TEST(WireFormat, StructRoundTrip_MultipleSegmentsWithMultipleAllocations) {
 }
 
 TEST(WireFormat, CopyStruct) {
-  Session ctx1, ctx2;
+  Session ctx1, ctx2, ctx3;
   setupStruct(&ctx1.capn);
   checkStruct(&ctx1.capn);
 
-  capn_ptr root = capn_root(&ctx2.capn);
-  EXPECT_EQ(0, capn_setp(root, 0, capn_getp(capn_root(&ctx1.capn), 0, 1)));
+  /* The recurse struct points at itself. C++ 1.6.1 refuses the copy:
+   * "Message is too deeply-nested or contains cycles". */
+  capn_ptr src = capn_getp(capn_root(&ctx1.capn), 0, 1);
+  EXPECT_EQ(-1, capn_setp(capn_root(&ctx2.capn), 0, src));
 
-  checkStruct(&ctx2.capn);
+  capn_ptr recurse = capn_getp(src, 4, 1);
+  ASSERT_EQ(CAPN_STRUCT, recurse.type);
+  memset(recurse.data, 0, 8);
+  EXPECT_EQ(0, capn_setp(capn_root(&ctx3.capn), 0, src));
+  checkStruct(&ctx3.capn, false);
 }
 
 TEST(Alignment, SegmentSizeMultipleOf8) {
