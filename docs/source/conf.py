@@ -21,7 +21,7 @@ exclude_patterns = ["_build"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_css_files = ["custom.css", "services.css"]
+html_css_files = ["navigation.css", "custom.css", "services.css"]
 html_favicon = "_static/favicon.svg"
 html_extra_path = [
     "llms.txt",
@@ -100,7 +100,7 @@ html_theme_options = {
                 },
                 {
                     "title": "SciMap bearings",
-                    "url": "https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts",
+                    "url": "https://scimap.rgoswami.me/#stack=c-capnproto,capnp-fortran,capnp-janet,capnp-ts",
                     "summary": "Capnpverse dependency map, integration guides, and badge builder",
                     "external": True,
                 },

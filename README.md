@@ -453,7 +453,7 @@ self-hosted badge snippets and machine-readable guides:
 - Citing and badges: <https://c-capnproto.rgoswami.me/citing.html>
 - Downstream README shield: `https://c-capnproto.rgoswami.me/uses-c-capnproto.svg`
 - Manual `llms.txt` integration guide: <https://c-capnproto.rgoswami.me/llms.txt>
-- Sibling Capnpverse bearings on SciMap: <https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts> ([badge builder](https://scimap.rgoswami.me/badges))
+- SciMap report and Capnpverse bearings: <https://scimap.rgoswami.me/reports/c-capnproto> and <https://scimap.rgoswami.me/#stack=c-capnproto,capnp-fortran,capnp-janet,capnp-ts> ([badge builder](https://scimap.rgoswami.me/badges#stack=c-capnproto))
 - Shared OokCite bibliography record: <https://ookcite.turtletech.us/shared/-ncrROvWhZuA>
 
 ```markdown
