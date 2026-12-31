@@ -1622,3 +1622,34 @@ TEST(Stream, SegmentTableReadSizeIsCountedInSizeT) {
     EXPECT_EQ((uint64_t) 17179869180ull, (uint64_t) table_rest(0xffffffffu));
   }
 }
+
+TEST(Stream, SegmentTableWriteSizeIsCountedInSizeT) {
+  /* A flat buffer of 4 GiB + 8 bytes reads as 2^30 segments. Their
+   * table is 4294967304 bytes, which was 8 in 32 bits, and the writer
+   * then stored the pad word 4 GiB past the buffer. segnum stands in
+   * for that reader here; the 1 segment behind it is never reached. */
+  Session ctx;
+  capn_ptr root = capn_root(&ctx.capn);
+  ASSERT_EQ(CAPN_PTR_LIST, root.type);
+  uint32_t real = ctx.capn.segnum;
+  uint8_t buf[64];
+  memset(buf, 0xa5, sizeof buf);
+  ctx.capn.segnum = 0x40000000u;
+  EXPECT_EQ(-1, capn_write_mem(&ctx.capn, buf, sizeof buf, 0));
+  EXPECT_EQ(-1, capn_write_mem(&ctx.capn, buf, sizeof buf, 1));
+  EXPECT_EQ(-1, capn_size(&ctx.capn));
+  for (size_t i = 0; i < sizeof buf; i++)
+    EXPECT_EQ(0xa5, buf[i]) << i;
+
+  size_t len = 0, sz = 0;
+  if (sizeof(size_t) > 4) {
+    ASSERT_EQ(0, header_calc(&ctx.capn, &len, &sz));
+    EXPECT_EQ((uint64_t) 4294967304ull, (uint64_t) sz);
+    ctx.capn.segnum = 0xffffffffu;
+    ASSERT_EQ(0, header_calc(&ctx.capn, &len, &sz));
+    EXPECT_EQ((uint64_t) 17179869184ull, (uint64_t) sz);
+  } else {
+    EXPECT_EQ(-1, header_calc(&ctx.capn, &len, &sz));
+  }
+  ctx.capn.segnum = real;
+}

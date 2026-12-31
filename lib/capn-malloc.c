@@ -620,8 +620,10 @@ int capn_init_fd(struct capn *c, ssize_t (*read_fd)(int fd, void *p, size_t coun
 }
 #endif /* !__KERNEL__ */
 
-static void header_calc(struct capn *c, uint32_t *headerlen, size_t *headersz)
+static int header_calc(const struct capn *c, size_t *headerlen, size_t *headersz)
 {
+	size_t n = (size_t) c->segnum;
+
 	/* segnum == 1:
 	 *   [segnum][segsiz]
 	 * segnum == 2:
@@ -631,8 +633,13 @@ static void header_calc(struct capn *c, uint32_t *headerlen, size_t *headersz)
 	 * segnum == 4:
 	 *   [segnum][segsiz][segsiz][segsiz][segsiz][zeroes]
 	 */
-	*headerlen = ((2 + c->segnum) / 2) * 2;
-	*headersz = 4 * *headerlen;
+	/* A reader may hold up to 2^32 - 1 segments. Their table is
+	 * counted in size_t, and one that size_t cannot hold is refused. */
+	if (n > SIZE_MAX / 4u - 2u)
+		return -1;
+	*headerlen = ((2u + n) / 2u) * 2u;
+	*headersz = 4u * *headerlen;
+	return 0;
 }
 
 static int add_size(size_t *sum, size_t n)
@@ -643,7 +650,7 @@ static int add_size(size_t *sum, size_t n)
 	return 0;
 }
 
-static int header_render(struct capn *c, struct capn_segment *seg, uint8_t *header, uint32_t headerlen, size_t *datasz)
+static int header_render(struct capn *c, struct capn_segment *seg, uint8_t *header, size_t headerlen, size_t *datasz)
 {
 	size_t i;
 	uint32_t val;
@@ -653,7 +660,7 @@ static int header_render(struct capn *c, struct capn_segment *seg, uint8_t *head
 	val = capn_flip32(c->segnum - 1);
 	memcpy(header, &val, sizeof(val));
 	val = 0;
-	memcpy(header + (size_t)(headerlen - 1) * 4, &val, sizeof(val)); /* Zero out the spare position in the header sizes */
+	memcpy(header + (headerlen - 1) * 4, &val, sizeof(val)); /* Zero out the spare position in the header sizes */
 	for (i = 0; i < c->segnum; i++, seg = seg->next) {
 		if (0 == seg)
 			return -1;
@@ -692,14 +699,15 @@ static void pad_builder_root(struct capn *c)
 static int64_t capn_write_mem_packed(struct capn *c, uint8_t *p, size_t sz)
 {
 	struct capn_segment *seg;
-	uint32_t headerlen;
+	size_t headerlen;
 	size_t headersz, datasz = 0;
 	uint8_t *header;
 	struct capn_stream z;
 	int ret;
 
 	pad_builder_root(c);
-	header_calc(c, &headerlen, &headersz);
+	if (header_calc(c, &headerlen, &headersz) != 0)
+		return -1;
 
 	/* Uncompressed header is written at p + headersz + 2 (two bytes of
 	 * worst-case pack expansion), then header_render stores headerlen
@@ -912,7 +920,7 @@ int64_t
 capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int packed)
 {
 	struct capn_segment *seg;
-	uint32_t headerlen;
+	size_t headerlen;
 	size_t headersz, datasz = 0;
 	uint8_t *header;
 	int ret;
@@ -924,7 +932,8 @@ capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int packed)
 		return capn_write_mem_packed(c, p, sz);
 
 	pad_builder_root(c);
-	header_calc(c, &headerlen, &headersz);
+	if (header_calc(c, &headerlen, &headersz) != 0)
+		return -1;
 	header = p;
 
 	if (sz < headersz)
@@ -1041,7 +1050,7 @@ int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, siz
 	unsigned char *buf = NULL;
 	size_t bufcap = 0;
 	struct capn_segment *seg;
-	uint32_t headerlen;
+	size_t headerlen;
 	size_t headersz, datasz = 0;
 	int ret;
 	struct capn_stream z;
@@ -1053,7 +1062,8 @@ int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, siz
 	/* A zero-word segment is a real segment. C++ writeMessage
 	 * writes it. The root read is a separate step. */
 	pad_builder_root(c);
-	header_calc(c, &headerlen, &headersz);
+	if (header_calc(c, &headerlen, &headersz) != 0)
+		return -1;
 
 	buf = header_buf(headersz, packed, &bufcap);
 	if (buf == NULL)
@@ -1143,7 +1153,7 @@ int capn_write_fp(struct capn *c, FILE *f, int packed)
 	unsigned char *buf = NULL;
 	size_t bufcap = 0;
 	struct capn_segment *seg;
-	uint32_t headerlen;
+	size_t headerlen;
 	size_t headersz, datasz = 0;
 	int ret;
 	struct capn_stream z;
@@ -1153,7 +1163,8 @@ int capn_write_fp(struct capn *c, FILE *f, int packed)
 		return -1;
 
 	pad_builder_root(c);
-	header_calc(c, &headerlen, &headersz);
+	if (header_calc(c, &headerlen, &headersz) != 0)
+		return -1;
 
 	buf = header_buf(headersz, packed, &bufcap);
 	if (buf == NULL)
@@ -1228,7 +1239,7 @@ int capn_write_fp(struct capn *c, FILE *f, int packed)
 
 int64_t capn_size(struct capn *c)
 {
-	size_t headersz, datasz = 0;
+	size_t headerlen, headersz, datasz = 0;
 	struct capn_segment *seg;
 	uint32_t i;
 
@@ -1238,7 +1249,8 @@ int64_t capn_size(struct capn *c)
 	pad_builder_root(c);
 	seg = c->seglist;
 
-	headersz = 8 * ((2 + c->segnum) / 2);
+	if (header_calc(c, &headerlen, &headersz) != 0)
+		return -1;
 
 	for (i = 0; i < c->segnum; i++, seg = seg->next) {
 		if (0 == seg)
