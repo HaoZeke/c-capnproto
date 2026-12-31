@@ -22,8 +22,8 @@ These names are in =lib/capnp_c.h= unless the line names another header.
 A generated header stops the build when that value differs.
 
 =struct capn= is one session.
-You set =lookup=, =create=, =create_local=, and =user=.
-=capn_init_malloc= fills =create= and =create_local=.
+You set =lookup=, =create=, and =user=.
+=capn_init_malloc= fills =create=.
 =traversal_limit= of 0 selects =CAPN_TRAVERSAL_DEFAULT=.
 =nesting_limit= of 0 selects =CAPN_NESTING_DEFAULT=.
 You set either field after init and before a read or =capn_validate=.
@@ -998,7 +998,6 @@ An integer literal wraps modulo 2^64 before the range check, so =184467440737095
 Decimal, octal and hex literals wrap the same way, and a float field takes the wrapped integer.
 A data literal =0x"..."= takes a lowercase =x= and at least 1 byte as pairs of hex digits.
 White space may sit between pairs but not inside one, so =0x""= and =0x"0 0"= fail.
-A value may nest in at most 64 parentheses and brackets, and one at depth 64 must be empty.
 
 =int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *json, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 

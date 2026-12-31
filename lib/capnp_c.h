@@ -114,8 +114,8 @@ extern "C" {
  * seglist is a linked list which can be used to free up segments on cleanup,
  * but should not be modified by the user. copy and copylist stay empty.
  *
- * lookup, create, create_local, and user can be set by the user. Other values
- * should be zero initialized.
+ * lookup, create, and user can be set by the user. create_local is unused
+ * and stays for layout. Other values should be zero initialized.
  */
 
 /* Unused. Kept so struct capn keeps its layout. */
@@ -384,6 +384,12 @@ CAPN_INLINE int capn_checked_len(capn_ptr *p) {
  * (get_Foo then read_Foo). A tgt of type CAPN_NULL, or with data == NULL,
  * is encoded as a null pointer. Zero-init C structs so optional pointer
  * fields stay unset.
+ * A deep copy follows every pointer again, as C++ 1.6.1 copyPointer does,
+ * so a shared object is copied once per pointer. Each source read is
+ * charged to the source session traversal budget, or to the 64 MiB default
+ * for a standalone segment. A source deeper than the source session
+ * nesting limit, or a cyclic one, returns -1 and leaves the slot pointing at
+ * the levels copied before the refusal.
  */
 CAPN_EXPORT capn_ptr capn_getp(capn_ptr p, int off, int resolve);
 CAPN_EXPORT int capn_setp(capn_ptr p, int off, capn_ptr tgt);
