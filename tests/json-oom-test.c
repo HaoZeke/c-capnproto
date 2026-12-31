@@ -1,6 +1,7 @@
 /* Allocation failures during JSON encode return no document.
  * decode_err is set. The message and its segments stay as they were,
  * apart from that flag. This test supplies the allocation interposer. */
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stddef.h>
 #include <stdio.h>

@@ -1,4 +1,4 @@
-@0xa1b2c3d4e5f60718;
+@0xb4d2e9f1a3c50827;
 
 using C = import "/c.capnp";
 $C.reflect;
