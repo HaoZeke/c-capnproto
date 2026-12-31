@@ -1,4 +1,4 @@
-/* Checks JSON encode and decode against Cap'n Proto 1.4.0 compat/json.c++. */
+/* Checks JSON encode and decode against Cap'n Proto 1.6.1 compat/json.c++. */
 
 #include <gtest/gtest.h>
 #include <clocale>
