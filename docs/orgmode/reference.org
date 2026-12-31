@@ -1008,6 +1008,8 @@ Leading white space is skipped, and the whole rest of the string must be the num
 Hex floats, =nan= and =inf= in any case are accepted.
 An empty string, trailing white space, and any other trailing byte fail.
 JSON =null= for a float is NaN.
+A JSON string for an integer field is read with =strtoll= or =strtoull= over the whole string, as kj =parseAs= reads it.
+Leading white space and a =+= sign are accepted, base 16 applies only after =0x= or =-0x= at the start, and an unsigned string may not start with =-=.
 Other numbers in both decoders, and both printers, use a =.= radix under any process locale.
 
 The printers and builders keep no global state, so calls on different sessions may run at the same time.

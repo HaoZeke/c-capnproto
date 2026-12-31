@@ -5575,6 +5575,46 @@ static int json_number_as_int(struct bctx *b, const struct vnode *n, int kind,
 	return 0;
 }
 
+/* A JSON string is read the way kj parseAs<int64_t> and parseAs<uint64_t>
+ * read it: strtoll or strtoull over the whole string, base 16 only when
+ * the string starts with 0x or -0x, so leading white space and a plus sign
+ * are accepted. An unsigned string may not start with '-', and ERANGE
+ * fails. DynamicValue then checks the field width. */
+static int json_string_as_int(struct bctx *b, const struct vnode *n, int kind,
+                              uint64_t *bits)
+{
+	static const int width[] = {0, 0, 8, 16, 32, 64, 8, 16, 32, 64};
+	int w = width[kind];
+	const char *s = n->s;
+	const char *h = s[0] == '-' ? s + 1 : s;
+	int base = h[0] == '0' && (h[1] == 'x' || h[1] == 'X') ? 16 : 10;
+	char *end;
+
+	if (n->n == 0 || strlen(s) != n->n)
+		return berr(b, n, "expected an integer");
+	errno = 0;
+	if (is_signed(kind)) {
+		long long v = strtoll(s, &end, base);
+		long long lo = w == 64 ? LLONG_MIN : -(1ll << (w - 1));
+		long long hi = w == 64 ? LLONG_MAX : (1ll << (w - 1)) - 1;
+		if (*end != '\0' || errno == ERANGE)
+			return berr(b, n, "integer out of range or malformed");
+		if (v < lo || v > hi)
+			return berr(b, n, "integer out of range");
+		*bits = (uint64_t) v;
+	} else {
+		unsigned long long v = strtoull(s, &end, base);
+		if (*end != '\0' || errno == ERANGE || s[0] == '-')
+			return berr(b, n, "integer out of range or malformed");
+		if (w < 64 && v > (1ull << w) - 1)
+			return berr(b, n, "integer out of range");
+		*bits = v;
+	}
+	if (w < 64)
+		*bits &= (1ull << w) - 1;
+	return 0;
+}
+
 static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
                         const struct vnode *n, uint64_t *bits)
 {
@@ -5605,6 +5645,8 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 		/* Text integers and JSON strings stay exact. A JSON number is a double. */
 		if (b->json && n->kind == V_NUM)
 			return json_number_as_int(b, n, kind, bits);
+		if (b->json && n->kind == V_STR)
+			return json_string_as_int(b, n, kind, bits);
 		s = n->s;
 		if (!b->json && n->kind == V_NUM) {
 			/* Text spelling: leading 0 is octal. Upper-case 0X fails. */
