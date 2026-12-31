@@ -88,7 +88,7 @@ build() {
 
 install_stage() {
   as_root mkdir -p "$prefix"
-  as_root cp -R "${stage}${prefix}/." "${prefix}/"
+  as_root cp -Rf "${stage}${prefix}/." "${prefix}/"
 }
 
 refresh_ld() {
