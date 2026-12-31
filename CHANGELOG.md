@@ -104,6 +104,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_dyn_from_json` reads a quoted integer with `strtoll` or `strtoull` as Cap'n Proto C++ 1.6.1 does, so leading white space and a `+` sign are accepted.
 - `capn_dyn_to_text` and `capn_dyn_to_text_pretty` print a set AnyPointer field as `<opaque pointer>` without reading its target, as Cap'n Proto C++ 1.6.1 does.
 - Before, a target outside the message left the field out and set `decode_err`.
+- A bad AnyPointer field in a struct of a standalone segment, whose `capn` is NULL, prints as it does from a message reader.
+- Before, the printers wrote `decode_err` through the NULL session and crashed.
 - `capn_dyn_to_json` returns NULL and sets `decode_err` for a set AnyPointer, AnyStruct, AnyList, Capability or interface field, where Cap'n Proto C++ 1.6.1 JsonCodec fails.
 - Before, the field was left out and the rest of the object was returned.
 - An active union arm of those kinds also returns NULL.

@@ -1957,3 +1957,56 @@ TEST(JsonParity, ZeroByteEndsInput) {
     capn_free(&c);
   }
 }
+
+// A struct in a standalone segment has no session to take decode_err.
+// A bad far pointer or a bad other pointer in an AnyPointer field prints
+// as it does from a message reader, and nothing writes through the
+// missing session.
+TEST(JsonParity, AnyPointerFieldsInAStandaloneSegment) {
+  const uint64_t bad[] = {0x0000000000001002ull, 0x000000000000001full,
+                          0x0000006300000002ull};
+  for (uint64_t w : bad) {
+    uint64_t words[6] = {5, w, 0, 0, 0, 0};
+    std::string framed(8, '\0');
+    framed[4] = 7;
+    for (int i = 0; i < 8; i++)
+      framed.push_back((char) (0x0004000100000000ull >> (8 * i) & 0xff));
+    for (uint64_t x : words)
+      for (int i = 0; i < 8; i++)
+        framed.push_back((char) (x >> (8 * i) & 0xff));
+    struct capn c;
+    ASSERT_EQ(0, capn_init_mem(&c, (const uint8_t *) framed.data(), framed.size(), 0));
+    capn_ptr root = capn_getp(capn_root(&c), 0, 1);
+    char *want_text = capn_dyn_to_text(&Any_dyn, root);
+    char *want_json = capn_dyn_to_json(&Any_dyn, root, CAPN_DYN_COMPACT);
+
+    /* The segment holds the same little-endian bytes as the frame. */
+    alignas(8) char le[sizeof words];
+    memcpy(le, framed.data() + 16, sizeof le);
+    struct capn_segment seg;
+    memset(&seg, 0, sizeof seg);
+    seg.data = le;
+    seg.len = seg.cap = sizeof le;
+    capn_ptr st;
+    memset(&st, 0, sizeof st);
+    st.type = CAPN_STRUCT;
+    st.seg = &seg;
+    st.data = seg.data;
+    st.datasz = 8;
+    st.ptrs = 4;
+    char *text = capn_dyn_to_text(&Any_dyn, st);
+    char *pretty = capn_dyn_to_text_pretty(&Any_dyn, st);
+    char *json = capn_dyn_to_json(&Any_dyn, st, CAPN_DYN_COMPACT);
+    ASSERT_TRUE(want_text != NULL) << std::hex << w;
+    ASSERT_TRUE(text != NULL) << std::hex << w;
+    EXPECT_STREQ(want_text, text) << std::hex << w;
+    EXPECT_TRUE(pretty != NULL) << std::hex << w;
+    EXPECT_EQ(want_json == NULL, json == NULL) << std::hex << w;
+    free(want_text);
+    free(want_json);
+    free(text);
+    free(pretty);
+    free(json);
+    capn_free(&c);
+  }
+}

@@ -1438,7 +1438,7 @@ static int anyptr_set(capn_ptr st, const struct capn_dyn_field *f)
 {
 	int r = anyptr_state(st, f);
 
-	if (r < 0 && st.seg != NULL)
+	if (r < 0 && st.seg != NULL && st.seg->capn != NULL)
 		decode_err_set(st.seg->capn);
 	return r > 0;
 }
