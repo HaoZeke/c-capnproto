@@ -436,6 +436,21 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
   )
   test('packed-header-write-test', packed_header_write_test)
 
+  write_mem_odd_test = executable(
+    'write-mem-odd-test',
+    'tests' / 'write-mem-odd-test.c',
+    include_directories: include_directories(['lib', 'compiler']),
+    dependencies: test_dependencies,
+    c_args: common_c_args,
+    install: false,
+    implicit_include_directories: false,
+  )
+  test(
+    'write-mem-odd-test',
+    write_mem_odd_test,
+    env: {'UBSAN_OPTIONS': 'print_stacktrace=1:halt_on_error=1'},
+  )
+
   create_min_sz_test = executable(
     'create-min-sz-test',
     [

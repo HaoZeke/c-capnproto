@@ -17,6 +17,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - A truncated packed input and a segment larger than 64 MiB return -1.
 - `fuzz/in/huge-segment-table.bin` claims one segment of 4294967295 words, and `fuzz/in/many-segments.bin` claims 65536 segments, both in 16 bytes.
 - The 60 second smoke runs of `fuzz-mem`, `fuzz-fp` and `fuzz-reader` replay both, and the readers refuse them before any allocation for the segments, as C++ 1.6.1 does at framing.
+- `write-mem-odd-test` writes 1-segment and 2-segment messages, packed and unpacked, with `capn_write_mem` at offsets 0 to 7 of a buffer, and checks every frame against the one at offset 0 and the 1-segment frames against `capnp convert` from C++ 1.6.1.
+- The test sets `UBSAN_OPTIONS=halt_on_error=1`, so a misaligned store in the header writer fails it under UBSan.
 
 ### Changed
 

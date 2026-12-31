@@ -154,6 +154,7 @@ EXTRA_DIST += \
 	tests/overlap-layouts.h \
 	tests/null-ptr-write-test.c \
 	tests/packed-header-write-test.c \
+	tests/write-mem-odd-test.c \
 	.github/workflows/ci.yml \
 	interop/frame_wrap_test.c \
 	tests/gate-r5-test.cpp \

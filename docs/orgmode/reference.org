@@ -303,6 +303,9 @@ A packed flag of 0 writes the unpacked framing.
 Any other value writes the packed codec.
 Returns the byte count, or -1 when the session has no segments or =sz=
 is too small.
+The packed form uses =p= as scratch for the unpacked segment table,
+so bytes past the returned count, up to =sz=, can change.
+=p= can be at any address; =tests/write-mem-odd-test.c= writes at offsets 0 to 7.
 
 =int capn_write_fp(struct capn *c, FILE *f, int packed)=
 
