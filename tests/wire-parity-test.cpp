@@ -2522,6 +2522,124 @@ TEST(WireParity, CopyDepthOfADataCompositeChainMatchesTheNestingLimit) {
 	capn_free(&src);
 }
 
+static uint64_t fnv_words(const std::vector<uint64_t> &w) {
+	uint64_t h = 1469598103934665603ull;
+	for (uint64_t v : w)
+		h = (h ^ v) * 1099511628211ull;
+	return h;
+}
+
+struct copy_run {
+	int rc;
+	std::vector<uint64_t> words;
+	int again;
+};
+
+/* Copies the root struct into a new builder root, which first holds a
+ * struct of 1 data word 0x55 and 1 pointer when preset is set. Then
+ * copies the same source again into the pointer of a new root struct. */
+static copy_run copy_twice(const std::vector<std::vector<uint64_t>> &segs, int preset) {
+	std::vector<std::vector<uint8_t>> bytes;
+	for (const auto &w : segs)
+		bytes.push_back(seg_bytes(w));
+	std::vector<uint8_t> frame = frame_segs(bytes);
+	struct capn src, dst;
+	struct capn_segment *g;
+	capn_ptr root, dr;
+	copy_run r;
+
+	r.rc = -2;
+	r.again = -2;
+	if (capn_init_mem(&src, frame.data(), frame.size(), 0) != 0)
+		return r;
+	root = capn_getp(capn_root(&src), 0, 1);
+	capn_init_malloc(&dst);
+	dr = capn_root(&dst);
+	if (preset) {
+		capn_ptr st = capn_new_struct(dr.seg, 8, 1);
+		capn_write8(st, 0, 0x55);
+		capn_setp(dr, 0, st);
+	}
+	r.rc = capn_setp(dr, 0, root);
+	for (g = dst.seglist; g; g = g->next)
+		for (size_t i = 0; i < (size_t) g->len / 8; i++) {
+			uint64_t v = 0;
+			for (int k = 7; k >= 0; k--)
+				v = (v << 8) | (uint8_t) g->data[8 * i + k];
+			r.words.push_back(v);
+		}
+	capn_setp(dr, 0, capn_new_struct(dr.seg, 0, 1));
+	r.again = capn_setp(capn_getp(dr, 0, 1), 0, root);
+	capn_free(&src);
+	capn_free(&dst);
+	return r;
+}
+
+TEST(WireParity, RefusedCopyKeepsThePartialCopyOfCpp) {
+	/* C++ 1.6.1 setRoot follows a cycle until the nesting limit,
+	 * throws "Message is too deeply-nested or contains cycles", and
+	 * leaves the root pointing at the levels it copied. A chain of 65
+	 * structs leaves its 64-level prefix. Word counts and FNV-1a
+	 * hashes of the builder words are from that run. A second copy of
+	 * the same source fails again. */
+	struct row {
+		const char *name;
+		std::vector<std::vector<uint64_t>> segs;
+		int preset;
+		size_t words;
+		uint64_t fnv;
+	};
+	std::vector<uint64_t> c65 = {CP_SP(0, 1, 1)};
+	for (int i = 0; i < 65; i++) {
+		c65.push_back(0x1000u + (uint64_t) i);
+		c65.push_back(i + 1 < 65 ? CP_SP(0, 1, 1) : 0);
+	}
+	const std::vector<row> rows = {
+		{"self", {{CP_SP(0, 0, 1), CP_SP(-1, 0, 1)}}, 0, 65, 0xe01b9214f4c35099ull},
+		{"self_data", {{CP_SP(0, 1, 1), 0xabcd, CP_SP(-2, 1, 1)}}, 0, 129, 0x24bfb34ee3ea0099ull},
+		{"self_data_preset", {{CP_SP(0, 1, 1), 0xabcd, CP_SP(-2, 1, 1)}}, 1, 131, 0xaeb087717495f0d9ull},
+		{"two_cycle", {{CP_SP(0, 1, 1), 0xaa, CP_SP(0, 1, 1), 0xbb, CP_SP(-4, 1, 1)}}, 0, 129, 0xf295bec8c3eaef99ull},
+		{"inner_self", {{CP_SP(0, 0, 2), CP_SP(1, 1, 0), CP_SP(1, 1, 1), 0x11, 0x22, CP_SP(-2, 1, 1)}}, 0, 130, 0xe53985b99cbe3cbaull},
+		{"ptrlist_cycle", {{CP_SP(0, 0, 1), CP_LP(0, 6, 1), CP_SP(-2, 0, 1)}}, 0, 65, 0x74b50fe79d244e19ull},
+		{"complist_cycle", {{CP_SP(0, 0, 1), CP_LP(0, 7, 2), CP_SP(1, 1, 1), 0x77, CP_LP(-3, 7, 2)}}, 0, 191, 0x253670e5ac2467ebull},
+		{"far_cycle", {{CP_FP(0, 1)}, {CP_SP(0, 1, 1), 0x99, CP_FP(0, 1)}}, 0, 129, 0x0b9cc9aed962e499ull},
+		{"dfar_cycle", {{CP_FP(0, 2) | 4u}, {0x98, CP_FP(0, 2) | 4u}, {CP_FP(0, 1), CP_SP(0, 1, 1)}}, 0, 129, 0x721f56269842ef99ull},
+		{"chain_65", {c65}, 0, 129, 0x93eba265f5135699ull},
+	};
+	for (const row &r : rows) {
+		copy_run got = copy_twice(r.segs, r.preset);
+		EXPECT_EQ(-1, got.rc) << r.name;
+		EXPECT_EQ(r.words, got.words.size()) << r.name;
+		EXPECT_EQ(r.fnv, fnv_words(got.words)) << r.name;
+		EXPECT_EQ(-1, got.again) << r.name;
+	}
+}
+
+TEST(WireParity, CopyOfOverlappingObjectsMatchesCpp) {
+	/* C++ 1.6.1 setRoot copies each object on its own, so an object
+	 * that overlaps another is copied, and a list body is copied as
+	 * the words it covers. The expected words are from that run. */
+	struct row {
+		const char *name;
+		std::vector<uint64_t> seg;
+		std::vector<uint64_t> want;
+	};
+	const std::vector<row> rows = {
+		{"overlap_data", {CP_SP(0, 2, 2), 0x41, 0, 0, CP_LP(-4, 2, 8)},
+		 {CP_SP(0, 2, 2), 0x41, 0, 0, CP_LP(0, 2, 8), 0x41}},
+		{"overlap_later", {CP_SP(0, 0, 2), CP_LP(1, 2, 16), CP_SP(1, 1, 0), 0x1111, 0x2222},
+		 {CP_SP(0, 0, 2), CP_LP(1, 2, 16), CP_SP(2, 1, 0), 0x1111, 0x2222, 0x2222}},
+		{"overlap_whole", {CP_SP(0, 1, 1), 0x5, CP_LP(-2, 5, 2)},
+		 {CP_SP(0, 1, 1), 0x5, CP_LP(0, 5, 2), 0x5, CP_LP(-2, 5, 2)}},
+	};
+	for (const row &r : rows) {
+		copy_run got = copy_twice({r.seg}, 0);
+		EXPECT_EQ(0, got.rc) << r.name;
+		EXPECT_EQ(r.want, got.words) << r.name;
+		EXPECT_EQ(0, got.again) << r.name;
+	}
+}
+
 struct copy_job {
 	std::vector<uint8_t> frame;
 	int rc;

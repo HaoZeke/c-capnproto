@@ -411,6 +411,7 @@ Two pointers to one object give 2 copies.
 Two sets from one source give 2 separate copies.
 The copy reads the source with that session's nesting limit and charges its traversal budget.
 A cycle reaches the nesting limit and returns -1.
+After -1 the slot points at the levels copied before the refusal, as C++ 1.6.1 leaves them.
 A composite list takes 1 stack entry for all its elements.
 A shared graph returns -1 when it spends the budget, and =capn_ok= on the source is 0.
 The walk keeps one stack entry per level on the heap, so a deep source needs no C stack.
