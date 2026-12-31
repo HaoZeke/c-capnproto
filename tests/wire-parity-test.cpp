@@ -290,6 +290,62 @@ TEST(WireParity, FarPointerToACapabilityIsASchemaMismatch) {
 	expect_far_cap(frame_segs({s0, s1}), 1);
 }
 
+static std::string bool_list_bits(uint64_t ptr, uint64_t tag, size_t body_words) {
+	static const uint8_t pat[24] = {
+		0xa5, 0x3c, 0x0f, 0xf0, 0x81, 0x7e, 0x55, 0xaa,
+		0x01, 0x80, 0x02, 0x40, 0x04, 0x20, 0x08, 0x10,
+		0xff, 0x00, 0xc3, 0x3c, 0x96, 0x69, 0x11, 0xee,
+	};
+	std::vector<uint8_t> seg(16, 0);
+	seg[6] = 1;
+	for (int i = 0; i < 8; i++)
+		seg[8 + i] = (uint8_t) (ptr >> (8 * i));
+	if (tag) {
+		for (int i = 0; i < 8; i++)
+			seg.push_back((uint8_t) (tag >> (8 * i)));
+	}
+	seg.insert(seg.end(), pat, pat + 8 * body_words);
+	std::vector<uint8_t> fr = frame_segs({seg});
+	struct capn c;
+	std::string out;
+
+	if (capn_init_mem(&c, fr.data(), fr.size(), 0) != 0)
+		return "init failed";
+	capn_list1 l;
+	l.p = capn_getp(capn_getp(capn_root(&c), 0, 1), 0, 1);
+	capn_resolve_list(&l.p, CAPN_ELEM_BIT);
+	if (!capn_ok(&c)) {
+		out = "mismatch";
+	} else {
+		out = "n=" + std::to_string(capn_len(l)) + " [";
+		for (int i = 0; i < capn_len(l); i++)
+			out += capn_get1(l, i) ? '1' : '0';
+		out += "]";
+	}
+	capn_free(&c);
+	return out;
+}
+
+TEST(WireParity, BoolListFromAWiderListReadsBodyBits) {
+	/* Expected strings are C++ 1.6.1 List(Bool) reads of the same
+	 * words. C++ reads bit i of the list body at every element size
+	 * and refuses void, pointer and composite lists. */
+	auto lp = [](uint64_t es, uint64_t n) {
+		return 1u | (es << 32) | (n << 35);
+	};
+	EXPECT_EQ("n=10 [1010010100]", bool_list_bits(lp(1, 10), 0, 1));
+	EXPECT_EQ("mismatch", bool_list_bits(lp(0, 3), 0, 0));
+	EXPECT_EQ("n=10 [1010010100]", bool_list_bits(lp(2, 10), 0, 2));
+	EXPECT_EQ("n=3 [101]", bool_list_bits(lp(2, 3), 0, 1));
+	EXPECT_EQ("n=5 [10100]", bool_list_bits(lp(3, 5), 0, 2));
+	EXPECT_EQ("n=3 [101]", bool_list_bits(lp(4, 3), 0, 2));
+	EXPECT_EQ("n=3 [101]", bool_list_bits(lp(5, 3), 0, 3));
+	EXPECT_EQ("n=1 [1]", bool_list_bits(lp(5, 1), 0, 1));
+	EXPECT_EQ("mismatch", bool_list_bits(lp(6, 2), 0, 2));
+	EXPECT_EQ("mismatch",
+		  bool_list_bits(lp(7, 2), (2u << 2) | (UINT64_C(1) << 32), 2));
+}
+
 TEST(WireParity, CanonicalFormRefusesACapability) {
 	/* Root capability, then a struct whose only pointer is one.
 	 * C++ 1.4.0 refuses both with "Cannot create a canonical

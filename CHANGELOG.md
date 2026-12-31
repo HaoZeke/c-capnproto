@@ -42,6 +42,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_resolve_interface` rejects a capability reached through a far or double-far pointer, as C++ 1.6.1 `readCapabilityPointer` does.
 - That capability becomes `CAPN_NULL` and sets `decode_err`, so a generated interface getter returns null for it.
 - `capn_getp` still returns the capability and `capn_setp` still copies it as a capability pointer, as C++ 1.6.1 `copyPointer` does.
+- `capn_get1` on a list of 1-byte to 8-byte elements reads bit `off` of the list body instead of bit 0 of element `off`, as C++ 1.6.1 reads `List(Bool)` from such a list.
+- `capn_set1` on such a list writes that same bit; a composite list still uses bit 0 of each element.
 
 ## [0.5.1] - 2026-12-31
 

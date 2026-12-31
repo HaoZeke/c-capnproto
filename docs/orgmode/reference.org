@@ -610,6 +610,10 @@ A count of 0 is an empty non-null list.
 =uint64_t capn_get64(capn_list64 p, int off)=
 
 Read one element. An out-of-range index reads as 0.
+=capn_get1= on a list of 1-byte to 8-byte elements reads bit =off= of
+the list body, as C++ 1.6.1 reads =List(Bool)= from that list.
+=capn_set1= writes that bit.
+On a composite list both use bit 0 of element =off=.
 
 =int capn_set1(capn_list1 p, int off, int v)=
 =int capn_set8(capn_list8 p, int off, uint8_t v)=

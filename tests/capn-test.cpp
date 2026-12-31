@@ -989,11 +989,38 @@ TEST(WireFormat, BitListWritePtrTag) {
   EXPECT_EQ(UINT64_C(0x5100000001), capn_flip64(word));
 }
 
-TEST(WireFormat, Get1Set1OnCompositeList) {
+TEST(WireFormat, Get1Set1OnAnEightByteList) {
+  /* C++ 1.6.1 reads List(UInt64) {1, 0, 1} as List(Bool) [1, 0, 0]:
+   * element i is bit i of the body. After bit 1 is set the words are
+   * {3, 0, 1} and C++ reads [1, 1, 0]. */
   Session ctx;
   capn_ptr root = capn_root(&ctx.capn);
   capn_ptr list = capn_new_list(root.seg, 3, 8, 0);
   ASSERT_EQ(CAPN_LIST, list.type);
+  ASSERT_EQ(0u, list.is_composite_list);
+  for (int i = 0; i < 3; i++) {
+    capn_ptr el = capn_getp(list, i, 0);
+    ASSERT_EQ(CAPN_STRUCT, el.type);
+    EXPECT_EQ(0, capn_write1(el, 0, i != 1));
+  }
+  capn_list1 as_bits = {list};
+  EXPECT_EQ(1, capn_get1(as_bits, 0));
+  EXPECT_EQ(0, capn_get1(as_bits, 1));
+  EXPECT_EQ(0, capn_get1(as_bits, 2));
+  EXPECT_EQ(0, capn_set1(as_bits, 1, 1));
+  EXPECT_EQ(1, capn_get1(as_bits, 1));
+  EXPECT_EQ(0, capn_get1(as_bits, 2));
+  EXPECT_EQ(3, capn_read8(capn_getp(list, 0, 0), 0));
+  EXPECT_EQ(0, capn_read8(capn_getp(list, 1, 0), 0));
+  EXPECT_EQ(1, capn_read8(capn_getp(list, 2, 0), 0));
+}
+
+TEST(WireFormat, Get1Set1OnCompositeList) {
+  Session ctx;
+  capn_ptr root = capn_root(&ctx.capn);
+  capn_ptr list = capn_new_list(root.seg, 3, 8, 1);
+  ASSERT_EQ(CAPN_LIST, list.type);
+  ASSERT_EQ(1u, list.is_composite_list);
   for (int i = 0; i < 3; i++) {
     capn_ptr el = capn_getp(list, i, 0);
     ASSERT_EQ(CAPN_STRUCT, el.type);

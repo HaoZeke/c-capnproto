@@ -3486,6 +3486,12 @@ int capn_get1(capn_list1 l, int off) {
 	case CAPN_LIST:
 		if (off >= p.len || p.datasz < 1 || !p.data)
 			return 0;
+		/* C++ getDataElement<bool> ignores the element size: a
+		 * byte to 8-byte list reads bit off of the body, which
+		 * holds at least len bytes. */
+		if (!p.is_composite_list)
+			return ((uint8_t) p.data[(unsigned) off >> 3] >>
+				((unsigned) off & 7u)) & 1;
 		d = p.data + off * (p.datasz + 8 * p.ptrs);
 		return (d[0] & 1) != 0;
 
@@ -3535,11 +3541,18 @@ int capn_set1(capn_list1 l, int off, int val) {
 	case CAPN_LIST:
 		if (off >= p.len || p.datasz < 1 || !p.data)
 			return -1;
-		d = p.data + off * (p.datasz + 8 * p.ptrs);
+		/* Bit off of the body, the bit capn_get1 reads. */
+		if (!p.is_composite_list) {
+			d = p.data + ((unsigned) off >> 3);
+			bit = (int) ((unsigned) off & 7u);
+		} else {
+			d = p.data + off * (p.datasz + 8 * p.ptrs);
+			bit = 0;
+		}
 		if (val)
-			d[0] |= 1;
+			d[0] |= (char) (1 << bit);
 		else
-			d[0] &= ~1;
+			d[0] &= (char) ~(1 << bit);
 		return 0;
 
 	case CAPN_PTR_LIST: {
