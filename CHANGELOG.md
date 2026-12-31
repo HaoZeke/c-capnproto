@@ -21,6 +21,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_dyn_get_bits` and `capn_dyn_set_bits` check a descriptor slot offset against the data section in 64 bits.
 - A Bool at offset 0x80000000 used to write before the struct, and a UInt64 at 0x20000000 wrapped the int byte offset.
 - Such a slot now reads the default and refuses a set with -1, the fields the Cap'n Proto C++ 1.6.1 `SchemaLoader` rejects.
+- `capnpc-c` refuses a request whose slot or union discriminant offset ends past its section, with the bound computed in 64 bits.
+- `capnpc-c` refuses a group field unless its type is a group scoped to the struct holding the field.
+- Both exit with status 2, where `capnpc-c` used to emit wrapped offsets or crash; `capnpc-c++` 1.6.1 refuses the same requests.
 
 ## [0.5.1] - 2026-12-31
 

@@ -1009,6 +1009,50 @@ static void decode_field(struct field *fields, Field_list l, int i) {
 	memcpy(&fields[f.f.codeOrder], &f, sizeof(f));
 }
 
+static void schema_fail(const struct Node *n, const char *what) {
+	fprintf(stderr, "%s: %s\n", n->displayName.str ? n->displayName.str : "?", what);
+	exit(2);
+}
+
+/* The checks the Cap'n Proto C++ 1.6.1 SchemaLoader makes on a struct
+ * node: slot and discriminant offsets in 64 bits, and each group field
+ * naming a group whose scope is this struct. */
+static void validate_struct(struct node *n) {
+	struct Node *nd = &n->n;
+	uint64_t data_bits = (uint64_t) nd->_struct.dataWordCount * 64u;
+	uint64_t ptrs = nd->_struct.pointerCount;
+	int j;
+
+	if (nd->_struct.discriminantCount > 0 &&
+	    ((uint64_t) nd->_struct.discriminantOffset + 1u) * 16u > data_bits)
+		schema_fail(nd, "union discriminant is out-of-bounds");
+	for (j = 0; j < capn_len(nd->_struct.fields); j++) {
+		struct Field f;
+		get_Field(&f, nd->_struct.fields, j);
+		if (f.which == Field_slot) {
+			struct Type t;
+			uint64_t bits = 0, is_ptr = 0, off = f.slot.offset;
+			read_Type(&t, f.slot.type);
+			switch (t.which) {
+			case Type__void: break;
+			case Type__bool: bits = 1; break;
+			case Type_int8: case Type_uint8: bits = 8; break;
+			case Type_int16: case Type_uint16: case Type__enum: bits = 16; break;
+			case Type_int32: case Type_uint32: case Type_float32: bits = 32; break;
+			case Type_int64: case Type_uint64: case Type_float64: bits = 64; break;
+			default: is_ptr = 1; break;
+			}
+			if (bits * (off + 1u) > data_bits || is_ptr * (off + 1u) > ptrs)
+				schema_fail(nd, "field offset out-of-bounds");
+		} else if (f.which == Field_group) {
+			const struct node *g = find_node(f.group.typeId);
+			if (g == n || g->n.which != Node__struct || !g->n._struct.isGroup ||
+			    g->n.scopeId != nd->id)
+				schema_fail(nd, "group field's type is not a group scoped to this struct");
+		}
+	}
+}
+
 static const char *xor_member(struct field *f) {
 	static struct str buf = STR_INIT;
 
@@ -2750,6 +2794,8 @@ int main() {
 			decode_field(n->fields, n->n._struct.fields, j);
 		}
 	}
+	for (n = all_structs; n != NULL; n = n->next)
+		validate_struct(n);
 
 	for (n = all_files; n != NULL; n = n->next) {
 		struct str b = STR_INIT;

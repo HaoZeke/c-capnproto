@@ -140,3 +140,9 @@ empty segment.
 You check the return value.
 =tests/bounds-test.cpp= covers the walk.
 The trust model is =SECURITY.md=.
+
+=capnpc-c= checks each struct node of the request the way the Cap'n Proto C++ 1.6.1 =SchemaLoader= does for =capnpc-c++=.
+A slot or union discriminant that ends past its section is refused, with the bound computed in 64 bits.
+A group field must name a group whose =scopeId= is the struct holding the field.
+The plugin prints the node name and the reason and exits with status 2.
+=tests/cgr-validate-check.sh= changes a request in 7 ways that =capnpc-c++= 1.6.1 refuses and 1.4.0 accepts.

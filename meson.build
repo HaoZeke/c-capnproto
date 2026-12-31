@@ -683,6 +683,19 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
       env: brand_env,
     )
 
+    test(
+      'cgr-validate',
+      find_program('sh', native: true),
+      args: [
+        meson.project_source_root() / 'tests' / 'cgr-validate-check.sh',
+        meson.project_source_root(),
+        capnp.full_path(),
+        capnpc_codegen.full_path(),
+      ],
+      depends: [capnpc_codegen],
+      timeout: 120,
+    )
+
     codec_c_args = common_c_args + ['-D_POSIX_C_SOURCE=200809L']
 
     read_defaults_gen = custom_target(

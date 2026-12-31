@@ -205,6 +205,9 @@ EXTRA_DIST += \
 	tests/cpp14-partial.cc \
 	tests/cpp14-partial.out \
 	tests/cpp14-partial-check.sh \
+	tests/cgr-validate.capnp \
+	tests/cgr-mutate.cc \
+	tests/cgr-validate-check.sh \
 	scripts/check-stream-schema.sh \
 	scripts/check-rpc-listen-wait.sh \
 	scripts/check-const-name.sh \
