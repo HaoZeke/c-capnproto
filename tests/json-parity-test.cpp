@@ -1831,7 +1831,7 @@ TEST(JsonParity, AnyPointerFieldsAreOpaque) {
 // Cap'n Proto C++ 1.6.1 JsonCodec keeps the raw bytes 0x01 to 0x1f and 0x7f
 // in a string. Only the quote, the backslash and the zero byte stop it.
 // Each row is the text and compact JSON value C++ 1.6.1 prints after that
-// decode. A raw zero byte in a string fails.
+// decode. A raw zero byte ends the input, so the string never closes.
 TEST(JsonParity, RawControlBytesInStrings) {
   struct Row {
     unsigned char byte;
@@ -1902,4 +1902,42 @@ TEST(JsonParity, RawControlBytesInStrings) {
   EXPECT_EQ(-1, capn_dyn_from_json(&Defaults_dyn, nul.data(), nul.size(), capn_root(&c).seg,
                                    &root, &err));
   capn_free(&c);
+}
+
+// Cap'n Proto C++ 1.6.1 JsonCodec reads a zero byte as the end of the input.
+// Bytes after a zero that follows a whole value are not read.
+// A zero inside the value leaves it unfinished and the decode fails.
+TEST(JsonParity, ZeroByteEndsInput) {
+  struct Row {
+    std::string doc;
+    bool ok;
+  };
+  const Row rows[] = {
+      {std::string("{\"i8\":1}\0", 9), true},
+      {std::string("{\"t\":\"ab\"}\0garbage", 18), true},
+      {std::string("{\"i8\":1\0}", 9), false},
+      {std::string("\0", 1), false},
+      {std::string("{\"i8\":1, \0 \"i16\":2}", 20), false},
+  };
+  const struct capn_dyn_field *t = need(&Defaults_dyn, "t");
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    struct capn c;
+    capn_ptr root;
+    clear_err();
+    capn_init_malloc(&c);
+    int rc = capn_dyn_from_json(&Defaults_dyn, rows[i].doc.data(), rows[i].doc.size(),
+                                capn_root(&c).seg, &root, &err);
+    EXPECT_EQ(rows[i].ok ? 0 : -1, rc) << i << " " << err.message;
+    if (rc == 0 && i == 0) {
+      char *text = capn_dyn_to_text(&Defaults_dyn, root);
+      ASSERT_TRUE(text != NULL);
+      EXPECT_NE(nullptr, strstr(text, "i8 = 1,")) << text;
+      free(text);
+    }
+    if (rc == 0 && i == 1) {
+      capn_text tx = capn_get_text(root, (int) t->offset, (capn_text){0, NULL, NULL});
+      EXPECT_EQ("ab", std::string(tx.str, tx.len));
+    }
+    capn_free(&c);
+  }
 }

@@ -4753,11 +4753,6 @@ static struct vnode *parse_string(struct pctx *c, int json)
 		char one;
 		if (ch != '\\') {
 			/* JsonCodec takes every other raw byte, control bytes too. */
-			if (json && ch == 0) {
-				free(buf.p);
-				perr(c, (int) c->pos - 1, "zero byte in string");
-				return NULL;
-			}
 			if (sbuf_fit(&buf, o + 1) != 0)
 				goto oom;
 			buf.p[o++] = (char) ch;
@@ -6791,6 +6786,12 @@ static int decode(const struct capn_dyn_struct *s, const char *in, size_t len, i
 	}
 	if (in == NULL)
 		in = "";
+	if (json) {
+		/* JsonCodec reads a zero byte as the end of the input. */
+		const char *z = (const char *) memchr(in, 0, len);
+		if (z != NULL)
+			len = (size_t) (z - in);
+	}
 	c.p = in;
 	c.len = len;
 

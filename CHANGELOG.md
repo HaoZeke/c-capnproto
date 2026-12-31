@@ -28,7 +28,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 - `capn_dyn_from_json` keeps the raw bytes 0x01 to 0x1f in a string, as Cap'n Proto C++ 1.6.1 JsonCodec does.
 - Before, such a byte failed with `control character in string`.
-- A raw zero byte in a string still fails, now with `zero byte in string`.
+- `capn_dyn_from_json` stops reading at the first zero byte, as Cap'n Proto C++ 1.6.1 JsonCodec does.
+- So bytes after a zero that follows a whole value are not read, and a value cut short by a zero fails.
 - The `cpp14-oracle`, `cpp14-partial`, and `JsonAnn.BudgetOracle140` checks run against Cap'n Proto C++ 1.6.1 and skip under 1.4.0.
 - 1 of 68 `cpp14-oracle` rows differs between the 2 versions.
 - 1.6.1 refuses the 2-struct group cycle when it loads the schema, where 1.4.0 loaded it and its JSON codec threw.
