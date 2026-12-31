@@ -2123,3 +2123,183 @@ TEST(WireParity, EmptyBufferIsAnEmptyMessage) {
 	EXPECT_EQ(0, capn_is_canonical(&c));
 	capn_free(&c);
 }
+
+/* Read flat or flat-packed bytes, copy the root struct into a new
+ * message and return its framed bytes as hex, the way
+ * `capnp convert flat:binary` writes them. "error" when the open fails
+ * or the root read sets decode_err. */
+static std::string flat_to_frame_hex(const std::string &in, int packed) {
+	struct capn c, dst;
+	const uint8_t *p = (const uint8_t *) in.data();
+	int rc = packed ? capn_init_flat_packed(&c, p, in.size())
+			: capn_init_flat(&c, p, in.size());
+	if (rc != 0)
+		return "error";
+	capn_ptr root = capn_getp(capn_root(&c), 0, 1);
+	capn_resolve_struct(&root);
+	if (!capn_ok(&c)) {
+		capn_free(&c);
+		return "error";
+	}
+	capn_init_malloc(&dst);
+	if (root.type == CAPN_NULL)
+		root = capn_new_struct(capn_root(&dst).seg, 0, 0);
+	std::string hex;
+	if (capn_setp(capn_root(&dst), 0, root) != 0) {
+		hex = "error";
+	} else {
+		static const char digits[] = "0123456789abcdef";
+		for (uint8_t b : write_frame(&dst, 0)) {
+			hex += digits[b >> 4];
+			hex += digits[b & 15];
+		}
+	}
+	capn_free(&dst);
+	capn_free(&c);
+	return hex;
+}
+
+struct FlatCase {
+	const char *name;
+	int packed;
+	std::string in;
+	const char *want;
+};
+
+static std::vector<FlatCase> flat_cases(void) {
+	/* want is the stdout of `capnp convert flat:binary` or
+	 * `flat-packed:binary` from Cap'n Proto C++ 1.6.1, or "error" when
+	 * it exits 1. */
+	const std::string w("\x00\x00\x00\x00\x01\x00\x00\x00"
+			    "\x11\x22\x33\x44\x55\x66\x77\x88", 16);
+	const std::string pk("\x10\x01\xff\x11\x22\x33\x44\x55\x66\x77\x88\x00", 12);
+	const char *one = "000000000200000000000000010000001122334455667788";
+	const char *empty = "0000000001000000fcffffff00000000";
+	return {
+		{"flat_ok", 0, w, one},
+		{"flat_tail1", 0, w + std::string("\xaa", 1), one},
+		{"flat_tail7", 0, w + std::string("\xaa\xbb\xcc\xdd\xee\xff\x01", 7), one},
+		{"flat_empty", 0, std::string(), "error"},
+		{"flat_short7", 0, std::string("\x00\x00\x00\x00\x01\x00\x00", 7), "error"},
+		{"flat_rootonly", 0, w.substr(0, 8), "error"},
+		{"flat_null_root", 0, std::string(8, '\0'), empty},
+		{"flat_extra_word", 0, w + std::string(8, '\0'), one},
+		{"flat_oob", 0, std::string("\x00\x00\x00\x00\x02\x00\x00\x00"
+					    "\x11\x22\x33\x44\x55\x66\x77\x88", 16), "error"},
+		{"packed_ok", 1, pk, one},
+		{"packed_empty", 1, std::string(), "error"},
+		{"packed_trailing_zero_run", 1, pk + std::string("\x00\x00", 2), one},
+		{"packed_trailing_zero_run3", 1, pk + std::string("\x00\x03", 2), one},
+		{"packed_missing_count", 1, pk.substr(0, 11), "error"},
+		{"packed_short_ff", 1, pk.substr(0, 6), "error"},
+		{"packed_tag_short1", 1, std::string("\x10\x01\x03\x11", 4), "error"},
+		{"packed_tag_short2", 1, std::string("\x10\x01\x07\x11", 4), "error"},
+		{"packed_zero_missing", 1, std::string("\x10\x01\x00", 3), "error"},
+		{"packed_raw_short", 1, pk.substr(0, 11) + std::string("\x01\x00\x00", 3), "error"},
+		{"packed_single_tag_zero", 1, std::string("\x00\x00", 2), empty},
+	};
+}
+
+TEST(WireParity, FlatReaderMatchesTheCapnpTool) {
+	for (const FlatCase &fc : flat_cases())
+		EXPECT_EQ(fc.want, flat_to_frame_hex(fc.in, fc.packed)) << fc.name;
+
+	if (!capnp_present())
+		return;
+	for (const FlatCase &fc : flat_cases()) {
+		std::vector<std::string> argv;
+		argv.push_back(capnp_bin());
+		argv.push_back("convert");
+		argv.push_back(fc.packed ? "flat-packed:binary" : "flat:binary");
+		CmdResult r = run_argv(argv, fc.in.data(), fc.in.size());
+		std::string got = "error";
+		if (r.status == 0) {
+			static const char digits[] = "0123456789abcdef";
+			got.clear();
+			for (unsigned char b : r.out) {
+				got += digits[b >> 4];
+				got += digits[b & 15];
+			}
+		}
+		EXPECT_EQ(got, flat_to_frame_hex(fc.in, fc.packed)) << fc.name;
+	}
+}
+
+TEST(WireParity, FlatReaderReadsWhatTheFlatWriterWrites) {
+	struct capn c;
+	capn_init_malloc(&c);
+	struct capn_segment *seg = capn_root(&c).seg;
+	capn_ptr st = capn_new_struct(seg, 8, 2);
+	capn_list1 bits = capn_new_list1(seg, 3);
+	ASSERT_EQ(CAPN_STRUCT, st.type);
+	capn_write64(st, 0, UINT64_C(0x0123456789abcdef));
+	bits.p.data[0] = (char) 0xf5;
+	ASSERT_EQ(0, capn_set_text(st, 0, chars_to_text("hi")));
+	ASSERT_EQ(0, capn_setp(st, 1, bits.p));
+	ASSERT_EQ(0, capn_set_root(&c, st));
+
+	uint8_t flat[256], packed[256];
+	int64_t fn = capn_write_flat(&c, flat, sizeof flat);
+	int64_t pn = capn_write_flat_packed(&c, packed, sizeof packed);
+	ASSERT_GT(fn, 0);
+	ASSERT_GT(pn, 0);
+	capn_free(&c);
+
+	/* `capnp convert flat:binary` of those flat bytes, C++ 1.6.1. The
+	 * copy masks the 5 unused bits of the bit list. */
+	const std::string want =
+		"0000000006000000"
+		"0000000001000200" "efcdab8967452301"
+		"050000001a000000" "0500000019000000"
+		"6869000000000000" "0500000000000000";
+	EXPECT_EQ(want, flat_to_frame_hex(std::string((char *) flat, (size_t) fn), 0));
+	EXPECT_EQ(want, flat_to_frame_hex(std::string((char *) packed, (size_t) pn), 1));
+
+	if (capnp_present()) {
+		std::vector<std::string> argv;
+		argv.push_back(capnp_bin());
+		argv.push_back("convert");
+		argv.push_back("");
+		for (int k = 0; k < 2; k++) {
+			argv[2] = k ? "flat-packed:binary" : "flat:binary";
+			CmdResult r = run_argv(argv, k ? packed : flat,
+					       (size_t) (k ? pn : fn));
+			ASSERT_EQ(0, r.status) << r.err;
+			std::string got;
+			static const char digits[] = "0123456789abcdef";
+			for (unsigned char b : r.out) {
+				got += digits[b >> 4];
+				got += digits[b & 15];
+			}
+			EXPECT_EQ(want, got);
+		}
+	}
+}
+
+TEST(WireParity, FlatReaderKeepsTheSizeCap) {
+	const size_t cap = (size_t) 64 * 1024 * 1024;
+	struct capn c;
+
+	EXPECT_EQ(-1, capn_init_flat(&c, NULL, 8));
+	EXPECT_EQ(-1, capn_init_flat_packed(&c, NULL, 2));
+	EXPECT_EQ(0, capn_init_flat(&c, NULL, 0));
+	capn_free(&c);
+
+	/* Each 0x00 0xff pair unpacks to 256 zero words, 2048 bytes. */
+	std::string runs;
+	for (size_t i = 0; i < cap / 2048; i++)
+		runs.append("\x00\xff", 2);
+	ASSERT_EQ(0, capn_init_flat_packed(&c, (const uint8_t *) runs.data(), runs.size()));
+	ASSERT_NE(nullptr, c.seglist);
+	EXPECT_EQ(cap, c.seglist->len);
+	capn_free(&c);
+	runs.append("\x00\x00", 2);
+	EXPECT_EQ(-1, capn_init_flat_packed(&c, (const uint8_t *) runs.data(), runs.size()));
+
+	std::vector<uint8_t> big(cap + 8, 0);
+	EXPECT_EQ(-1, capn_init_flat(&c, big.data(), big.size()));
+	/* 7 trailing bytes past 64 MiB are dropped, not counted. */
+	ASSERT_EQ(0, capn_init_flat(&c, big.data(), cap + 7));
+	EXPECT_EQ(cap, c.seglist->len);
+	capn_free(&c);
+}

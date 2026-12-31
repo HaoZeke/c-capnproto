@@ -12,6 +12,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 - `CITATION.cff`, `codemeta.json` and the citation BibTeX entries record the concept DOI 10.5281/zenodo.25823088.
 - `CITATION.cff` also carries that DOI in the top-level `doi` field, which GitHub's "Cite this repository" reads.
+- `capn_init_flat` and `capn_init_flat_packed` read flat and flat-packed bytes, one segment with no segment table, into an owned segment.
+- They read the input of `capnp convert flat:binary` and `flat-packed:binary`, and they drop 1 to 7 trailing bytes as that tool does.
+- A truncated packed input and a segment larger than 64 MiB return -1.
 
 ### Changed
 

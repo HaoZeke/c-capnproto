@@ -566,6 +566,17 @@ CAPN_EXPORT int64_t capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int pa
 CAPN_EXPORT int64_t capn_write_flat(struct capn *c, uint8_t *p, size_t sz);
 CAPN_EXPORT int64_t capn_write_flat_packed(struct capn *c, uint8_t *p, size_t sz);
 
+/* Read flat bytes, the input of `capnp convert flat:binary`, into one
+ * owned segment. Every whole word is copied, and 1 to 7 trailing bytes
+ * are dropped as that tool drops them. Fewer than 8 bytes give a
+ * segment of 0 words, whose root read sets decode_err.
+ * capn_init_flat_packed unpacks flat-packed bytes the same way. A packed
+ * tag whose bytes run past the input returns -1. A segment larger than
+ * 64 MiB returns -1, the capn_init_mem cap. capn_validate walks the
+ * pointer graph after either call. */
+CAPN_EXPORT int capn_init_flat(struct capn *c, const uint8_t *p, size_t sz);
+CAPN_EXPORT int capn_init_flat_packed(struct capn *c, const uint8_t *p, size_t sz);
+
 CAPN_EXPORT void capn_free(struct capn *c);
 CAPN_EXPORT void capn_reset_copy(struct capn *c);
 

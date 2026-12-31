@@ -168,7 +168,8 @@ Later sections give the arguments and the return value.
 =capn_new_list64=, =capn_init_malloc=, =capn_init_fp=, =capn_init_mem=,
 =capn_init_fp_max=, =capn_init_mem_max=, =capn_init_fd=, =capn_size=,
 =capn_write_fp=, =capn_write_fd=, =capn_write_mem=, =capn_write_flat=,
-=capn_write_flat_packed=, =capn_free=, and =capn_reset_copy=.
+=capn_write_flat_packed=, =capn_init_flat=, =capn_init_flat_packed=,
+=capn_free=, and =capn_reset_copy=.
 
 The same header inlines =capn_read8=, =capn_read16=, =capn_read32=,
 =capn_read64=, =capn_write1=, =capn_write8=, =capn_write16=,
@@ -353,6 +354,26 @@ Returns 0 on success and -1 on a short read or a rejected frame.
 =int capn_init_fp_max(struct capn *c, FILE *f, int packed, size_t max_bytes)=
 
 =capn_init_fp= with the same cap rule as =capn_init_mem_max=.
+
+=int capn_init_flat(struct capn *c, const uint8_t *p, size_t sz)=
+
+Copy flat bytes, one segment and no segment table, out of =p=.
+These are the bytes =capnp convert flat:binary= reads and =capn_write_flat= writes.
+Every whole word becomes segment 0.
+That tool drops 1 to 7 trailing bytes, and so does this call.
+Fewer than 8 bytes give a segment of 0 words.
+A root read on it returns =CAPN_NULL= and sets =decode_err=.
+A segment larger than 64 MiB returns -1, the =capn_init_mem= cap.
+Returns 0 on success.
+The caller's buffer can be reused after the call.
+=capn_validate= walks the pointer graph after it.
+
+=int capn_init_flat_packed(struct capn *c, const uint8_t *p, size_t sz)=
+
+Unpack flat-packed bytes, the input of =capnp convert flat-packed:binary=, into segment 0.
+A tag whose bytes run past =sz= returns -1.
+The 64 MiB cap applies to the unpacked size, checked before the allocation.
+A zero run after the root adds zero words to the segment.
 
 =int capn_init_fd(struct capn *c, ssize_t (*read_fd)(int fd, void *p, size_t count), int fd, int packed)=
 

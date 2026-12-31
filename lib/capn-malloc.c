@@ -504,6 +504,102 @@ int capn_init_mem(struct capn *c, const uint8_t *p, size_t sz, int packed) {
 	return capn_init_mem_max(c, p, sz, packed, 0);
 }
 
+/* Unpacked size of flat-packed bytes, the count C++
+ * computeUnpackedSizeInWords makes. A tag whose bytes run past the
+ * input is an error, as the unpack that follows it in C++ is. */
+static int flat_packed_size(const uint8_t *p, size_t sz, size_t *out)
+{
+	size_t i = 0, words = 0;
+
+	while (i < sz) {
+		unsigned tag = p[i++];
+		unsigned n = tag - ((tag >> 1) & 0x55u);
+
+		n = (n & 0x33u) + ((n >> 2) & 0x33u);
+		n = (n + (n >> 4)) & 0x0fu;
+		if (sz - i < n)
+			return -1;
+		i += n;
+		words++;
+		if (tag == 0x00 || tag == 0xff) {
+			size_t run;
+			if (i >= sz)
+				return -1;
+			run = p[i++];
+			if (tag == 0xff) {
+				if ((sz - i) / 8u < run)
+					return -1;
+				i += run * 8u;
+			}
+			words += run;
+		}
+		if (words > CAPN_MAX_MESSAGE_BYTES / 8u)
+			return -1;
+	}
+	*out = words * 8u;
+	return 0;
+}
+
+/* One segment, no table: `capnp convert flat:` reads every whole word
+ * of the input into segment 0 and drops 1 to 7 trailing bytes. Fewer
+ * than 8 bytes give a segment of 0 words, whose root read fails. */
+static int init_flat(struct capn *c, const uint8_t *p, size_t sz, int packed)
+{
+	struct capn_segment *s = NULL;
+	size_t total;
+
+	if (!c)
+		return -1;
+	capn_init_malloc(c);
+	if (!p && sz)
+		goto err;
+	if (packed) {
+		if (flat_packed_size(p, sz, &total) != 0)
+			goto err;
+	} else {
+		total = sz & ~(size_t) 7;
+		if (total > CAPN_MAX_MESSAGE_BYTES)
+			goto err;
+	}
+
+	s = (struct capn_segment *) calloc(1, sizeof(*s) + total);
+	if (!s)
+		goto err;
+	s->data = (char *) (s + 1);
+	if (packed && total) {
+		struct capn_stream z;
+		memset(&z, 0, sizeof(z));
+		z.next_in = p;
+		z.avail_in = sz;
+		z.next_out = (uint8_t *) s->data;
+		z.avail_out = total;
+		if (capn_inflate(&z) != 0 || z.avail_out || z.avail_in ||
+		    z.zeros || z.raw || z.avail_buf)
+			goto err;
+	} else if (total) {
+		memcpy(s->data, p, total);
+	}
+	s->len = s->cap = total;
+	s->user = s;
+	capn_append_segment(c, s);
+	return 0;
+
+err:
+	free(s);
+	memset(c, 0, sizeof(*c));
+	return -1;
+}
+
+int capn_init_flat(struct capn *c, const uint8_t *p, size_t sz)
+{
+	return init_flat(c, p, sz, 0);
+}
+
+int capn_init_flat_packed(struct capn *c, const uint8_t *p, size_t sz)
+{
+	return init_flat(c, p, sz, 1);
+}
+
 #ifndef __KERNEL__
 int capn_init_fd(struct capn *c, ssize_t (*read_fd)(int fd, void *p, size_t count), int fd, int packed) {
 	struct capn_stream z;

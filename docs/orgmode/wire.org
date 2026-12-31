@@ -89,10 +89,13 @@ Meson runs it as =doc-empty=.
 
 =capn_write_flat= writes one segment and no segment table.
 =capn_write_flat_packed= packs that segment.
-=capn_init_mem= reads a framed stream, which includes the segment
-table, so a flat buffer has no reader in this library.
+=capn_init_flat= reads those bytes back into an owned segment.
+=capn_init_flat_packed= reads the packed form.
+=capn_init_mem= reads a framed stream, which includes the segment table.
 =examples/doc/canonical.c= writes both forms. =tests/wire-parity-test.cpp=
 compares the flat bytes with =capnp convert binary:flat=.
+It also reads 20 flat and flat-packed inputs and compares the result
+with =capnp convert flat:binary= and =flat-packed:binary=.
 
 * Limits
 
