@@ -869,6 +869,11 @@ integer. The field's width selects the conversion.
 Malloc a single-line text form, the same shape as =capnp decode --short=.
 Returns null when allocation fails. The caller frees the string.
 An enum descriptor whose =n= is =INT_MIN= is malformed and returns null.
+On a malformed message it still returns a document, leaves out each pointer that fails to read, and sets =decode_err= to 1.
+=capn_dyn_to_json= returns null and sets =decode_err= for a pointer outside the message, a broken composite list tag, or a cycle.
+It returns a document with =decode_err= set for a traversal or nesting stop and for a pointer of the wrong kind.
+Clear =decode_err= before a call to test it after.
+Cap'n Proto C++ 1.6.1 =TextCodec= and =JsonCodec= throw on all of these inputs, and =capnp decode= prints defaults in place of the failed pointers before its error.
 
 =char *capn_dyn_to_text_pretty(const struct capn_dyn_struct *s, capn_ptr st)=
 

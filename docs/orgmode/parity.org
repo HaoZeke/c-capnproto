@@ -6,7 +6,7 @@ Each status was checked against this tree.
 =supported= means a test in this repository exercises the behavior.
 =partial= means the test covers the subset named in the How column.
 =missing= means this tree has no implementation and no test.
-=exception= means C++ reads or writes outside the message there, and this tree refuses the input instead. The How column names both outcomes.
+=exception= means this tree differs from C++ 1.6.1 there on purpose. The How column names both outcomes and the reason.
 
 The C++ oracles in =tests/= run against Cap'n Proto C++ 1.6.1.
 Comments in older reader, canonical, text, and JSON tests name 1.4.0 measurements.
@@ -127,6 +127,7 @@ A text integer literal wraps modulo 2^64 and is then range-checked, as the Cap'n
 | Schema text, one line and pretty | supported | =capn_dyn_from_text= and the 2 printers | tests/text-parse-parity-test.cpp |
 | JSON codec and =$Json= annotations | supported | names, flatten, discriminators, base64, hex | tests/json-parity-test.cpp |
 | Empty =$Json= names and repeated JSON keys | supported | an empty name is the empty key; repeated keys fail encode and decode | tests/json-ann-test.cpp |
+| Printers on a malformed message | exception | the 2 text printers return the document without each pointer that fails to read and set =decode_err=. =capn_dyn_to_json= does the same after a traversal or nesting stop and a pointer of the wrong kind, and returns null for a pointer outside the message, a broken composite list tag and a cycle. C++ 1.6.1 =TextCodec= and =JsonCodec= throw on each. C has no exceptions, so the caller tests =decode_err= | tests/json-parity-test.cpp (=JsonParity.MalformedPointerContract=) |
 
 * Untrusted input
 

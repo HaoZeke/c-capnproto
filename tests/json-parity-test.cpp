@@ -1418,3 +1418,34 @@ TEST(JsonThreads, OneReaderOnFourThreads) {
   capn_free(&c);
 }
 #endif
+
+// The error contract in capn-dyn.h: on a text pointer outside the message
+// the text printers return the document without that field and set
+// decode_err, and capn_dyn_to_json returns NULL and sets decode_err.
+// Cap'n Proto C++ 1.6.1 TextCodec and JsonCodec throw on this input.
+TEST(JsonParity, MalformedPointerContract) {
+  struct capn c;
+  capn_ptr root;
+  ASSERT_EQ(0, decode(&Node_dyn, "{\"label\":\"a\",\"n\":3}", &c, &root)) << err.message;
+  const struct capn_dyn_field *label = need(&Node_dyn, "label");
+  uint64_t word = capn_flip64(((uint64_t) 1 << 22) | 1 | ((uint64_t) 2 << 32) | ((uint64_t) 1 << 35));
+  memcpy(root.data + root.datasz + 8 * label->offset, &word, sizeof word);
+
+  c.decode_err = 0;
+  char *text = capn_dyn_to_text(&Node_dyn, root);
+  ASSERT_TRUE(text != NULL);
+  EXPECT_STREQ("(n = 3)", text);
+  EXPECT_EQ(1, c.decode_err);
+  free(text);
+
+  c.decode_err = 0;
+  char *pretty = capn_dyn_to_text_pretty(&Node_dyn, root);
+  ASSERT_TRUE(pretty != NULL);
+  EXPECT_EQ(1, c.decode_err);
+  free(pretty);
+
+  c.decode_err = 0;
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&Node_dyn, root, 0));
+  EXPECT_EQ(1, c.decode_err);
+  capn_free(&c);
+}
