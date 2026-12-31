@@ -95,6 +95,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_dyn_from_json` stores empty data for `null`, a bool or a number in a `$Json.base64` or `$Json.hex` field instead of failing, as a Cap'n Proto C++ 1.6.1 release build does.
 - `capn_dyn_from_json` rejects an object that gives 2 known discriminators for the same union, as Cap'n Proto C++ 1.6.1 does, where the last one used to win.
 - `capn_dyn_from_json` reads a quoted integer with `strtoll` or `strtoull` as Cap'n Proto C++ 1.6.1 does, so leading white space and a `+` sign are accepted.
+- `capn_dyn_to_text` and `capn_dyn_to_text_pretty` print a set AnyPointer field as `<opaque pointer>` without reading its target, as Cap'n Proto C++ 1.6.1 does.
+- Before, a target outside the message left the field out and set `decode_err`.
+- `capn_dyn_to_json` returns NULL and sets `decode_err` for a set AnyPointer, AnyStruct, AnyList, Capability or interface field, where Cap'n Proto C++ 1.6.1 JsonCodec fails.
+- Before, the field was left out and the rest of the object was returned.
+- An active union arm of those kinds also returns NULL.
+- With `CAPN_DYN_PLAIN`, a null active arm is `null`, and a null first arm is left out.
 - `capn_dyn_to_json` classifies a failed pointer read without writing the session's traversal limit or `lookup` callback.
 - Other threads that read the same session see the limit and the callback as the caller set them.
 - The traversal budget moves with relaxed atomics under GCC and Clang.

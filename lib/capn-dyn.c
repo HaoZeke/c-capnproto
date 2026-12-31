@@ -1408,6 +1408,41 @@ static void text_value(struct sb *b, const struct capn_dyn_type *t,
 	}
 }
 
+/* The pointer type of an AnyPointer or capability field, found the way
+ * Cap'n Proto C++ PointerReader::getPointerType finds it.
+ * Far landing pads are followed and checked. The target is not read.
+ * 1 is a set pointer, 0 is null, and -1 is a bad far or an unknown kind. */
+static int anyptr_state(capn_ptr st, const struct capn_dyn_field *f)
+{
+	struct capn_segment *s;
+	char *d = NULL;
+	uint64_t w = 0;
+
+	if (!capn_json_load_word(&st, f->offset, &w) || w == 0)
+		return 0;
+	capn_resolve(&st);
+	if ((w & 3) == FAR_PTR) {
+		s = st.seg;
+		w = (w & 4) ? lookup_double(&s, &d, w, NULL) : lookup_far(&s, &d, w, NULL);
+		if (s == NULL || (w & 3) == FAR_PTR)
+			return -1;
+	}
+	if ((w & 3) == OTHER_PTR && U32(w) != OTHER_PTR)
+		return -1;
+	return 1;
+}
+
+/* Text prints a set AnyPointer as <opaque pointer> and never reads the
+ * target. A bad far is left out and sets decode_err. */
+static int anyptr_set(capn_ptr st, const struct capn_dyn_field *f)
+{
+	int r = anyptr_state(st, f);
+
+	if (r < 0 && st.seg != NULL)
+		decode_err_set(st.seg->capn);
+	return r > 0;
+}
+
 /* Whether a field has a value, reading generic parameters through `fr`. */
 static int field_has(const struct capn_dyn_struct *s, capn_ptr st,
                      const struct capn_dyn_field *f, const struct capn_dyn_type *rt)
@@ -1416,6 +1451,8 @@ static int field_has(const struct capn_dyn_struct *s, capn_ptr st,
 		return 0;
 	if (rt->kind == CAPN_DYN_STRUCT && f->is_group)
 		return 1;
+	if (rt->kind == CAPN_DYN_ANYPOINTER)
+		return anyptr_set(st, f);
 	if (is_pointer_kind(rt->kind))
 		return wire_ptr(st, f).type != CAPN_NULL;
 	return 1;
@@ -1451,6 +1488,10 @@ static void text_struct(struct sb *b, const struct capn_dyn_struct *s, capn_ptr 
 		first = 0;
 		sb_str(b, f->name);
 		sb_str(b, " = ");
+		if (rt->kind == CAPN_DYN_ANYPOINTER) {
+			sb_str(b, "<opaque pointer>");
+			continue;
+		}
 		get_field_value(st, f, rt, ffr, &v);
 		/* A group is read in the struct's own frame, not a new one. */
 		if (f->is_group)
@@ -1640,11 +1681,18 @@ static struct piece pretty_struct(const struct capn_dyn_struct *s, capn_ptr st,
 
 		if (!text_shown(s, st, f, rt))
 			continue;
-		get_field_value(st, f, rt, ffr, &v);
-		if (f->is_group)
-			val = pretty_struct(rt->st, v.p, fr, amount + 1, PRETTY_PREFIXED);
-		else
-			val = pretty_value(rt, ffr, &v, amount + 1, PRETTY_PREFIXED);
+		if (rt->kind == CAPN_DYN_ANYPOINTER) {
+			struct sb op;
+			memset(&op, 0, sizeof op);
+			sb_str(&op, "<opaque pointer>");
+			val = piece_from_sb(&op);
+		} else {
+			get_field_value(st, f, rt, ffr, &v);
+			if (f->is_group)
+				val = pretty_struct(rt->st, v.p, fr, amount + 1, PRETTY_PREFIXED);
+			else
+				val = pretty_value(rt, ffr, &v, amount + 1, PRETTY_PREFIXED);
+		}
 		if (val.s == NULL)
 			goto fail;
 		memset(&item, 0, sizeof item);
@@ -2194,8 +2242,27 @@ static int json_open_slow(struct capn_jstate *js, const struct capn_dyn_struct *
 	o->kname = NULL;
 	o->prefix_seg = NULL;
 	present = 1;
-	if (o->rt->kind == CAPN_DYN_INTERFACE || o->rt->kind == CAPN_DYN_ANYPOINTER)
+	if (o->rt->kind == CAPN_DYN_INTERFACE || o->rt->kind == CAPN_DYN_ANYPOINTER) {
+		/* Cap'n Proto C++ JsonCodec has no encoding for these, so a field
+		 * it would write drops the document. It writes a set field and,
+		 * with the annotation handler, every active union arm. A plain
+		 * encode writes a null active arm as null unless it is the
+		 * default arm. */
+		int set = anyptr_state(st, f);
+		int arm = f->discriminant != CAPN_DYN_NO_DISCRIMINANT;
+
+		if (js == NULL || !capn_dyn_is_active(s, st, f))
+			return JF_SKIP;
+		if (set != 0 || (arm && !capn_json_plain(js))) {
+			js->bad = 1;
+			return JF_SKIP;
+		}
+		if (arm && f->discriminant != 0) {
+			o->kname = key_over != NULL ? key_over : f->name;
+			return JF_NULLKEY;
+		}
 		return JF_SKIP;
+	}
 	if (o->rt->kind == CAPN_DYN_STRUCT && !f->is_group && o->rt->st == NULL)
 		return JF_SKIP;
 	if ((o->rt->kind != CAPN_DYN_STRUCT &&

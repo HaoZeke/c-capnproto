@@ -32,7 +32,7 @@ See https://capnproto.org/language.html.
 | Imports and =using= aliases | supported | =tests/brand-import.sh= compiles a using-import of =a.capnp= and links the brands in one program | tests/brand-import.sh |
 | Nested types | supported | =Person.PhoneNumber= becomes =Person_PhoneNumber= | tests/example-test.cpp |
 | Field defaults | supported | =read_= and =get_= substitute a null pointer with the schema default. =Foo_has_<field>= stays 0 when the wire pointer is null. =tests/fieldgetset-test.cpp= checks =has_= | tests/read-defaults-test.cpp |
-| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all 3 as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON omits a set value. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
+| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all 3 as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON returns no document for a set value, as Cap'n Proto C++ 1.6.1 fails. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
 | Schema evolution, wider structs, list upgrade | partial | a pointer list of element size 6 is read as =List(Struct)=. The upgraded element's extra data field reads as 0. A newer struct with a larger data section and an older generated reader has no separate test | tests/list-c6-upgrade-test.cpp |
 | =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | declared in =compiler/c.capnp=. =tests/fieldgetset-test.cpp=, =tests/reflect-test.cpp=, =tests/rpcstubs-test.cpp=, and =tests/codec-roundtrip-test.cpp= each exercise one | tests/fieldgetset-test.cpp |
 | Official =$Json= annotations | supported | ids from =/capnp/compat/json.capnp= | tests/json-ann-test.cpp |
@@ -117,6 +117,8 @@ Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.
 A text chain of 62 links matches the bytes from both of those releases.
 Interface and =AnyPointer= values stay opaque.
+Text prints a set =AnyPointer= field as =<opaque pointer>= without reading the target, as Cap'n Proto C++ 1.6.1 does.
+JSON returns no document for a set =AnyPointer= or capability field, where Cap'n Proto C++ 1.6.1 JsonCodec fails.
 A union tag with no member, such as 0xffff, prints no union member in text or JSON.
 A JSON string for a float follows =kj::StringPtr::parseAs<double>=: =" 1.5"=, ="1e3"= and ="0x1p3"= are numbers, ="1.5 "= and =""= fail.
 A JSON string for a float also takes the process locale's radix, so ="0,75"= is 0.75 under de_DE, as in Cap'n Proto C++ 1.6.1.

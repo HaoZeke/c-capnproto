@@ -936,8 +936,12 @@ Pretty output of a fork is written in one buffer.
 An allocation failure on that buffer returns no document, and decode_err is 1.
 A struct whose group contains a second group encodes that chain in full.
 A struct in a one-field list chain may store an integer beside the list.
-A set AnyPointer stays out of the object, and the fields beside it remain.
-decode_err stays 0 on that object.
+A set AnyPointer, AnyStruct, AnyList or Capability field returns no document, and decode_err is 1.
+Cap'n Proto C++ 1.6.1 JsonCodec has no encoding for those fields and fails on them.
+An active union arm of those kinds returns no document even when it is null, since the annotation handler encodes every active arm.
+With =CAPN_DYN_PLAIN=, a null active arm other than the first is =null=, and a null first arm is left out.
+Text prints a set field of those kinds as =<opaque pointer>= and leaves the target unread, so an out-of-bounds target is no error.
+A far pointer whose landing pad is out of bounds is left out of text and sets decode_err.
 A wire read of a list chain past that budget returns no document.
 Depths 64, 70, and 130 of a wire fork keep 1504 compact bytes, hash 3542452716, and 9440 spaced bytes, hash 3709321796.
 The 62-struct wire fork returns no document.

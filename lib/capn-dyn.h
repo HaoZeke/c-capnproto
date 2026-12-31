@@ -209,7 +209,10 @@ CAPN_EXPORT int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_
  * capn_dyn_to_json returns a document in the same way after a traversal
  * or nesting stop and after a pointer of the wrong kind. It returns NULL
  * for a pointer outside the message, a broken composite list tag, a
- * cycle, and out of memory, and sets decode_err to 1 then too.
+ * cycle, out of memory, and a set AnyPointer or capability field, which
+ * JsonCodec fails on, and sets decode_err to 1 then too.
+ * Text prints a set AnyPointer field as <opaque pointer> and leaves its
+ * target unread.
  * Either sign means the output omits part of the message. Clear
  * decode_err before the call to test it after.
  * Cap'n Proto C++ 1.6.1 TextCodec, JsonCodec and kj::str throw on each

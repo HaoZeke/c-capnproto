@@ -226,6 +226,7 @@ of 64 links.
 Cap'n Proto C++ 1.4.0 accepted the text form of 70 links.
 The measured cutoffs are on the [[file:parity.org][parity]] page.
 Interface and =AnyPointer= fields stay opaque.
+Text prints a set =AnyPointer= field as =<opaque pointer>=, and =capn_dyn_to_json= returns NULL for one, as Cap'n Proto C++ 1.6.1 JsonCodec fails on it.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
 =capn_dyn_get_text=.
 =capn_dyn_has= stays 0 while the wire pointer is null.

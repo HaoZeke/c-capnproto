@@ -1760,3 +1760,70 @@ TEST(JsonParity, QuotedIntegersParseLikeStrtoll) {
     capn_free(&c);
   }
 }
+
+// Cap'n Proto C++ 1.6.1 stringify prints a set AnyPointer, AnyStruct,
+// AnyList or Capability field as <opaque pointer> and reads no target.
+// Its has() follows far landing pads, so a far pointer whose pad is out of
+// bounds fails. The C text leaves that field out and sets decode_err.
+// JsonCodec has no encoding for these fields, so every set one fails and
+// capn_dyn_to_json returns NULL with decode_err set.
+TEST(JsonParity, AnyPointerFieldsAreOpaque) {
+  struct Row {
+    const char *seg;
+    const char *text;
+    int text_err;
+    const char *json;
+  };
+  // Root pointer, tag word, then the words of p, s, l and c.
+  const Row rows[] = {
+      {"0000000001000400" "0500000000000000" "0000000000000000"
+       "0000000000000000" "0000000000000000" "0000000000000000",
+       "(tag = 5)", 0, "{\"tag\":5}"},
+      {"0000000001000400" "0500000000000000" "0c00000001000000"
+       "0000000000000000" "0000000000000000" "0000000000000000"
+       "ffffffffffffffff",
+       "(p = <opaque pointer>, tag = 5)", 0, nullptr},
+      {"0000000001000400" "0500000000000000" "0010000001000000"
+       "0000000000000000" "0000000000000000" "0000000000000000",
+       "(p = <opaque pointer>, tag = 5)", 0, nullptr},
+      {"0000000001000400" "0500000000000000" "0000000000000000"
+       "0000000000000000" "0110000005000000" "0000000000000000",
+       "(l = <opaque pointer>, tag = 5)", 0, nullptr},
+      {"0000000001000400" "0500000000000000" "0000000000000000"
+       "0000000000000000" "0000000000000000" "0300000000000000",
+       "(c = <opaque pointer>, tag = 5)", 0, nullptr},
+      {"0000000001000400" "0500000000000000" "0210000000000000"
+       "0000000000000000" "0000000000000000" "0000000000000000",
+       "(tag = 5)", 1, nullptr},
+  };
+  for (const Row &r : rows) {
+    std::string hex = r.seg;
+    std::string bytes(8, '\0');
+    bytes[4] = (char) (hex.size() / 16);
+    for (size_t i = 0; i + 1 < hex.size(); i += 2)
+      bytes.push_back((char) std::stoi(hex.substr(i, 2), nullptr, 16));
+    struct capn c;
+    ASSERT_EQ(0, capn_init_mem(&c, (const uint8_t *) bytes.data(), bytes.size(), 0)) << r.seg;
+    capn_ptr root = capn_getp(capn_root(&c), 0, 1);
+    c.decode_err = 0;
+    char *text = capn_dyn_to_text(&Any_dyn, root);
+    ASSERT_TRUE(text != NULL) << r.seg;
+    EXPECT_STREQ(r.text, text) << r.seg;
+    EXPECT_EQ(r.text_err, c.decode_err) << r.seg;
+    free(text);
+    for (int flags : {CAPN_DYN_COMPACT, CAPN_DYN_COMPACT | CAPN_DYN_PLAIN}) {
+      c.decode_err = 0;
+      char *json = capn_dyn_to_json(&Any_dyn, root, flags);
+      if (r.json == nullptr) {
+        EXPECT_EQ(nullptr, json) << r.seg << " " << flags;
+        EXPECT_EQ(1, c.decode_err) << r.seg << " " << flags;
+      } else {
+        ASSERT_TRUE(json != NULL) << r.seg << " " << flags;
+        EXPECT_STREQ(r.json, json) << r.seg << " " << flags;
+        EXPECT_EQ(0, c.decode_err) << r.seg << " " << flags;
+      }
+      free(json);
+    }
+    capn_free(&c);
+  }
+}
