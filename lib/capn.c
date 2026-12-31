@@ -215,6 +215,13 @@ static char *new_data(struct capn *c, size_t sz, struct capn_segment **ps) {
 			goto end;
 	}
 
+	/* A new segment takes the count as its id. 2^32 - 1 segments
+	 * leave no id, and the count would wrap to 0. */
+	if (c->segnum == UINT32_MAX) {
+		*ps = NULL;
+		return NULL;
+	}
+
 	if (sz > (size_t) INT_MAX) {
 		s = capn_using_malloc(c) ? capn_malloc_segment(sz) : NULL;
 	} else if (c->create) {

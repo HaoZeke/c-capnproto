@@ -133,6 +133,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_write_fd` and `capn_write_fp` return -1 for a stream longer than `INT_MAX` bytes, the largest count their `int` result holds.
 - Before, a 2 GiB segment returned -2147483640 after it was written.
 - An unpacked stream of that size is now refused before any byte is written, and a packed one is written and returns -1.
+- A builder allocation on a session of 2^32 - 1 segments fails instead of adding a segment.
+- Before, that segment took id 2^32 - 1 and the segment count wrapped to 0.
 
 ## [0.5.1] - 2026-12-31
 

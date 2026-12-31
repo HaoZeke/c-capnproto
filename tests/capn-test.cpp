@@ -1692,3 +1692,19 @@ TEST(Stream, WriteFdRefusesAByteCountPastIntMax) {
   munmap(map, len);
 }
 #endif
+
+TEST(WireFormat, NewSegmentAfterTheLastIdIsRefused) {
+  /* A flat buffer can declare 2^32 - 1 segments. A builder on that
+   * session has no id left for another segment, and the count wrapped
+   * to 0. segnum stands in for that reader here. */
+  Session ctx;
+  capn_ptr root = capn_root(&ctx.capn);
+  ASSERT_EQ(CAPN_PTR_LIST, root.type);
+  uint32_t real = ctx.capn.segnum;
+  ctx.capn.segnum = 0xffffffffu;
+  capn_ptr big = capn_new_struct(root.seg, 1 << 16, 0);
+  EXPECT_EQ(CAPN_NULL, big.type);
+  EXPECT_EQ(0xffffffffu, ctx.capn.segnum);
+  EXPECT_EQ(nullptr, ctx.capn.seglist->next);
+  ctx.capn.segnum = real;
+}
