@@ -48,11 +48,12 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Before, an overlapping pointer returned -1.
 - A shared graph is read once per pointer and charged to the source traversal budget.
 - A chain of 23 structs whose 2 pointers both name the next struct spends that budget and returns -1, as in C++ 1.6.1.
-- A source in a standalone segment, whose `capn` is NULL, has no session budget, so the copy charges it against the 64 MiB default and that chain returns -1 there too.
+- A source in a standalone segment, whose `capn` is NULL, has no session budget, so each copy charges it against its own 64 MiB default and that chain returns -1 there too.
 - A chain of composite lists whose elements have data and pointers now copies 63 levels and returns -1 at 64, as in C++ 1.6.1.
 - Before, each such list used 2 copy stack entries, so the copy stopped after 32.
 - A struct copied into a composite list element gets the source nesting limit, as a copy into a struct slot does.
 - Before, a reader source started 1 level short and refused a chain of 64, and a builder source had no nesting check and copied a chain of 65.
+- C++ 1.6.1 reads a builder with no nesting limit, so it copies a builder chain of 65; a builder source here keeps the 64-level default, which the parity page lists as an exception.
 - A copy that returns -1 leaves the destination slot pointing at the levels copied before the refusal, as C++ 1.6.1 leaves them.
 - A struct whose pointer is itself leaves 65 builder words, and a chain of 65 structs leaves its 64-level prefix.
 - A copy no longer allocates copy-tree nodes, and `capn_reset_copy` has nothing left to free.
@@ -61,6 +62,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 
 ### Fixed
 
+- `capn_setp` copies an empty struct with no data section into a composite list element without passing a NULL source to `memcpy`.
 - `capn_getv1` leaves the bits of the caller's last byte past the requested count as they were, as `capn_setv1` does in the list.
 - Before, it copied the whole last byte and overwrote up to 7 bits of the caller's buffer.
 - A NULL `data` with a nonzero count returns -1 from `capn_getv1`, as it does from `capn_setv1`.

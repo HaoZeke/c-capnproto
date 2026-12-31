@@ -386,8 +386,8 @@ CAPN_INLINE int capn_checked_len(capn_ptr *p) {
  * fields stay unset.
  * A deep copy follows every pointer again, as C++ 1.6.1 copyPointer does,
  * so a shared object is copied once per pointer. Each source read is
- * charged to the source session traversal budget, or to the 64 MiB default
- * for a standalone segment. A source deeper than the source session
+ * charged to the source session traversal budget, or to a 64 MiB default
+ * per call for a standalone segment. A source deeper than the source session
  * nesting limit, or a cyclic one, returns -1 and leaves the slot pointing at
  * the levels copied before the refusal.
  */
