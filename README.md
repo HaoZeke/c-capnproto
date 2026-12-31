@@ -135,7 +135,8 @@ The walk-through, including the command that generates C into `build/tutorial`, 
 ## Citation and badges
 
 Cite as: Rohit Goswami and James McKaskill, *c-capnproto: pure C Cap'n Proto
-runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)*, 2026. Machine-readable
+runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)*, 2026,
+[doi:10.5281/zenodo.25823088](https://doi.org/10.5281/zenodo.25823088). Machine-readable
 metadata is in [`CITATION.cff`](CITATION.cff), and the manual provides
 self-hosted badge snippets and machine-readable guides:
 
