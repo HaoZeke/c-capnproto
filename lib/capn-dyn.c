@@ -4752,9 +4752,10 @@ static struct vnode *parse_string(struct pctx *c, int json)
 		unsigned char ch = (unsigned char) c->p[c->pos++];
 		char one;
 		if (ch != '\\') {
-			if (json && ch < 0x20) {
+			/* JsonCodec takes every other raw byte, control bytes too. */
+			if (json && ch == 0) {
 				free(buf.p);
-				perr(c, (int) c->pos - 1, "control character in string");
+				perr(c, (int) c->pos - 1, "zero byte in string");
 				return NULL;
 			}
 			if (sbuf_fit(&buf, o + 1) != 0)

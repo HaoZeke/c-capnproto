@@ -4012,8 +4012,8 @@ TEST(JsonAnn, LongPlainKey) {
 
 /* A quote, an escape, or a control sits at 31, 32, and 33.
  * The same three sit in the last 8 bytes.
- * A newline at index 32 is rejected.
- * A copy that stops only on a quote would accept that newline. */
+ * A raw newline stays in the key.
+ * Cap'n Proto C++ 1.6.1 JsonCodec keeps it too. */
 TEST(JsonAnn, LongKeyStops) {
   const int offs[] = {31, 32, 33, 292, 293, 294, 295, 296, 297, 298, 299};
   size_t i;
@@ -4037,8 +4037,9 @@ TEST(JsonAnn, LongKeyStops) {
     EXPECT_EQ(0, key_decode(doc, plain.c_str(), &got, &err)) << off;
     EXPECT_EQ(7u, got) << off;
     doc = std::string("{\"") + ctrl + "\":7}";
-    EXPECT_EQ(-1, key_decode(doc, "k", &got, &err)) << off;
-    EXPECT_NE(nullptr, strstr(err.message, "control character in string")) << off;
+    got = 0;
+    EXPECT_EQ(0, key_decode(doc, ctrl.c_str(), &got, &err)) << off << err.message;
+    EXPECT_EQ(7u, got) << off;
     doc = std::string("{\"") + quote + "\":7}";
     EXPECT_EQ(-1, key_decode(doc, "k", &got, &err)) << off;
     EXPECT_NE(nullptr, strstr(err.message, "expected ':'")) << off << err.message;
@@ -4065,7 +4066,8 @@ TEST(JsonAnn, LongKeyBufferEnd) {
 }
 
 /* A long plain text value is copied in one piece and round-trips.
- * A quote and an escape in that value stay intact. */
+ * A quote and an escape in that value stay intact.
+ * A raw newline is kept and written back as \n. */
 TEST(JsonAnn, LongTextValue) {
   struct capn_dyn_field f;
   struct capn_dyn_struct s;
@@ -4105,8 +4107,12 @@ TEST(JsonAnn, LongTextValue) {
   doc = std::string("{\"t\":\"") + std::string(40, 'a') + "\n\"}";
   capn_init_malloc(&c);
   memset(&err, 0, sizeof err);
-  EXPECT_EQ(-1, capn_dyn_from_json(&s, doc.data(), doc.size(), capn_root(&c).seg, &st, &err));
-  EXPECT_NE(nullptr, strstr(err.message, "control character in string"));
+  ASSERT_EQ(0, capn_dyn_from_json(&s, doc.data(), doc.size(), capn_root(&c).seg, &st, &err))
+      << err.message;
+  out = capn_dyn_to_json(&s, st, CAPN_DYN_COMPACT);
+  ASSERT_NE(nullptr, out);
+  EXPECT_EQ(std::string("{\"t\":\"") + std::string(40, 'a') + "\\n\"}", std::string(out));
+  free(out);
   capn_free(&c);
 }
 
@@ -4151,8 +4157,8 @@ TEST(JsonAnn, LongPlainValue) {
 
 /* A quote, an escape, or a control in a value sits at 31, 32, and 33.
  * The same three sit in the last 8 bytes.
- * A newline at value index 32 is rejected.
- * A copy that stops only on a quote would accept that newline. */
+ * A raw newline stays in the value.
+ * Cap'n Proto C++ 1.6.1 JsonCodec keeps it too. */
 TEST(JsonAnn, LongValueStops) {
   const int offs[] = {31, 32, 33, 292, 293, 294, 295, 296, 297, 298, 299};
   size_t i;
@@ -4175,8 +4181,8 @@ TEST(JsonAnn, LongValueStops) {
     EXPECT_EQ(0, value_decode(doc, &got, &err)) << off << err.message;
     EXPECT_EQ(plain, got) << off;
     doc = std::string("{\"t\":\"") + ctrl + "\"}";
-    EXPECT_EQ(-1, value_decode(doc, &got, &err)) << off;
-    EXPECT_NE(nullptr, strstr(err.message, "control character in string")) << off;
+    EXPECT_EQ(0, value_decode(doc, &got, &err)) << off << err.message;
+    EXPECT_EQ(ctrl, got) << off;
     doc = std::string("{\"t\":\"") + quote + "\"}";
     EXPECT_EQ(-1, value_decode(doc, &got, &err)) << off << err.message;
   }

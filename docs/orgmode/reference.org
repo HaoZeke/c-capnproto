@@ -1013,6 +1013,8 @@ Hex floats, =nan= and =inf= in any case are accepted.
 An empty string, trailing white space, and any other trailing byte fail.
 JSON =null= for a float is NaN.
 A JSON string for an integer field is read with =strtoll= or =strtoull= over the whole string, as kj =parseAs= reads it.
+A JSON string keeps raw control bytes 0x01 to 0x1f and 0x7f, as Cap'n Proto C++ 1.6.1 JsonCodec does.
+A raw zero byte in a JSON string fails.
 Leading white space and a =+= sign are accepted, base 16 applies only after =0x= or =-0x= at the start, and an unsigned string may not start with =-=.
 Other numbers in both decoders, and both printers, use a =.= radix under any process locale.
 

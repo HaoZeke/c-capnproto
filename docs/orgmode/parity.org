@@ -117,6 +117,7 @@ Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
 =capn_dyn_from_json= stores empty data for =null=, a bool or a number in a =$Json.base64= or =$Json.hex= field, as a Cap'n Proto C++ 1.6.1 release build does.
 =capn_dyn_from_json= rejects a second known discriminator for one union, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_from_json= reads a quoted integer with =strtoll= or =strtoull=, so =" 5"= and ="+5"= are 5 as in Cap'n Proto C++ 1.6.1.
+=capn_dyn_from_json= keeps a raw control byte in a string, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_to_json= and =capn_dyn_to_text= may run on several threads over one reader, as a Cap'n Proto C++ message reader may.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain of 64 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.

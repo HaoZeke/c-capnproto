@@ -1827,3 +1827,79 @@ TEST(JsonParity, AnyPointerFieldsAreOpaque) {
     capn_free(&c);
   }
 }
+
+// Cap'n Proto C++ 1.6.1 JsonCodec keeps the raw bytes 0x01 to 0x1f and 0x7f
+// in a string. Only the quote, the backslash and the zero byte stop it.
+// Each row is the text and compact JSON value C++ 1.6.1 prints after that
+// decode. A raw zero byte in a string fails.
+TEST(JsonParity, RawControlBytesInStrings) {
+  struct Row {
+    unsigned char byte;
+    const char *text;
+    const char *json;
+  };
+  const Row rows[] = {
+      {0x01, "\"a\\001b\"", "\"a\\u0001b\""},
+      {0x02, "\"a\\002b\"", "\"a\\u0002b\""},
+      {0x03, "\"a\\003b\"", "\"a\\u0003b\""},
+      {0x04, "\"a\\004b\"", "\"a\\u0004b\""},
+      {0x05, "\"a\\005b\"", "\"a\\u0005b\""},
+      {0x06, "\"a\\006b\"", "\"a\\u0006b\""},
+      {0x07, "\"a\\ab\"", "\"a\\u0007b\""},
+      {0x08, "\"a\\bb\"", "\"a\\bb\""},
+      {0x09, "\"a\\tb\"", "\"a\\tb\""},
+      {0x0a, "\"a\\nb\"", "\"a\\nb\""},
+      {0x0b, "\"a\\vb\"", "\"a\\u000bb\""},
+      {0x0c, "\"a\\fb\"", "\"a\\fb\""},
+      {0x0d, "\"a\\rb\"", "\"a\\rb\""},
+      {0x0e, "\"a\\016b\"", "\"a\\u000eb\""},
+      {0x0f, "\"a\\017b\"", "\"a\\u000fb\""},
+      {0x10, "\"a\\020b\"", "\"a\\u0010b\""},
+      {0x11, "\"a\\021b\"", "\"a\\u0011b\""},
+      {0x12, "\"a\\022b\"", "\"a\\u0012b\""},
+      {0x13, "\"a\\023b\"", "\"a\\u0013b\""},
+      {0x14, "\"a\\024b\"", "\"a\\u0014b\""},
+      {0x15, "\"a\\025b\"", "\"a\\u0015b\""},
+      {0x16, "\"a\\026b\"", "\"a\\u0016b\""},
+      {0x17, "\"a\\027b\"", "\"a\\u0017b\""},
+      {0x18, "\"a\\030b\"", "\"a\\u0018b\""},
+      {0x19, "\"a\\031b\"", "\"a\\u0019b\""},
+      {0x1a, "\"a\\032b\"", "\"a\\u001ab\""},
+      {0x1b, "\"a\\033b\"", "\"a\\u001bb\""},
+      {0x1c, "\"a\\034b\"", "\"a\\u001cb\""},
+      {0x1d, "\"a\\035b\"", "\"a\\u001db\""},
+      {0x1e, "\"a\\036b\"", "\"a\\u001eb\""},
+      {0x1f, "\"a\\037b\"", "\"a\\u001fb\""},
+      {0x7f, "\"a\\177b\"", "\"a\x7f" "b\""},
+  };
+  for (const Row &r : rows) {
+    std::string doc = std::string("{\"t\":\"a") + (char) r.byte + "b\"}";
+    struct capn c;
+    capn_ptr root;
+    clear_err();
+    capn_init_malloc(&c);
+    ASSERT_EQ(0, capn_dyn_from_json(&Defaults_dyn, doc.data(), doc.size(), capn_root(&c).seg,
+                                    &root, &err))
+        << (int) r.byte << " " << err.message;
+    const struct capn_dyn_field *t = need(&Defaults_dyn, "t");
+    capn_text tx = capn_get_text(root, (int) t->offset, (capn_text){0, NULL, NULL});
+    EXPECT_EQ(std::string("a") + (char) r.byte + "b", std::string(tx.str, tx.len)) << (int) r.byte;
+    char *text = capn_dyn_to_text(&Defaults_dyn, root);
+    ASSERT_TRUE(text != NULL);
+    EXPECT_NE(nullptr, strstr(text, (std::string("t = ") + r.text).c_str())) << (int) r.byte << text;
+    free(text);
+    char *json = capn_dyn_to_json(&Defaults_dyn, root, CAPN_DYN_COMPACT);
+    ASSERT_TRUE(json != NULL);
+    EXPECT_NE(nullptr, strstr(json, (std::string("\"t\":") + r.json).c_str())) << (int) r.byte << json;
+    free(json);
+    capn_free(&c);
+  }
+  std::string nul("{\"t\":\"a\0b\"}", 10);
+  struct capn c;
+  capn_ptr root;
+  clear_err();
+  capn_init_malloc(&c);
+  EXPECT_EQ(-1, capn_dyn_from_json(&Defaults_dyn, nul.data(), nul.size(), capn_root(&c).seg,
+                                   &root, &err));
+  capn_free(&c);
+}
