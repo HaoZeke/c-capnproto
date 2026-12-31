@@ -671,6 +671,9 @@ Returns the count copied, or -1 on an error.
 Write =sz= elements from =data=.
 The caller's bytes are copied into the list.
 Returns the count written, or -1 on an error.
+A count past the end is cut to the elements left.
+A negative =off= or =sz=, or an =off= past the count, returns -1 and writes nothing.
+On a composite list each value goes to the start of its element, the field C++ 1.6.1 reads for a =List(UInt16)= and the other widths.
 =capn_setv1= requires a byte-aligned =off=.
 
 =capn_len= reads the element count of a wrapper whose member is =p=.

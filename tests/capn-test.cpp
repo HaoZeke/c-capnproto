@@ -1431,6 +1431,87 @@ TEST(ListAccess, VectorOffsetsAreInElements) {
   EXPECT_EQ(-1, capn_setv64(l64, -1, w64, 2));
 }
 
+/* setv on a list of one width and on a composite list of 3-word
+ * elements. Guard words sit before, between and after the two lists.
+ * Only the requested elements change. C++ 1.6.1 reads the first field
+ * of each composite element for a List(UIntN), which getv matches. */
+template <typename T, typename L>
+static void setv_guarded(int (*setv)(L, int, const T *, int),
+                         int (*getv)(L, int, T *, int), const char *tag) {
+  const int w = (int) sizeof(T);
+  Session ctx;
+  struct capn_segment *seg = capn_root(&ctx.capn).seg;
+  capn_ptr before = capn_new_list(seg, 1, 8, 0);
+  capn_ptr flat = capn_new_list(seg, 6, w, 0);
+  capn_ptr mid = capn_new_list(seg, 1, 8, 0);
+  capn_ptr wide = capn_new_list(seg, 4, 16, 1);
+  capn_ptr after = capn_new_list(seg, 1, 8, 0);
+  ASSERT_EQ(CAPN_LIST, wide.type);
+  memset(before.data, 0xA5, 8);
+  memset(mid.data, 0xA5, 8);
+  memset(after.data, 0xA5, 8);
+  memset(flat.data, 0x5A, (size_t) 6 * w);
+  memset(wide.data, 0x5A, (size_t) 4 * 24);
+  std::vector<uint8_t> want(seg->data, seg->data + seg->len);
+
+  T src[10];
+  for (int i = 0; i < 10; i++)
+    src[i] = (T) (0x0807060504030201ull * (uint64_t) (i + 1));
+  auto put = [&](const char *at, T v) {
+    size_t o = (size_t) (at - seg->data);
+    for (int b = 0; b < w; b++)
+      want[o + b] = (uint8_t) ((uint64_t) v >> (8 * b));
+  };
+
+  EXPECT_EQ(4, setv(L{flat}, 2, src, 10)) << tag;
+  EXPECT_EQ(0, setv(L{flat}, 6, src, 1)) << tag;
+  EXPECT_EQ(-1, setv(L{flat}, 7, src, 1)) << tag;
+  EXPECT_EQ(-1, setv(L{flat}, -1, src, 1)) << tag;
+  EXPECT_EQ(-1, setv(L{flat}, 0, src, -1)) << tag;
+  EXPECT_EQ(3, setv(L{wide}, 1, src, 3)) << tag;
+  EXPECT_EQ(-1, setv(L{wide}, -1, src, 1)) << tag;
+  EXPECT_EQ(-1, setv(L{wide}, 5, src, 1)) << tag;
+  for (int k = 0; k < 4; k++)
+    put(flat.data + (size_t) (2 + k) * w, src[k]);
+  for (int k = 0; k < 3; k++)
+    put(wide.data + (size_t) (1 + k) * 24, src[k]);
+  EXPECT_EQ(want, std::vector<uint8_t>(seg->data, seg->data + seg->len)) << tag;
+
+  T fill;
+  memset(&fill, 0x5A, sizeof(fill));
+  T out[10];
+  EXPECT_EQ(5, getv(L{flat}, 1, out, 10)) << tag;
+  EXPECT_EQ(fill, out[0]) << tag;
+  for (int k = 0; k < 4; k++)
+    EXPECT_EQ(src[k], out[1 + k]) << tag;
+  EXPECT_EQ(4, getv(L{wide}, 0, out, 10)) << tag;
+  EXPECT_EQ(fill, out[0]) << tag;
+  for (int k = 0; k < 3; k++)
+    EXPECT_EQ(src[k], out[1 + k]) << tag;
+
+  const char *dir = getenv("CAPN_SETV_DUMP");
+  if (dir) {
+    capn_ptr root = capn_new_struct(seg, 0, 1);
+    ASSERT_EQ(0, capn_setp(root, 0, wide));
+    ASSERT_EQ(0, capn_setp(capn_root(&ctx.capn), 0, root));
+    uint8_t buf[1024];
+    int64_t n = capn_write_mem(&ctx.capn, buf, sizeof(buf), 0);
+    ASSERT_GT(n, 0);
+    std::string path = std::string(dir) + "/setv-wide-" + tag + ".bin";
+    FILE *f = fopen(path.c_str(), "wb");
+    ASSERT_NE(nullptr, f);
+    fwrite(buf, 1, (size_t) n, f);
+    fclose(f);
+  }
+}
+
+TEST(ListAccess, SetvChangesOnlyTheRequestedElements) {
+  setv_guarded<uint8_t, capn_list8>(capn_setv8, capn_getv8, "8");
+  setv_guarded<uint16_t, capn_list16>(capn_setv16, capn_getv16, "16");
+  setv_guarded<uint32_t, capn_list32>(capn_setv32, capn_getv32, "32");
+  setv_guarded<uint64_t, capn_list64>(capn_setv64, capn_getv64, "64");
+}
+
 TEST(ListAccess, NegativeIndexIsOutOfRange) {
   Session ctx;
   struct capn_segment *seg = capn_root(&ctx.capn).seg;

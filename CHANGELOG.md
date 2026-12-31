@@ -19,6 +19,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - The 60 second smoke runs of `fuzz-mem`, `fuzz-fp` and `fuzz-reader` replay both, and the readers refuse them before any allocation for the segments, as C++ 1.6.1 does at framing.
 - `write-mem-odd-test` writes 1-segment and 2-segment messages, packed and unpacked, with `capn_write_mem` at offsets 0 to 7 of a buffer, and checks every frame against the one at offset 0 and the 1-segment frames against `capnp convert` from C++ 1.6.1.
 - The test sets `UBSAN_OPTIONS=halt_on_error=1`, so a misaligned store in the header writer fails it under UBSan.
+- `ListAccess.SetvChangesOnlyTheRequestedElements` calls `capn_setv8`, `capn_setv16`, `capn_setv32` and `capn_setv64` on a list of that width and on a composite list, with guard words before, between and after, and checks that only the requested elements change.
+- The composite values it reads back with `getv` match `capnp convert binary:text` from C++ 1.6.1.
 
 ### Changed
 
