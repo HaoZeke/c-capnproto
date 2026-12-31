@@ -115,6 +115,7 @@ A union tag with no member, such as 0xffff, prints no union member in text or JS
 A JSON string for a float follows =kj::StringPtr::parseAs<double>=: =" 1.5"=, ="1e3"= and ="0x1p3"= are numbers, ="1.5 "= and =""= fail.
 A JSON string for a float also takes the process locale's radix, so ="0,75"= is 0.75 under de_DE, as in Cap'n Proto C++ 1.6.1.
 Other numbers read and print with a =.= radix under any locale.
+A text integer literal wraps modulo 2^64 and is then range-checked, as the Cap'n Proto C++ 1.6.1 lexer reads it.
 
 | Feature | Status | How | Test |
 |---------+--------+-----+------|

@@ -5218,11 +5218,13 @@ static int match_float(const char *p, size_t len, size_t pos, size_t *end)
 }
 
 /* Text integer spelling, magnitude in uint64. Leading 0 is octal, 0x is hex.
- * A leading + is rejected. Returns 0 on a full match. */
+ * A leading + is rejected. Returns 0 on a full match. The magnitude wraps
+ * modulo 2^64, as the Cap'n Proto C++ 1.6.1 lexer reads it; the caller
+ * range-checks the wrapped value. */
 static int text_int_mag(const char *s, int *neg, unsigned long long *mag)
 {
-	char *end;
-	int base;
+	unsigned base;
+	unsigned long long m = 0;
 
 	*neg = 0;
 	if (*s == '-') {
@@ -5231,18 +5233,26 @@ static int text_int_mag(const char *s, int *neg, unsigned long long *mag)
 	}
 	if (*s < '0' || *s > '9')
 		return -1;
-	if (s[0] == '0' && s[1] == 'x')
+	if (s[0] == '0' && s[1] == 'x') {
 		base = 16;
-	else if (s[0] == '0' && s[1] == 'X')
+		s += 2;
+		if (*s == '\0')
+			return -1;
+	} else if (s[0] == '0' && s[1] == 'X') {
 		return -1;
-	else if (s[0] == '0')
+	} else if (s[0] == '0') {
 		base = 8;
-	else
+	} else {
 		base = 10;
-	errno = 0;
-	*mag = strtoull(s, &end, base);
-	if (end == s || *end != '\0' || errno == ERANGE)
-		return -1;
+	}
+	for (; *s != '\0'; s++) {
+		int dv = hexval(*s);
+
+		if (dv < 0 || (unsigned) dv >= base)
+			return -1;
+		m = m * base + (unsigned) dv;
+	}
+	*mag = m;
 	return 0;
 }
 
@@ -5628,7 +5638,8 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 		}
 		limit = sgn ? (1ull << (w - 1)) : (w == 64 ? ~0ull : (1ull << w) - 1);
 		if (neg) {
-			if (!sgn || mag > limit)
+			/* A wrapped text magnitude of 0 is 0 for any width. */
+			if ((!sgn && !(mag == 0 && !b->json)) || mag > limit)
 				return berr(b, n, "integer out of range");
 			*bits = (uint64_t) (0 - mag);
 		} else {

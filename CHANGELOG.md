@@ -86,6 +86,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - JSON `null` for a float field is NaN instead of an error.
 - Under a process locale whose radix is a comma, the JSON string `"0,75"` reads as 0.75, as in Cap'n Proto C++ 1.6.1.
 - JSON numbers that are not quoted, text numbers and printed numbers use a `.` radix under any process locale.
+- `capn_dyn_from_text` wraps an integer literal modulo 2^64 and then range-checks it, as Cap'n Proto C++ 1.6.1 does.
+- Before, a literal of 2^64 or more failed; now `(i32 = 18446744073709551617)` stores 1.
+- A negative literal whose wrapped magnitude is 0, such as `-0`, is 0 in an unsigned field.
 
 ## [0.5.1] - 2026-12-31
 

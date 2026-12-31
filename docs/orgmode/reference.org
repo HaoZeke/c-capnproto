@@ -982,6 +982,8 @@ Returns -1 and fills =err= when =err= is not null.
 =err->offset= is a byte index into the input, or -1 when unknown.
 A token inside 64 brackets fails with =value nests too deeply=, as in the Cap'n Proto C++ 1.6.1 lexer.
 64 brackets parse only when the innermost is empty.
+An integer literal wraps modulo 2^64 before the range check, so =18446744073709551617= is 1 in an =Int32= field and =-18446744073709551617= is -1.
+Decimal, octal and hex literals wrap the same way, and a float field takes the wrapped integer.
 
 =int capn_dyn_from_json(const struct capn_dyn_struct *s, const char *json, size_t len, struct capn_segment *seg, capn_ptr *out, struct capn_dyn_error *err)=
 
