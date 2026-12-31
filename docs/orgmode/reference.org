@@ -394,71 +394,72 @@ A null replacement of that claim returns -1 and leaves the pointer.
 A non-null replacement of an old body that starts outside the segment is stored.
 A same-segment far claim past the end returns -1 and the bytes stay.
 The claimed body keeps the bytes it held.
-C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped.
-When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
+C++ 1.6.1 faults with signal 11 when the bytes past that segment are unmapped.
+When those bytes are mapped, C++ 1.6.1 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
 A 100-word far claim in an 816-byte segment clears offsets 0 through 815.
 Offset 816 stays the fill byte.
 A same-segment far pointer whose struct fits clears the far word and the landing pad.
 The body becomes 0.
 The following word keeps the bytes it held.
-C++ 1.4.0 =clear= zeros that fitting body.
+C++ 1.6.1 =clear= zeros that fitting body.
 A list element that points at itself is written as a near self-pointer.
 A composite list element set to itself keeps its bytes.
-C++ 1.4.0 =setWithCaveats= keeps those bytes.
+C++ 1.6.1 =setWithCaveats= keeps those bytes.
 A text element =hi= set to itself keeps length 2.
 Both bytes are 0.
-C++ 1.4.0 =set= leaves that text length 2 with both bytes 0.
+C++ 1.6.1 =set= leaves that text length 2 with both bytes 0.
 A data byte set to itself becomes 0.
-C++ 1.4.0 =set= leaves that data byte 0.
+C++ 1.6.1 =set= leaves that data byte 0.
 A pointer-list struct byte set to itself becomes 0.
-C++ 1.4.0 =set= leaves that struct byte 0.
+C++ 1.6.1 =set= leaves that struct byte 0.
 A struct pointer set to the object it names is rewritten.
 The old body is cleared.
 The new pointer carries that struct's data size and pointer count.
 The slot offset is the distance to where the copy lands.
 An 8-byte struct with nothing after it yields =0x0000000100000004= on a little-endian host.
 A 16-byte struct with nothing after it yields =0x0000000200000008=.
-C++ 1.4.0 =initAsAnyStruct(1, 0)= with nothing after it writes =0x0000000100000000=.
-C++ 1.4.0 =initAsAnyStruct(2, 0)= with nothing after it writes =0x0000000200000000=.
-C++ 1.4.0 =set(asReader())= writes =0x0000000100000004= for that 8-byte struct.
-C++ 1.4.0 =set(asReader())= writes =0x0000000200000008= for that 16-byte struct.
+C++ 1.6.1 =initAsAnyStruct(1, 0)= with nothing after it writes =0x0000000100000000=.
+C++ 1.6.1 =initAsAnyStruct(2, 0)= with nothing after it writes =0x0000000200000000=.
+C++ 1.6.1 =set(asReader())= writes =0x0000000100000004= for that 8-byte struct.
+C++ 1.6.1 =set(asReader())= writes =0x0000000200000008= for that 16-byte struct.
 A one-word struct followed by an 8-byte sibling yields =0x0000000100000008=.
 That sibling byte stays =0x22=.
-C++ 1.4.0 =initAsAnyStruct(1, 0)= with that sibling writes =0x0000000100000000=.
-C++ 1.4.0 =set(asReader())= writes =0x0000000100000008= for that 8-byte sibling.
+C++ 1.6.1 =initAsAnyStruct(1, 0)= with that sibling writes =0x0000000100000000=.
+C++ 1.6.1 =set(asReader())= writes =0x0000000100000008= for that 8-byte sibling.
 A two-word struct followed by a one-word sibling yields =0x000000020000000c=.
-C++ 1.4.0 =initAsAnyStruct(2, 0)= with that sibling writes =0x0000000200000000=.
-C++ 1.4.0 =set(asReader())= writes =0x000000020000000c= for that one-word sibling.
+C++ 1.6.1 =initAsAnyStruct(2, 0)= with that sibling writes =0x0000000200000000=.
+C++ 1.6.1 =set(asReader())= writes =0x000000020000000c= for that one-word sibling.
 Pointer 0 of a 0-data 2-pointer struct yields =0x000000010000000c=.
 That pointer names a one-word struct. Pointer 1 names a one-word struct.
 That pointer-1 byte stays =0x22=.
-C++ 1.4.0 =initAsAnyStruct(1, 0)= on =Msg.unused= writes =0x0000000100000004=.
+C++ 1.6.1 =initAsAnyStruct(1, 0)= on =Msg.unused= writes =0x0000000100000004=.
 =initOne()= leaves that word.
-C++ 1.4.0 =set(asReader())= writes =0x000000010000000c= for that pointer.
+C++ 1.6.1 =set(asReader())= writes =0x000000010000000c= for that pointer.
 An 8-byte struct with a gap struct in front yields =0x0000000100000008=.
 A 16-byte struct with a gap struct in front yields =0x000000020000000c=.
 The old body byte is 0.
 The gap byte stays =0x11=.
-C++ 1.4.0 =adoptOne= leaves =0x0000000100000004= for that 8-byte layout.
-C++ 1.4.0 =adoptOne= leaves =0x0000000200000004= for that 16-byte layout.
-C++ 1.4.0 =Msg.setOne= writes =0x0000000100000008= for that 8-byte layout.
-C++ 1.4.0 =Msg.setOne= writes =0x000000020000000c= for that 16-byte layout.
+C++ 1.6.1 =adoptOne= leaves =0x0000000100000004= for that 8-byte layout.
+C++ 1.6.1 =adoptOne= leaves =0x0000000200000004= for that 16-byte layout.
+C++ 1.6.1 =Msg.setOne= writes =0x0000000100000008= for that 8-byte layout.
+C++ 1.6.1 =Msg.setOne= writes =0x000000020000000c= for that 16-byte layout.
 An empty struct's slot stays =0xfffffffc=.
 A sibling leaves that empty slot =0xfffffffc=.
-C++ 1.4.0 =initAsAnyStruct(0, 0)= writes =0xfffffffc=.
-C++ 1.4.0 leaves that empty slot =0xfffffffc=.
+C++ 1.6.1 =initAsAnyStruct(0, 0)= writes =0xfffffffc=.
+C++ 1.6.1 leaves that empty slot =0xfffffffc=.
 A far pointer set to its struct becomes the near pointer =0x0000000100000000= when the root segment has room.
 The far object's old body byte is 0.
-C++ 1.4.0 =set(asReader())= writes that near pointer.
+C++ 1.6.1 =set(asReader())= writes that near pointer.
 A full root segment of 501 words leaves the far pointer =0x0000000100000012=.
 The filler is 4000 bytes.
-C++ 1.4.0 =initAsAnyStruct(1, 0)= on that full segment writes =0x0000000100000002=.
-C++ 1.4.0 =set(asReader())= writes =0x0000000100000012= for that full segment.
+C++ 1.6.1 =initAsAnyStruct(1, 0)= on that full segment writes =0x0000000100000002=.
+C++ 1.6.1 =set(asReader())= writes =0x0000000100000012= for that full segment.
 A 1-word first segment writes =0x0000000200000002=.
 The self-set of that struct writes =0x0000000200000012=.
-C++ 1.4.0 =initAsAnyStruct(1, 0)= on a 1-word first segment writes =0x0000000200000002=.
-C++ 1.4.0 =set(asReader())= writes =0x0000000200000012=.
-Those C++ 1.4.0 words are the stdout of =tests/cpp14-oracle.cc=, recorded in =tests/cpp14-oracle.out=.
+C++ 1.6.1 =initAsAnyStruct(1, 0)= on a 1-word first segment writes =0x0000000200000002=.
+C++ 1.6.1 =set(asReader())= writes =0x0000000200000012=.
+Those C++ 1.6.1 words are the stdout of =tests/cpp14-oracle.cc=, recorded in =tests/cpp14-oracle.out=.
+C++ 1.4.0 writes the same words and also faults with signal 11 on that guard page.
 Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh= and compares that file.
 Another capnp version exits 77. A missing pkg-config exits 77.
 Returns 0 when the slot is updated.
@@ -943,7 +944,8 @@ Repeated JSON keys fail with =duplicate JSON key= in the cases where
 
 JSON field names and flatten follow the annotation ids of
 =/capnp/compat/json.capnp=. Discriminators do too. Base64 and hex do too.
-=tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.4.0.
+=tests/json-parity-test.cpp= compares the codec with Cap'n Proto C++ 1.6.1.
+The JSON codec source is the same in 1.4.0 and 1.6.1.
 
 * RPC
 

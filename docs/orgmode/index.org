@@ -11,7 +11,7 @@
          <p class="cc-hero-name">c-capnproto</p>
        </div>
      </div>
-     <p class="cc-hero-tagline">Pure C runtime and <code>capnpc-c</code> schema compiler plugin for Cap&rsquo;n Proto. Schema-order encode matches <code>capnp encode</code>, with Cap&rsquo;n Proto C++ 1.4.0 reader, text, JSON, and Level 1-4 RPC coverage.</p>
+     <p class="cc-hero-tagline">Pure C runtime and <code>capnpc-c</code> schema compiler plugin for Cap&rsquo;n Proto. Schema-order encode matches <code>capnp encode</code>, with Cap&rsquo;n Proto C++ 1.6.1 reader, text, JSON, and Level 1-4 RPC coverage.</p>
      <div class="cc-hero-pills">
        <span>Pure C</span>
        <span>capnpc-c</span>
@@ -65,7 +65,7 @@ Sibling runtimes: [[https://capnp-fortran.rgoswami.me][capnp-fortran]],
      - :doc:`rpc`
    * - Look up every ``CAPN_EXPORT`` function and safety limit
      - :doc:`reference`
-   * - Check Cap'n Proto 1.4.0 parity and test markers
+   * - Check Cap'n Proto 1.6.1 parity and test markers
      - :doc:`parity`
    * - Copy citation metadata, self-hosted badges, and machine-readable guides
      - :doc:`citing`
@@ -146,7 +146,7 @@ The walk-through (phones, union, packed, canonical) is the
       :link: parity
       :link-type: doc
 
-      Cap'n Proto 1.4.0 features, each marked from a test.
+      Cap'n Proto 1.6.1 features, each marked from a test.
 
    .. grid-item-card:: Contributing
       :link: contributing

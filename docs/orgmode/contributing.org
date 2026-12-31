@@ -47,7 +47,7 @@ The guide programs are part of that run: =doc-quickstart=,
 =docs/orgmode/reference.org= names every =CAPN_EXPORT= function.
 Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh=.
 That script compiles =tests/cpp14-oracle.cc= when pkg-config reports
-Cap'n Proto 1.4.0. Its stdout must match =tests/cpp14-oracle.out=.
+Cap'n Proto 1.6.1. Its stdout must match =tests/cpp14-oracle.out=.
 Another capnp version exits 77. A missing pkg-config exits 77.
 
 CMake and autotools build the library and run a smaller set.

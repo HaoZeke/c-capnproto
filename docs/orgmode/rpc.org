@@ -248,7 +248,7 @@ or a =partNum= outside that count is rejected on its own. The vat holds
 part arrives. The results are a =JoinResult=. On a match, exactly 1 of
 those Returns carries the capability. A part that does not name a
 capability this vat hosts fails the set, and those Returns carry no
-capability. Cap'n Proto C++ 1.4.0 answers =Join= with unimplemented, so
+capability. Cap'n Proto C++ 1.6.1 answers =Join= with unimplemented, so
 a C++ peer does not complete this exchange.
 
 * Generated stubs

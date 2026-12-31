@@ -20,6 +20,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - 1.6.1 refuses the 2-struct group cycle when it loads the schema, where 1.4.0 loaded it and its JSON codec threw.
 - The `cpp14-oracle` check script and `cpp14-partial` check script link the oracle with an rpath to the pkg-config libdir.
 - `scripts/install-capnp-140.sh` is now `scripts/install-capnp.sh`, which installs Cap'n Proto C++ 1.6.1 by default and still builds 1.4.0 when given that version.
+- The parity page, the guides, the reference, the README, and the docs site name Cap'n Proto C++ 1.6.1 as the reference.
+- The setp-extent words in the parity page and the reference are re-measured with 1.6.1 and match 1.4.0.
+- The usage guide gives the 62-link text limit that `capn_dyn_from_text` applies.
 
 ### Fixed
 
