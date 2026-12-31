@@ -1138,3 +1138,29 @@ TEST(TextParity, NestingStopsAtSixtyFourBrackets) {
     capn_free(&c);
   }
 }
+
+namespace {
+
+std::string pretty_kids(int i, int levels) {
+  if (i == levels - 1)
+    return "(kids = [(n = 1)], n = 0)";
+  return "( kids = [\n" + std::string(4 * (i + 1), ' ') + pretty_kids(i + 1, levels) +
+         " ],\n" + std::string(4 * i + 2, ' ') + "n = 0 )";
+}
+
+}  // namespace
+
+// Cap'n Proto C++ 1.6.1 prettyPrint indents by 2 spaces per level with no
+// upper bound. The expected layout matches the 1.6.1 output for 29 levels,
+// whose deepest line starts after 112 spaces.
+TEST(TextParity, PrettyIndentHasNoClip) {
+  struct capn c;
+  capn_ptr st;
+  ASSERT_EQ(0, decode_text(&Node_dyn, node_chain(29, "(n = 1)").c_str(), &c, &st))
+      << err.message;
+  char *got = capn_dyn_to_text_pretty(&Node_dyn, st);
+  ASSERT_TRUE(got != NULL);
+  EXPECT_EQ(pretty_kids(0, 29), std::string(got));
+  free(got);
+  capn_free(&c);
+}

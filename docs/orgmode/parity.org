@@ -107,6 +107,7 @@ A =Node= chain stores =n= as =Node= and =v= as =Int32=, written =(n = (v = 1))=.
 Cap'n Proto C++ 1.6.1 counts a bracket one level and each token inside it one more, and refuses past 64.
 So 64 brackets parse only when the innermost is empty.
 Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
+=capn_dyn_to_text_pretty= indents a deep value by 2 spaces per level past column 80, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain of 64 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.
 A text chain of 62 links matches the bytes from both of those releases.

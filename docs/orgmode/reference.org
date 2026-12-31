@@ -874,6 +874,7 @@ An enum descriptor whose =n= is =INT_MIN= is malformed and returns null.
 
 Malloc the multi-line text form, the same shape as =capnp decode=
 without =--short=. The caller frees the string.
+Each level indents by 2 spaces with no upper bound, as Cap'n Proto C++ 1.6.1 does.
 It returns null in the same cases as =capn_dyn_to_text=.
 
 =char *capn_dyn_to_json(const struct capn_dyn_struct *s, capn_ptr st, int flags)=

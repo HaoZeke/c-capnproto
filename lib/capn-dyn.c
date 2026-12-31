@@ -1544,7 +1544,6 @@ static struct piece pretty_delimit(struct piece *items, int n, int amount, int m
 	struct sb b;
 	int i, all = 1;
 	size_t total = 0;
-	char pad[80];
 	int padn;
 
 	memset(&b, 0, sizeof b);
@@ -1571,20 +1570,16 @@ static struct piece pretty_delimit(struct piece *items, int n, int amount, int m
 		}
 	} else {
 		padn = amount * 2;
-		if (padn > (int) sizeof pad - 1)
-			padn = (int) sizeof pad - 1;
-		memset(pad, ' ', (size_t) padn);
-		pad[padn] = '\0';
 		if (mode == PRETTY_BARE)
 			sb_str(&b, " ");
 		else {
 			sb_str(&b, "\n");
-			sb_str(&b, pad);
+			sb_spaces(&b, padn);
 		}
 		for (i = 0; i < n; i++) {
 			if (i) {
 				sb_str(&b, ",\n");
-				sb_str(&b, pad);
+				sb_spaces(&b, padn);
 			}
 			sb_add(&b, items[i].s, items[i].n);
 		}
