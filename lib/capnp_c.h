@@ -276,7 +276,9 @@ struct capn_msg {
 	capn_ptr args;
 };
 
-/* capn_append_segment appends a segment to a session */
+/* capn_append_segment appends a segment to a session. The session
+ * holds at most 2^32 - 1 segments; the caller keeps below that, because
+ * this call returns no error. */
 CAPN_EXPORT void capn_append_segment(struct capn*, struct capn_segment*);
 
 CAPN_EXPORT capn_ptr capn_root(struct capn *c);
@@ -559,7 +561,9 @@ CAPN_EXPORT int64_t capn_size(struct capn *c);
  * capn_write_fp is a userspace FILE* entry; the prototype stays valid
  * under __KERNEL__ (FILE is void) and the implementation returns -1.
  * capn_write_fp and capn_write_fd return -1 for a stream longer than
- * INT_MAX bytes, which their int result cannot hold.
+ * INT_MAX bytes, which their int result cannot hold. An unpacked
+ * stream of that size is refused before any byte is written; a packed
+ * one is written whole first.
  */
 CAPN_EXPORT int capn_write_fp(struct capn *c, FILE *f, int packed);
 CAPN_EXPORT int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed);

@@ -299,7 +299,8 @@ It returns -1 when the session has no segments.
 The segment table is counted in =size_t=, so 2^30 segments give a
 table of 4294967304 bytes.
 A table that =size_t= cannot hold, 2^30 - 2 or more segments on a
-32-bit host, returns -1 here and from every writer below.
+32-bit host, returns -1 here and from =capn_write_mem=, =capn_write_fp=
+and =capn_write_fd=.
 
 =int64_t capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int packed)=
 

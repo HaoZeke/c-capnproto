@@ -319,7 +319,9 @@ static int read_fp(void *p, size_t sz, FILE *f,
 
 /* Bytes of an unpacked segment table after the count word: the
  * segnum sizes and the pad word. A flat buffer may declare up to
- * 2^32 - 1 segments, so the product is taken in size_t. */
+ * 2^32 - 1 segments, so the product is taken in size_t. A 32-bit
+ * size_t holds it only because the flat buffer check in init_fp
+ * keeps segnum below 2^30 there. */
 static size_t table_rest(uint32_t segnum)
 {
 	return (size_t) (segnum / 2u) * 8u + 4u;

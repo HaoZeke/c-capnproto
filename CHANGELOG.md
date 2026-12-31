@@ -128,7 +128,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `release_client` had the same wrap on a 32-bit host.
 - `frame-read-rpc-test`, `frame-read-tail-test` and `frame-read-release-test` feed each client's reader such headers on a socketpair.
 - `capn_size`, `capn_write_mem`, `capn_write_fp` and `capn_write_fd` count the segment table in `size_t`.
-- A 4 GiB flat buffer can declare 2^30 segments.
+- A flat buffer of 4 GiB + 8 bytes can declare 2^30 segments.
 - Before, the table size of such a session wrapped to 8 bytes in 32 bits.
 - `capn_write_mem` then stored the pad word of that table 4 GiB past the buffer.
 - On a 32-bit host a table that does not fit in `size_t` returns -1.
