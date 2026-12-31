@@ -317,6 +317,14 @@ static int read_fp(void *p, size_t sz, FILE *f,
 	}
 }
 
+/* Bytes of an unpacked segment table after the count word: the
+ * segnum sizes and the pad word. A flat buffer may declare up to
+ * 2^32 - 1 segments, so the product is taken in size_t. */
+static size_t table_rest(uint32_t segnum)
+{
+	return (size_t) (segnum / 2u) * 8u + 4u;
+}
+
 static int init_fp(struct capn *c, FILE *f,
 		   ssize_t (*read_fd)(int fd, void *p, size_t count), int fd,
 		   struct capn_stream *z, int packed, size_t max_bytes) {
@@ -400,7 +408,7 @@ static int init_fp(struct capn *c, FILE *f,
 			    z->zeros || z->raw || z->avail_buf)
 				goto err;
 		}
-	} else if (read_fp(hdr, 8 * (segnum/2) + 4, f, read_fd, fd, z, zbuf, 0))
+	} else if (read_fp(hdr, table_rest(segnum), f, read_fd, fd, z, zbuf, 0))
 		goto err;
 
 	for (i = 0; i < segnum; i++) {

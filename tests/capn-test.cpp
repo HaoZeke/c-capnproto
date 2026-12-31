@@ -1608,3 +1608,17 @@ TEST(ListAccess, BitVectorsStayWithinTheRequestedCount) {
   EXPECT_EQ(-1, capn_getv1(l, -8, out, 8));
   EXPECT_EQ(-1, capn_getv1(l, 0, out, -1));
 }
+
+TEST(Stream, SegmentTableReadSizeIsCountedInSizeT) {
+  /* The unpacked table after the count word: segnum sizes and the
+   * pad. A flat buffer of 4 GiB + 8 bytes declares 2^30 segments,
+   * whose table needs 4294967300 more bytes, not 4. */
+  EXPECT_EQ((size_t) 4, table_rest(1));
+  EXPECT_EQ((size_t) 12, table_rest(2));
+  EXPECT_EQ((size_t) 12, table_rest(3));
+  EXPECT_EQ((size_t) 0xfffffffcu, table_rest(0x3fffffffu));
+  if (sizeof(size_t) > 4) {
+    EXPECT_EQ((uint64_t) 4294967300ull, (uint64_t) table_rest(0x40000000u));
+    EXPECT_EQ((uint64_t) 17179869180ull, (uint64_t) table_rest(0xffffffffu));
+  }
+}

@@ -118,6 +118,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Other threads that read the same session see the limit and the callback as the caller set them.
 - The traversal budget moves with relaxed atomics under GCC and Clang.
 - The printers may run on several threads over one reader session that has no lookup callback.
+- Unpacked `capn_init_mem` counts the bytes of the segment table in `size_t`, so a buffer that declares 2^30 or more segments reads the whole table.
+- Before, that count wrapped in 32 bits and only 4 bytes of the table were read.
+- The other segment sizes then came from memory that was never written.
 
 ## [0.5.1] - 2026-12-31
 
