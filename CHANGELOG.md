@@ -57,6 +57,9 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - A relayed Return exception reason gains the prefix "remote exception: " once, as in Cap'n Proto C++ 1.6.1.
 - A received Abort is answered with 1 Abort that carries its type and prefixed reason, as Cap'n Proto C++ 1.6.1 does.
 - A second Abort gets no reply, so 2 vats never exchange more than 2 Aborts.
+- `capnpc-c` built for a 32-bit target no longer crashes on a struct with a group field.
+- `capnpc-c` built for a 32-bit target keeps the codec name, list count and union tag annotations.
+- `scripts/smoke-m32.sh` links a 32-bit `capnpc-c` and checks its output against the checked-in and host-built files.
 - `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
 - 64 brackets still parse when the innermost is empty, so a chain of 62 `(n = ...)` links around `(v = 1)` parses and a chain of 63 fails.
 - JSON nesting is unchanged.

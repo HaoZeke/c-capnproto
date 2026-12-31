@@ -1843,7 +1843,17 @@ static void define_group(struct strings *s, struct node *n, const char *group_na
 	int empty = 1;
 
 	for (f = n->fields; f < n->fields + flen; f++) {
-		decode_value(&f->v, f->f.slot.type, f->f.slot.defaultValue, NULL);
+		/* group.typeId shares storage with slot.type: on ILP32 its
+		 * high half overwrites the capn_ptr. A group field is Void here. */
+		if (f->f.which != Field_slot) {
+			Type_ptr no_type;
+			Value_ptr no_value;
+			memset(&no_type, 0, sizeof no_type);
+			memset(&no_value, 0, sizeof no_value);
+			decode_value(&f->v, no_type, no_value, NULL);
+		} else {
+			decode_value(&f->v, f->f.slot.type, f->f.slot.defaultValue, NULL);
+		}
 		if (f->v.t.which != Type__void)
 			empty = 0;
 	}
