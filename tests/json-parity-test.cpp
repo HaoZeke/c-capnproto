@@ -1215,3 +1215,37 @@ TEST(TextParity, HexDataLiteralsNeedOneByte) {
   free(got);
   capn_free(&c);
 }
+
+// A Cap'n Proto C++ 1.6.1 release build decodes null, a bool or a number
+// for a $Json.base64 or $Json.hex field as empty data, and rejects an
+// array or an object. A Data field without the annotation rejects all of
+// them except the byte array. Expectations come from C++ 1.6.1 JsonCodec
+// with handleByAnnotation.
+TEST(JsonParity, Base64AndHexTakeScalarsAsEmptyData) {
+  const char *const values[] = {"null", "true", "false", "5", "-1", "[1,2]", "{}"};
+  const char *const fields[] = {"b64", "hx", "raw"};
+  for (const char *name : fields) {
+    const struct capn_dyn_field *f = need(&Doc_dyn, name);
+    ASSERT_NE(nullptr, f);
+    for (int i = 0; i < 7; i++) {
+      std::string json = std::string("{\"") + name + "\":" + values[i] + "}";
+      int raw = strcmp(name, "raw") == 0;
+      int empty = !raw && i < 5;
+      struct capn c;
+      capn_ptr st;
+      int rc = decode(&Doc_dyn, json.c_str(), &c, &st);
+      if (raw && i == 5) {
+        ASSERT_EQ(0, rc) << json << " " << err.message;
+        EXPECT_EQ(2, capn_getp(st, (int) f->offset, 1).len) << json;
+      } else if (!empty) {
+        EXPECT_NE(0, rc) << json;
+      } else {
+        ASSERT_EQ(0, rc) << json << " " << err.message;
+        capn_ptr d = capn_getp(st, (int) f->offset, 1);
+        EXPECT_EQ(CAPN_LIST, d.type) << json;
+        EXPECT_EQ(0, d.len) << json;
+      }
+      capn_free(&c);
+    }
+  }
+}

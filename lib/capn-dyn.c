@@ -6133,7 +6133,7 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
 		return set_text_at(b, st, (int) f->offset, val);
 	case CAPN_DYN_DATA: {
 		capn_ptr d;
-		if (val->kind == V_NULL) {
+		if (val->kind == V_NULL && !(b->json && f->json_data != 0)) {
 			if (b->json)
 				return berr(b, val, "expected data");
 			return 0;
@@ -6142,13 +6142,18 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
 			uint8_t *raw = NULL;
 			int rn = 0;
 			capn_list8 l;
-			if (val->kind != V_STR)
+			/* Cap'n Proto C++ 1.6.1 release builds read JsonValue::getString
+			 * without checking the union, and null, a bool or a number
+			 * has no pointer, so the field decodes as empty data. */
+			if (val->kind == V_STR) {
+				if (f->json_data == 1) {
+					if (decode_base64(val->s, val->n, &raw, &rn) != 0)
+						return berr(b, val, "invalid base64");
+				} else if (decode_hex(val->s, val->n, &raw, &rn) != 0) {
+					return berr(b, val, "invalid hex");
+				}
+			} else if (val->kind != V_NULL && val->kind != V_BOOL && val->kind != V_NUM) {
 				return berr(b, val, "expected a string for %s", f->name);
-			if (f->json_data == 1) {
-				if (decode_base64(val->s, val->n, &raw, &rn) != 0)
-					return berr(b, val, "invalid base64");
-			} else if (decode_hex(val->s, val->n, &raw, &rn) != 0) {
-				return berr(b, val, "invalid hex");
 			}
 			l = capn_new_list8(st.seg, rn);
 			if (l.p.type == CAPN_NULL) {
