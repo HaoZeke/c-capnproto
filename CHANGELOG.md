@@ -21,6 +21,7 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - The test sets `UBSAN_OPTIONS=halt_on_error=1`, so a misaligned store in the header writer fails it under UBSan.
 - `ListAccess.SetvChangesOnlyTheRequestedElements` calls `capn_setv8`, `capn_setv16`, `capn_setv32` and `capn_setv64` on a list of that width and on a composite list, with guard words before, between and after, and checks that only the requested elements change.
 - The composite values it reads back with `getv` match `capnp convert binary:text` from C++ 1.6.1.
+- `Stream.StreamAndPackedReadersStopAt511Segments` checks that `capn_init_fp`, `capn_init_fd` and packed `capn_init_mem` read 511 segments and refuse 512 and 513, as C++ 1.6.1 `InputStreamMessageReader` and `PackedMessageReader` do.
 
 ### Changed
 
