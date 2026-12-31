@@ -1498,21 +1498,6 @@ static void setv_guarded(int (*setv)(L, int, const T *, int),
   EXPECT_EQ(fill, out[0]) << tag;
   for (int k = 0; k < 3; k++)
     EXPECT_EQ(src[k], out[1 + k]) << tag;
-
-  const char *dir = getenv("CAPN_SETV_DUMP");
-  if (dir) {
-    capn_ptr root = capn_new_struct(seg, 0, 1);
-    ASSERT_EQ(0, capn_setp(root, 0, wide));
-    ASSERT_EQ(0, capn_setp(capn_root(&ctx.capn), 0, root));
-    uint8_t buf[1024];
-    int64_t n = capn_write_mem(&ctx.capn, buf, sizeof(buf), 0);
-    ASSERT_GT(n, 0);
-    std::string path = std::string(dir) + "/setv-wide-" + tag + ".bin";
-    FILE *f = fopen(path.c_str(), "wb");
-    ASSERT_NE(nullptr, f);
-    fwrite(buf, 1, (size_t) n, f);
-    fclose(f);
-  }
 }
 
 /* The width 1 form of setv_guarded. A bit list of 40 sits between 2
