@@ -621,6 +621,28 @@ if not meson.is_subproject() and get_option('enable_tests').allowed()
   )
   test('frame-le-test', frame_le_test)
 
+  # Each interop client's own read_frame, against frame headers whose
+  # segment sizes wrap a 32-bit or a size_t sum.
+  foreach client : [
+    ['rpc', 'rpc_client.c', ['compiler' / 'adder.capnp.c']],
+    ['tail', 'tail_client.c', []],
+    ['release', 'release_client.c', ['compiler' / 'adder.capnp.c']],
+  ]
+    frame_read_test = executable(
+      'frame-read-' + client[0] + '-test',
+      ['tests' / 'frame-read-test.c'] + client[2],
+      include_directories: include_directories(['lib', 'compiler', 'interop']),
+      dependencies: [libcapnp_dep],
+      c_args: [
+        '-D_POSIX_C_SOURCE=200809L',
+        '-DCLIENT_SOURCE="' + meson.project_source_root() / 'interop' / client[1] + '"',
+      ],
+      implicit_include_directories: false,
+      install: false,
+    )
+    test('frame-read-' + client[0] + '-test', frame_read_test)
+  endforeach
+
   spell_finish_test = executable(
     'spell-finish-test',
     'tests' / 'spell-finish-test.c',

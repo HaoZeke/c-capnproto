@@ -68,6 +68,12 @@ Meson test =frame-le-test= covers those loads.
 =interop/frame_wrap_test.c= feeds =rpc_client_c= a segment count that
 wraps, and the client exits nonzero. Meson runs that program as
 =frame-wrap=.
+=tests/frame-read-test.c= builds the =read_frame= of =rpc_client.c=,
+=tail_client.c= and =release_client.c= on its own, and feeds each one
+frame headers on a socketpair. Segment sizes that wrap a 32-bit sum or
+a =size_t= sum on i386, such as 0x80000000 plus 0x80000001 words, are
+refused. These run without the C++ peers as =frame-read-rpc-test=,
+=frame-read-tail-test= and =frame-read-release-test=.
 
 The peer schema is =compiler/adder.capnp=. =Adder= is interface
 =0xea01e10cbc414411=. =CountLeaf= extends =CountMid= and =Adder=, and

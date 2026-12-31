@@ -121,6 +121,10 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - Unpacked `capn_init_mem` counts the bytes of the segment table in `size_t`, so a buffer that declares 2^30 or more segments reads the whole table.
 - Before, that count wrapped in 32 bits and only 4 bytes of the table were read.
 - The other segment sizes then came from memory that was never written.
+- The frame readers of `interop/tail_client.c` and `interop/release_client.c` refuse segment sizes whose sum, or whose byte count, does not fit in `size_t`, as `interop/rpc_client.c` already did.
+- Before, `tail_client` summed sizes in 32 bits, so 0x80000000 plus 0x80000001 words read as a 24-byte frame.
+- `release_client` had the same wrap on a 32-bit host.
+- `frame-read-rpc-test`, `frame-read-tail-test` and `frame-read-release-test` feed each client's reader such headers on a socketpair.
 
 ## [0.5.1] - 2026-12-31
 
