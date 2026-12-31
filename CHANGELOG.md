@@ -23,6 +23,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - The parity page, the guides, the reference, the README, and the docs site name Cap'n Proto C++ 1.6.1 as the reference.
 - The setp-extent words in the parity page and the reference are re-measured with 1.6.1 and match 1.4.0.
 - The usage guide gives the 62-link text limit that `capn_dyn_from_text` applies.
+- The parity table lists a same-segment far claim past the segment as an exception: C++ 1.6.1 writes past the segment or faults there, and `capn_setp` returns -1 and leaves the bytes.
+- `tests/setp-extent-test.c` checks the boundary: a 2-word claim that ends at the end of a 4-word segment is cleared, and a 3-word claim is refused.
 
 ### Fixed
 
