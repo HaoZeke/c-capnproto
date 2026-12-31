@@ -2736,3 +2736,59 @@ TEST(WireParity, StandaloneSegmentCopyKeepsTheDefaultBudget) {
 	EXPECT_GE(bytes, 8u + 16u * 511u);
 	EXPECT_LE(bytes, 8u + 16u * 511u + 64u);
 }
+
+/* Copies the struct that root names into a struct slot and into a
+ * composite list element. Returns the 2 results in rs and rl. */
+static void copy_into_both(capn_ptr tgt, int *rs, int *rl) {
+	struct capn a, b;
+
+	capn_init_malloc(&a);
+	capn_init_malloc(&b);
+	{
+		capn_ptr holder = capn_new_struct(capn_root(&a).seg, 0, 1);
+		*rs = capn_setp(holder, 0, tgt);
+	}
+	{
+		capn_ptr list = capn_new_list(capn_root(&b).seg, 1, 0, 1);
+		*rl = capn_setp(list, 0, tgt);
+	}
+	capn_free(&a);
+	capn_free(&b);
+}
+
+TEST(WireParity, CompositeElementCopyKeepsTheNestingLimit) {
+	/* C++ 1.6.1 copyContentFrom into a list element and setRoot
+	 * agree: a chain of 64 structs from a reader copies and a chain
+	 * of 65 is refused. A builder source gets the same limit. */
+	for (int d = 62; d <= 66; d++) {
+		std::vector<uint8_t> f = framed_struct_chain(d);
+		struct capn src;
+		int rs, rl;
+
+		ASSERT_EQ(0, capn_init_mem(&src, f.data(), f.size(), 0));
+		copy_into_both(capn_getp(capn_root(&src), 0, 1), &rs, &rl);
+		EXPECT_EQ(d <= 64 ? 0 : -1, rs) << d;
+		EXPECT_EQ(rs, rl) << d;
+		capn_free(&src);
+	}
+	for (int d = 62; d <= 66; d++) {
+		struct capn bld;
+		capn_ptr top, cur;
+		int rs, rl;
+
+		/* The last struct has data and no pointers, so it takes a
+		 * nesting level and no copy stack entry. */
+		capn_init_malloc(&bld);
+		top = cur = capn_new_struct(capn_root(&bld).seg, 0, 1);
+		for (int i = 1; i < d; i++) {
+			capn_ptr next = i + 1 < d ? capn_new_struct(cur.seg, 0, 1)
+						  : capn_new_struct(cur.seg, 8, 0);
+			ASSERT_EQ(0, capn_setp(cur, 0, next));
+			cur = next;
+		}
+		copy_into_both(top, &rs, &rl);
+		EXPECT_EQ(d <= 64 ? 0 : -1, rs) << d;
+		EXPECT_EQ(rs, rl) << d;
+		capn_free(&bld);
+	}
+}

@@ -3156,6 +3156,8 @@ int capn_setp(capn_ptr p, int off, capn_ptr tgt) {
 		to[0] = p;
 		to[0].data = el;
 		from[0] = tgt;
+		from[0].nesting_valid = 1;
+		from[0].nesting = session_nesting(src);
 		copy_list_member(to, from, &dep);
 		break;
 	}

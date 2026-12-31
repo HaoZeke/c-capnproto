@@ -50,6 +50,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - A source in a standalone segment, whose `capn` is NULL, has no session budget, so the copy charges it against the 64 MiB default and that chain returns -1 there too.
 - A chain of composite lists whose elements have data and pointers now copies 63 levels and returns -1 at 64, as in C++ 1.6.1.
 - Before, each such list used 2 copy stack entries, so the copy stopped after 32.
+- A struct copied into a composite list element gets the source nesting limit, as a copy into a struct slot does.
+- Before, a reader source started 1 level short and refused a chain of 64, and a builder source had no nesting check and copied a chain of 65.
 - A copy that returns -1 leaves the destination slot pointing at the levels copied before the refusal, as C++ 1.6.1 leaves them.
 - A struct whose pointer is itself leaves 65 builder words, and a chain of 65 structs leaves its 64-level prefix.
 - A copy no longer allocates copy-tree nodes, and `capn_reset_copy` has nothing left to free.
