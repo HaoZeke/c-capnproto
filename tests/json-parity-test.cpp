@@ -528,3 +528,35 @@ TEST(JsonParity, UnknownDiscriminatorLeavesTheDefault) {
   EXPECT_NE('\0', err.message[0]);
   capn_free(&c);
 }
+
+// Union tag 0xffff selects no member. Expected strings come from
+// Cap'n Proto C++ 1.6.1 JsonCodec with handleByAnnotation.
+TEST(JsonParity, UnionTagFfffSelectsNoMember) {
+  struct capn c;
+  capn_ptr st;
+  char *j;
+  char *t;
+
+  ASSERT_EQ(0, decode(&Doc_dyn, "{\"full_name\":\"hi\",\"age\":4}", &c, &st)) << err.message;
+  ASSERT_EQ(0, capn_write16(st, 2, 0xffff));
+  j = capn_dyn_to_json(&Doc_dyn, st, CAPN_DYN_COMPACT);
+  ASSERT_NE(nullptr, j);
+  EXPECT_STREQ("{\"full_name\":\"hi\",\"age\":4,\"foo\":0,\"p.bee\":0,\"tagged\":\"left\","
+               "\"payload\":\"\",\"hue\":\"red\",\"nest\":{}}", j);
+  free(j);
+  EXPECT_EQ(0, c.decode_err);
+  capn_free(&c);
+
+  ASSERT_EQ(0, decode(&Unions_dyn, "{\"before\":7}", &c, &st)) << err.message;
+  ASSERT_EQ(0, capn_write16(st, 6, 0xffff));
+  j = capn_dyn_to_json(&Unions_dyn, st, CAPN_DYN_COMPACT);
+  ASSERT_NE(nullptr, j);
+  EXPECT_STREQ("{\"before\":7,\"after\":0,\"mid\":{\"p\":false},"
+               "\"grp\":{\"m\":3,\"inner\":{\"z\":true}}}", j);
+  free(j);
+  t = capn_dyn_to_text(&Unions_dyn, st);
+  ASSERT_NE(nullptr, t);
+  EXPECT_STREQ("(before = 7, after = 0, mid = (p = false), grp = (m = 3, inner = (z = true)))", t);
+  free(t);
+  capn_free(&c);
+}

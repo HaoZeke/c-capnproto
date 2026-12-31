@@ -78,6 +78,8 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `capn_getp` still returns the capability and `capn_setp` still copies it as a capability pointer, as C++ 1.6.1 `copyPointer` does.
 - `capn_get1` on a list of 1-byte to 8-byte elements reads bit `off` of the list body instead of bit 0 of element `off`, as C++ 1.6.1 reads `List(Bool)` from such a list.
 - `capn_set1` on such a list writes that same bit; a composite list still uses bit 0 of each element.
+- A union tag of 0xffff selects no union member in `capn_dyn_to_json`, as in Cap'n Proto C++ 1.6.1.
+- Before, JSON repeated the first non-union field or wrote it as the union member.
 
 ## [0.5.1] - 2026-12-31
 

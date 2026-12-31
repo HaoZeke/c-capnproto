@@ -1967,7 +1967,7 @@ static const struct capn_dyn_field *active_union_field(const struct capn_dyn_str
 {
 	int which = capn_dyn_which(s, st);
 	int i;
-	if (which < 0)
+	if (which < 0 || which == CAPN_DYN_NO_DISCRIMINANT)
 		return NULL;
 	for (i = 0; i < s->nfields; i++) {
 		if (s->fields[i].discriminant == (uint32_t) which)
