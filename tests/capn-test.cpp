@@ -1663,6 +1663,13 @@ TEST(Stream, SegmentTableWriteSizeIsCountedInSizeT) {
 #include <sys/mman.h>
 #include <unistd.h>
 
+static size_t past_int_max_written;
+
+static ssize_t count_write(int, const void *, size_t n) {
+  past_int_max_written += n;
+  return (ssize_t) n;
+}
+
 TEST(Stream, WriteFdRefusesAByteCountPastIntMax) {
   /* capn_write_fd and capn_write_fp return the byte count as an int.
    * A 2 GiB segment frames to 2147483656 bytes, which an int cast
@@ -1683,6 +1690,9 @@ TEST(Stream, WriteFdRefusesAByteCountPastIntMax) {
   capn_append_segment(&c, &seg);
   EXPECT_EQ((int64_t) len + 8, capn_size(&c));
   EXPECT_EQ(-1, capn_write_fd(&c, write, fd, 0));
+  past_int_max_written = 0;
+  EXPECT_EQ(-1, capn_write_fd(&c, count_write, -1, 0));
+  EXPECT_EQ((size_t) 0, past_int_max_written);
   FILE *f = fopen("/dev/null", "wb");
   ASSERT_NE(nullptr, f);
   EXPECT_EQ(-1, capn_write_fp(&c, f, 0));
