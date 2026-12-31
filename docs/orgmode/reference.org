@@ -421,7 +421,7 @@ The claimed body keeps the bytes it held.
 A claim 1 word past the end is refused the same way.
 C++ 1.6.1 faults with signal 11 when the bytes past that segment are unmapped.
 When those bytes are mapped, C++ 1.6.1 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment.
-That write is outside the segment, so this library does not repeat it.
+That write is outside the segment, and parity.org records the refusal here as an exception.
 A far claim that ends at the end of its segment is cleared.
 A 100-word far claim in an 816-byte segment clears offsets 0 through 815.
 Offset 816 stays the fill byte.
