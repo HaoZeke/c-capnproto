@@ -4012,8 +4012,8 @@ TEST(JsonAnn, LongPlainKey) {
 
 /* A quote, an escape, or a control sits at 31, 32, and 33.
  * The same three sit in the last 8 bytes.
- * A newline at index 32 is rejected.
- * A copy that stops only on a quote would accept that newline. */
+ * A raw newline stays in the key.
+ * Cap'n Proto C++ 1.6.1 JsonCodec keeps it too. */
 TEST(JsonAnn, LongKeyStops) {
   const int offs[] = {31, 32, 33, 292, 293, 294, 295, 296, 297, 298, 299};
   size_t i;
@@ -4037,8 +4037,9 @@ TEST(JsonAnn, LongKeyStops) {
     EXPECT_EQ(0, key_decode(doc, plain.c_str(), &got, &err)) << off;
     EXPECT_EQ(7u, got) << off;
     doc = std::string("{\"") + ctrl + "\":7}";
-    EXPECT_EQ(-1, key_decode(doc, "k", &got, &err)) << off;
-    EXPECT_NE(nullptr, strstr(err.message, "control character in string")) << off;
+    got = 0;
+    EXPECT_EQ(0, key_decode(doc, ctrl.c_str(), &got, &err)) << off << err.message;
+    EXPECT_EQ(7u, got) << off;
     doc = std::string("{\"") + quote + "\":7}";
     EXPECT_EQ(-1, key_decode(doc, "k", &got, &err)) << off;
     EXPECT_NE(nullptr, strstr(err.message, "expected ':'")) << off << err.message;
@@ -4065,7 +4066,8 @@ TEST(JsonAnn, LongKeyBufferEnd) {
 }
 
 /* A long plain text value is copied in one piece and round-trips.
- * A quote and an escape in that value stay intact. */
+ * A quote and an escape in that value stay intact.
+ * A raw newline is kept and written back as \n. */
 TEST(JsonAnn, LongTextValue) {
   struct capn_dyn_field f;
   struct capn_dyn_struct s;
@@ -4105,8 +4107,12 @@ TEST(JsonAnn, LongTextValue) {
   doc = std::string("{\"t\":\"") + std::string(40, 'a') + "\n\"}";
   capn_init_malloc(&c);
   memset(&err, 0, sizeof err);
-  EXPECT_EQ(-1, capn_dyn_from_json(&s, doc.data(), doc.size(), capn_root(&c).seg, &st, &err));
-  EXPECT_NE(nullptr, strstr(err.message, "control character in string"));
+  ASSERT_EQ(0, capn_dyn_from_json(&s, doc.data(), doc.size(), capn_root(&c).seg, &st, &err))
+      << err.message;
+  out = capn_dyn_to_json(&s, st, CAPN_DYN_COMPACT);
+  ASSERT_NE(nullptr, out);
+  EXPECT_EQ(std::string("{\"t\":\"") + std::string(40, 'a') + "\\n\"}", std::string(out));
+  free(out);
   capn_free(&c);
 }
 
@@ -4151,8 +4157,8 @@ TEST(JsonAnn, LongPlainValue) {
 
 /* A quote, an escape, or a control in a value sits at 31, 32, and 33.
  * The same three sit in the last 8 bytes.
- * A newline at value index 32 is rejected.
- * A copy that stops only on a quote would accept that newline. */
+ * A raw newline stays in the value.
+ * Cap'n Proto C++ 1.6.1 JsonCodec keeps it too. */
 TEST(JsonAnn, LongValueStops) {
   const int offs[] = {31, 32, 33, 292, 293, 294, 295, 296, 297, 298, 299};
   size_t i;
@@ -4175,8 +4181,8 @@ TEST(JsonAnn, LongValueStops) {
     EXPECT_EQ(0, value_decode(doc, &got, &err)) << off << err.message;
     EXPECT_EQ(plain, got) << off;
     doc = std::string("{\"t\":\"") + ctrl + "\"}";
-    EXPECT_EQ(-1, value_decode(doc, &got, &err)) << off;
-    EXPECT_NE(nullptr, strstr(err.message, "control character in string")) << off;
+    EXPECT_EQ(0, value_decode(doc, &got, &err)) << off << err.message;
+    EXPECT_EQ(ctrl, got) << off;
     doc = std::string("{\"t\":\"") + quote + "\"}";
     EXPECT_EQ(-1, value_decode(doc, &got, &err)) << off << err.message;
   }
@@ -7492,12 +7498,13 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
   }
 }
 
-/* Cap'n Proto 1.4.0 on the same bytes as WireSharedPastTraversalLimitMatches140.
+/* Cap'n Proto 1.6.1 on the same bytes as WireSharedPastTraversalLimitMatches140.
+ * 1.4.0 writes the same documents.
  * The tool writes depth 13 as 53237 bytes, hash 199712728.
  * Depth 14 is 106485 bytes, hash 746449624.
  * The tool's own budget is above the library default, so depth 14 still
  * writes a document there.
- * A fan stream from this builder has 9 segments. 1.4.0 reads that
+ * A fan stream from this builder has 9 segments. 1.6.1 reads that
  * stream. Width 131071 is 2097144 bytes, hash 2478837041. Width
  * 131072 is 2097160 bytes, hash 105722628. */
 static std::string capnp_version_line() {
@@ -7600,7 +7607,7 @@ static CmdResult run_to_files(const std::vector<std::string> &argv, const void *
 }
 
 TEST(JsonAnn, BudgetOracle140) {
-  if (capnp_version_line().find("1.4.0") == std::string::npos)
+  if (capnp_version_line().find("1.6.1") == std::string::npos)
     GTEST_SKIP();
   struct capn_dyn_field dfs[2];
   struct capn_dyn_struct diamond;
@@ -8774,9 +8781,10 @@ TEST(JsonAnn, SetArmPrettySetsDecodeErr) {
   capn_free(&c);
 }
 
-/* A set AnyPointer stays out of the object.
- * The text beside it is kept, with decode_err 0.
- * An active AnyPointer arm whose word is zero is an empty object.
+/* A set AnyPointer drops the document, as Cap'n Proto C++ 1.6.1 JsonCodec
+ * refuses to encode it. decode_err is 1.
+ * An active AnyPointer arm whose word is zero drops the document under the
+ * annotation handler too.
  * A set union arm charges the value read.
  * An unset union arm keeps the base encoder's empty value. */
 TEST(JsonAnn, AcyclicAnyPointerAndUnionArmsMatchDevelop) {
@@ -8804,25 +8812,11 @@ TEST(JsonAnn, AcyclicAnyPointerAndUnionArmsMatchDevelop) {
   tx.seg = NULL;
   ASSERT_EQ(0, capn_set_text(root, 1, tx));
   c.decode_err = 0;
-  c.traversal_used = 0;
-  {
-    char *out = capn_dyn_to_json(&hold, root, 0);
-    EXPECT_NE(nullptr, out);
-    EXPECT_STREQ("{\"t\": \"hi\"}", out);
-    EXPECT_EQ(0, c.decode_err);
-    EXPECT_EQ(48u, c.traversal_used);
-    free(out);
-  }
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&hold, root, 0));
+  EXPECT_EQ(1, c.decode_err);
   c.decode_err = 0;
-  c.traversal_used = 0;
-  {
-    char *out = capn_dyn_to_json(&hold, root, CAPN_DYN_COMPACT);
-    EXPECT_NE(nullptr, out);
-    EXPECT_STREQ("{\"t\":\"hi\"}", out);
-    EXPECT_EQ(0, c.decode_err);
-    EXPECT_EQ(24u, c.traversal_used);
-    free(out);
-  }
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&hold, root, CAPN_DYN_COMPACT));
+  EXPECT_EQ(1, c.decode_err);
   capn_free(&c);
 
   zfield(&fs[0], "any", CAPN_DYN_ANYPOINTER);
@@ -8835,19 +8829,15 @@ TEST(JsonAnn, AcyclicAnyPointerAndUnionArmsMatchDevelop) {
   root = capn_new_struct(capn_root(&c).seg, 8, 1);
   ASSERT_EQ(0, capn_write16(root, 0, 0));
   c.decode_err = 0;
-  c.traversal_used = 0;
-  {
-    char *out = capn_dyn_to_json(&hold, root, 0);
-    EXPECT_NE(nullptr, out);
-    EXPECT_STREQ("{}", out);
-    EXPECT_EQ(0, c.decode_err);
-    EXPECT_EQ(0u, c.traversal_used);
-    free(out);
-  }
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&hold, root, 0));
+  EXPECT_EQ(1, c.decode_err);
+  c.decode_err = 0;
+  EXPECT_EQ(nullptr, capn_dyn_to_json(&hold, root, CAPN_DYN_COMPACT));
+  EXPECT_EQ(1, c.decode_err);
   c.decode_err = 0;
   c.traversal_used = 0;
   {
-    char *out = capn_dyn_to_json(&hold, root, CAPN_DYN_COMPACT);
+    char *out = capn_dyn_to_json(&hold, root, CAPN_DYN_COMPACT | CAPN_DYN_PLAIN);
     EXPECT_NE(nullptr, out);
     EXPECT_STREQ("{}", out);
     EXPECT_EQ(0, c.decode_err);
@@ -9302,7 +9292,7 @@ TEST(JsonAnn, UnionPointerArmsMatchDevelop) {
   capn_free(&c);
 }
 
-/* A set AnyPointer stays out of the object. The integer beside it remains.
+/* A set AnyPointer drops the document in every mode, with decode_err 1.
  * A null AnyPointer stays out of this struct. */
 TEST(JsonAnn, SetAnyPointerKeepsTheSibling) {
   struct capn_dyn_field fs[2];
@@ -9324,14 +9314,8 @@ TEST(JsonAnn, SetAnyPointerKeepsTheSibling) {
   ASSERT_EQ(0, capn_setp(root, 0, obj));
   for (flags = 0; flags < 4; flags++) {
     c.decode_err = 0;
-    out = capn_dyn_to_json(&hold, root, flags);
-    ASSERT_NE(nullptr, out) << flags;
-    if ((flags & CAPN_DYN_COMPACT) != 0)
-      EXPECT_STREQ("{\"k\":7}", out);
-    else
-      EXPECT_STREQ("{\"k\": 7}", out);
-    EXPECT_EQ(0, c.decode_err) << flags;
-    free(out);
+    EXPECT_EQ(nullptr, capn_dyn_to_json(&hold, root, flags)) << flags;
+    EXPECT_EQ(1, c.decode_err) << flags;
   }
   capn_free(&c);
 
@@ -9352,9 +9336,9 @@ TEST(JsonAnn, SetAnyPointerKeepsTheSibling) {
   capn_free(&c);
 }
 
-/* A set AnyPointer is omitted and the struct is {}.
- * decode_err is 0.
- * A null AnyPointer is omitted and the struct is {}. */
+/* A set AnyPointer drops the document, with decode_err 1.
+ * A null AnyPointer is omitted and the struct is {}.
+ * A group around the field gives the same results. */
 TEST(JsonAnn, LoneAnyPointerAgreesInBothModes) {
   struct capn_dyn_field f, g, inner;
   struct capn_dyn_struct only, gs, box;
@@ -9372,11 +9356,8 @@ TEST(JsonAnn, LoneAnyPointerAgreesInBothModes) {
   ASSERT_EQ(0, capn_setp(root, 0, obj));
   for (flags = 0; flags < 4; flags++) {
     c.decode_err = 0;
-    out = capn_dyn_to_json(&only, root, flags);
-    ASSERT_NE(nullptr, out) << flags;
-    EXPECT_STREQ("{}", out);
-    EXPECT_EQ(0, c.decode_err) << flags;
-    free(out);
+    EXPECT_EQ(nullptr, capn_dyn_to_json(&only, root, flags)) << flags;
+    EXPECT_EQ(1, c.decode_err) << flags;
   }
   capn_free(&c);
 
@@ -9406,14 +9387,8 @@ TEST(JsonAnn, LoneAnyPointerAgreesInBothModes) {
   ASSERT_EQ(0, capn_setp(root, 0, obj));
   for (flags = 0; flags < 4; flags++) {
     c.decode_err = 0;
-    out = capn_dyn_to_json(&box, root, flags);
-    ASSERT_NE(nullptr, out) << flags;
-    if ((flags & CAPN_DYN_COMPACT) != 0)
-      EXPECT_STREQ("{\"g\":{}}", out);
-    else
-      EXPECT_STREQ("{\"g\": {}}", out);
-    EXPECT_EQ(0, c.decode_err) << flags;
-    free(out);
+    EXPECT_EQ(nullptr, capn_dyn_to_json(&box, root, flags)) << flags;
+    EXPECT_EQ(1, c.decode_err) << flags;
   }
   capn_free(&c);
 
@@ -9433,8 +9408,9 @@ TEST(JsonAnn, LoneAnyPointerAgreesInBothModes) {
   capn_free(&c);
 }
 
-/* A null AnyPointer arm stays out of the object.
- * The fields around it remain, and decode_err is 0. */
+/* A null AnyPointer arm that is active drops the document under the
+ * annotation handler, which Cap'n Proto C++ 1.6.1 asks to encode it.
+ * A plain encode writes the arm as null between the fields around it. */
 TEST(JsonAnn, AnnotatedNullAnyPointerReturnsNoDocument) {
   struct capn_dyn_field fs[4];
   struct capn_dyn_struct s;
@@ -9462,11 +9438,16 @@ TEST(JsonAnn, AnnotatedNullAnyPointerReturnsNoDocument) {
   for (int flags = 0; flags < 4; flags++) {
     c.decode_err = 0;
     out = capn_dyn_to_json(&s, root, flags);
+    if ((flags & CAPN_DYN_PLAIN) == 0) {
+      EXPECT_EQ(nullptr, out) << flags;
+      EXPECT_EQ(1, c.decode_err) << flags;
+      continue;
+    }
     ASSERT_NE(nullptr, out) << flags;
     if ((flags & CAPN_DYN_COMPACT) != 0)
-      EXPECT_STREQ("{\"k\":1,\"z\":2}", out);
+      EXPECT_STREQ("{\"k\":1,\"any\":null,\"z\":2}", out);
     else
-      EXPECT_STREQ("{\"k\": 1, \"z\": 2}", out);
+      EXPECT_STREQ("{\"k\": 1, \"any\": null, \"z\": 2}", out);
     EXPECT_EQ(0, c.decode_err) << flags;
     free(out);
   }
@@ -9942,8 +9923,10 @@ TEST(JsonAnn, PublicGetpKeepsBaseDecodeErr) {
   capn_free(&c);
 }
 
-/* A null AnyPointer in the discriminant-0 arm stays out.
- * The integer remains, and decode_err is 0. */
+/* A null AnyPointer in the discriminant-0 arm stays out of a plain encode.
+ * The integer remains, and decode_err is 0.
+ * The annotation handler encodes the active arm, so that encode drops the
+ * document. */
 TEST(JsonAnn, NullAnyPointerAtDiscriminantZero) {
   struct capn_dyn_field fs[3];
   struct capn_dyn_struct s;
@@ -9967,6 +9950,11 @@ TEST(JsonAnn, NullAnyPointerAtDiscriminantZero) {
   for (int flags = 0; flags < 4; flags++) {
     c.decode_err = 0;
     out = capn_dyn_to_json(&s, root, flags);
+    if ((flags & CAPN_DYN_PLAIN) == 0) {
+      EXPECT_EQ(nullptr, out) << flags;
+      EXPECT_EQ(1, c.decode_err) << flags;
+      continue;
+    }
     ASSERT_NE(nullptr, out) << flags;
     if ((flags & CAPN_DYN_COMPACT) != 0)
       EXPECT_STREQ("{\"k\":1}", out);

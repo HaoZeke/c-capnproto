@@ -1244,3 +1244,34 @@ TEST(Stream, WriteFdPackedDenseSegmentRoundTrip) {
   capn_free(&ctx1);
   capn_free(&ctx2);
 }
+
+TEST(Stream, StreamAndPackedReadersStopAt511Segments) {
+  /* C++ 1.6.1 InputStreamMessageReader and PackedMessageReader read 511
+   * segments and refuse 512 with "Message has too many segments". The
+   * packed frame is the table packed alone, as writePackedMessage packs
+   * it. FlatBufferHasNoSegmentLimit covers capn_init_mem unpacked. */
+  for (uint32_t nseg : {510u, 511u, 512u, 513u}) {
+    const int want = nseg <= 511u ? 0 : -1;
+    std::vector<uint8_t> buf = empty_segments(nseg);
+    struct capn ctx;
+
+    FILE *f = tmpfile();
+    ASSERT_NE(nullptr, f);
+    ASSERT_EQ(buf.size(), fwrite(buf.data(), 1, buf.size(), f));
+    rewind(f);
+    EXPECT_EQ(want, capn_init_fp(&ctx, f, 0)) << nseg;
+    capn_free(&ctx);
+    fclose(f);
+
+    fd_buf = buf.data();
+    fd_len = buf.size();
+    EXPECT_EQ(want, capn_init_fd(&ctx, read_buf, 0, 0)) << nseg;
+    capn_free(&ctx);
+
+    std::vector<uint8_t> packed(buf.size() + buf.size() / 8 + 16);
+    size_t n = 0;
+    ASSERT_EQ(0, deflate_all(buf.data(), buf.size(), packed.data(), packed.size(), &n));
+    EXPECT_EQ(want, capn_init_mem(&ctx, packed.data(), n, 1)) << nseg;
+    capn_free(&ctx);
+  }
+}

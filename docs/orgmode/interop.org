@@ -15,8 +15,8 @@ The RPC calls themselves are the [[file:rpc.org][RPC]] page.
 
 Meson registers the test =capnp-cli-interop-test= only when
 =find_program('capnp')= succeeds. The CI workflow installs Cap'n Proto
-1.4.0 with =scripts/install-capnp-140.sh=. Reader tests and codec
-tests in this tree name Cap'n Proto C++ 1.4.0. From a source checkout,
+1.6.1 with =scripts/install-capnp.sh=. Reader tests and codec
+tests in this tree compare with Cap'n Proto C++ 1.6.1. From a source checkout,
 after =meson setup build=:
 
 #+begin_src console
@@ -55,7 +55,7 @@ interoperate. The C++ programs use =EzRpcServer= and =EzRpcClient=,
 which speak =rpc-twoparty.capnp=. This vat writes
 =compiler/rpc-threeparty.capnp= into the network-specific slots.
 Provide, Accept, and =thirdPartyHosted= need a peer that reads those
-structs. C++ 1.4.0 answers =Join= with unimplemented, and this vat has
+structs. C++ 1.6.1 answers =Join= with unimplemented, and this vat has
 no =capn_rpc_send_join=.
 
 Both sides use stream framing. The first 4 bytes are the segment count
@@ -68,6 +68,12 @@ Meson test =frame-le-test= covers those loads.
 =interop/frame_wrap_test.c= feeds =rpc_client_c= a segment count that
 wraps, and the client exits nonzero. Meson runs that program as
 =frame-wrap=.
+=tests/frame-read-test.c= builds the =read_frame= of =rpc_client.c=,
+=tail_client.c= and =release_client.c= on its own, and feeds each one
+frame headers on a socketpair. Segment sizes that wrap a 32-bit sum or
+a =size_t= sum on i386, such as 0x80000000 plus 0x80000001 words, are
+refused. These run without the C++ peers as =frame-read-rpc-test=,
+=frame-read-tail-test= and =frame-read-release-test=.
 
 The peer schema is =compiler/adder.capnp=. =Adder= is interface
 =0xea01e10cbc414411=. =CountLeaf= extends =CountMid= and =Adder=, and

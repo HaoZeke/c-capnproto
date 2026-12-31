@@ -1,6 +1,6 @@
 # c-capnproto
 
-> Pure C runtime and `capnpc-c` for Cap'n Proto. Schema-order encode matches `capnp encode`. Reader tests follow Cap'n Proto C++ 1.4.0. Text tests and JSON tests do too.
+> Pure C runtime and `capnpc-c` for Cap'n Proto. Schema-order encode matches `capnp encode`. Reader tests follow Cap'n Proto C++ 1.6.1. Text tests and JSON tests do too.
 
 Docs: https://c-capnproto.rgoswami.me/
 Full docs: https://c-capnproto.rgoswami.me/llms-full.txt
@@ -28,7 +28,7 @@ This tree is the HaoZeke fork. The opensourcerouting repository is a separate li
 - [Interop](https://c-capnproto.rgoswami.me/interop.html): official capnp CLI, fortran goldens, Janet
 - [RPC](https://c-capnproto.rgoswami.me/rpc.html): levels 1 through 4
 - [Reference](https://c-capnproto.rgoswami.me/reference.html): public functions and limits
-- [Parity](https://c-capnproto.rgoswami.me/parity.html): Cap'n Proto 1.4.0 coverage
+- [Parity](https://c-capnproto.rgoswami.me/parity.html): Cap'n Proto 1.6.1 coverage
 - [Contributing](https://c-capnproto.rgoswami.me/contributing.html): tests, codegen, versions
 - [Citing and badges](https://c-capnproto.rgoswami.me/citing.html): citation metadata and self-hosted badges
 

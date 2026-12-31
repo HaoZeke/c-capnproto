@@ -219,13 +219,14 @@ The printers match =capnp decode --short= and
 =capnp encode= builds for the Note above.
 A =Node= chain stores =n= as =Node= and =v= as =Int32=, written
 =(n = (v = 1))=.
-=capn_dyn_from_text= accepts a chain of 63 links and rejects a chain
-of 64 links.
+=capn_dyn_from_text= accepts a chain of 62 links and rejects a chain
+of 63 links, as Cap'n Proto C++ 1.6.1 does.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain
 of 64 links.
-Cap'n Proto C++ 1.4.0 accepts the text form of 70 links.
+Cap'n Proto C++ 1.4.0 accepted the text form of 70 links.
 The measured cutoffs are on the [[file:parity.org][parity]] page.
 Interface and =AnyPointer= fields stay opaque.
+Text prints a set =AnyPointer= field as =<opaque pointer>=, and =capn_dyn_to_json= returns NULL for one, as Cap'n Proto C++ 1.6.1 JsonCodec fails on it.
 Pointer defaults are recorded and returned by =capn_dyn_get_ptr= and
 =capn_dyn_get_text=.
 =capn_dyn_has= stays 0 while the wire pointer is null.
@@ -235,7 +236,8 @@ JSON field names and the flatten annotation use ids from
 =/capnp/compat/json.capnp=.
 Discriminators use those ids.
 Base64 and hex use those ids.
-=tests/json-parity-test.cpp= compares them with Cap'n Proto C++ 1.4.0.
+=tests/json-parity-test.cpp= compares them with Cap'n Proto C++ 1.6.1.
+The JSON codec source is the same in 1.4.0 and 1.6.1.
 
 * RPC
 

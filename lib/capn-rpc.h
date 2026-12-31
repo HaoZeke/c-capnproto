@@ -527,6 +527,13 @@ CAPN_EXPORT int capn_rpc_resolve_exception(struct capn_rpc_conn *c,
                                            int promise_id,
                                            const char *reason);
 
+/* capn_rpc_resolve_exception with an rpc.capnp Exception.Type: 0 failed,
+ * 1 overloaded, 2 disconnected, 3 unimplemented. The Resolve and the
+ * Returns of queued calls carry that type. Any other value sends failed. */
+CAPN_EXPORT int capn_rpc_resolve_exception_type(struct capn_rpc_conn *c,
+                                                int promise_id, int type,
+                                                const char *reason);
+
 /* 1 when a Resolve has been applied to `import_id`. `*broken` is set when
  * the promise rejected. `*to_export` is 1 when `*target` is a local export,
  * 0 when it is an import id, and -1 when the target is a pipeline or absent. */
