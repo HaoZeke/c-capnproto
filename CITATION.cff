@@ -3,9 +3,10 @@ message: "If you use this software, please cite it as below."
 type: software
 title: "c-capnproto: pure C Cap'n Proto runtime, capnpc-c plugin, and RPC vat (HaoZeke fork)"
 abstract: >-
-  Maintained pure-C Cap'n Proto wire runtime, capnpc-c schema compiler plugin,
-  dynamic reflection, packed and canonical codecs, and Level 1-4 RPC vat,
-  continuing the jmckaskill and opensourcerouting c-capnproto lineage.
+  A maintained fork of the original c-capnproto by James McKaskill, via
+  opensourcerouting/c-capnproto. It provides a pure-C Cap'n Proto wire
+  runtime, the capnpc-c schema compiler plugin, dynamic reflection, packed and
+  canonical codecs, and a Level 1-4 RPC vat.
 authors:
   - family-names: Goswami
     given-names: Rohit
