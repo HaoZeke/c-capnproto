@@ -191,9 +191,21 @@ static int scalar_width(int kind)
 	}
 }
 
+/* The bound Cap'n Proto C++ 1.6.1 SchemaLoader puts on a slot, in 64
+ * bits so a huge descriptor offset cannot wrap the int byte offset. */
+static int scalar_fits(capn_ptr st, int width, uint32_t offset)
+{
+	return st.datasz > 0 &&
+	       ((uint64_t) offset + 1u) * (uint64_t) width <= (uint64_t) st.datasz * 8u;
+}
+
 static uint64_t read_scalar(capn_ptr st, int kind, uint32_t offset)
 {
-	switch (scalar_width(kind)) {
+	int width = scalar_width(kind);
+
+	if (width > 0 && !scalar_fits(st, width, offset))
+		return 0;
+	switch (width) {
 	case 1: return (capn_read8(st, (int) (offset / 8)) >> (offset % 8)) & 1u;
 	case 8: return capn_read8(st, (int) offset);
 	case 16: return capn_read16(st, (int) offset * 2);
@@ -212,8 +224,12 @@ uint64_t capn_dyn_get_bits(capn_ptr st, const struct capn_dyn_field *f)
 int capn_dyn_set_bits(capn_ptr st, const struct capn_dyn_field *f, uint64_t bits)
 {
 	uint64_t raw = bits ^ f->default_bits;
+	int width = scalar_width(f->type.kind);
+
 	capn_resolve(&st);
-	switch (scalar_width(f->type.kind)) {
+	if (width > 0 && !scalar_fits(st, width, f->offset))
+		return -1;
+	switch (width) {
 	case 1: return capn_write1(st, (int) f->offset, (int) (raw & 1));
 	case 8: return capn_write8(st, (int) f->offset, (uint8_t) raw);
 	case 16: return capn_write16(st, (int) f->offset * 2, (uint16_t) raw);
@@ -305,7 +321,7 @@ static void check_dyn_ptr(capn_ptr *p, const struct capn_dyn_type *t)
 	case CAPN_DYN_DATA:
 		if (p->type != CAPN_LIST || p->datasz != 1) {
 			if (p->seg && p->seg->capn)
-				p->seg->capn->decode_err = 1;
+				decode_err_set(p->seg->capn);
 			memset(p, 0, sizeof *p);
 		}
 		break;
@@ -372,6 +388,123 @@ int64_t capn_dyn_bits_to_i64(const struct capn_dyn_field *f, uint64_t bits)
 	}
 }
 
+/* --- numbers and the locale radix ------------------------------------ */
+
+/* The radix of the process locale, probed once per decode with
+ * snprintf, since localeconv is not thread-safe. rl 0 is unprobed. */
+struct numloc {
+	char rad[8];
+	size_t rl;
+	int oom;
+};
+
+static void numloc_probe(struct numloc *nl)
+{
+	char probe[16];
+	int k;
+
+	if (nl->rl != 0)
+		return;
+	k = snprintf(probe, sizeof probe, "%.1f", 1.5);
+	if (k < 3 || k > 9 || probe[0] != '1' || probe[k - 1] != '5') {
+		nl->rad[0] = '.';
+		nl->rl = 1;
+	} else {
+		memcpy(nl->rad, probe + 1, (size_t) k - 2);
+		nl->rl = (size_t) k - 2;
+	}
+}
+
+/* strtod in the C locale, whatever the process locale. Under another
+ * radix, '.' is swapped for that radix in a copy, and the first byte of
+ * the locale's own radix stops the parse. */
+static double strtod_c(const char *s, char **end, struct numloc *nl)
+{
+	size_t n, i, w, consumed;
+	char *tmp, *tend;
+	double d;
+
+	numloc_probe(nl);
+	if (nl->rl == 1 && nl->rad[0] == '.')
+		return strtod(s, end);
+	n = strlen(s);
+	tmp = n < ((size_t) -1 - 1) / nl->rl ? (char *) malloc(n * nl->rl + 1) : NULL;
+	if (tmp == NULL) {
+		nl->oom = 1;
+		if (end != NULL)
+			*end = (char *) s;
+		return 0;
+	}
+	for (i = 0, w = 0; i < n; i++) {
+		if (s[i] == '.') {
+			memcpy(tmp + w, nl->rad, nl->rl);
+			w += nl->rl;
+		} else {
+			tmp[w++] = s[i] == nl->rad[0] ? '\001' : s[i];
+		}
+	}
+	tmp[w] = '\0';
+	d = strtod(tmp, &tend);
+	consumed = (size_t) (tend - tmp);
+	for (i = 0, w = 0; i < n && w < consumed; i++)
+		w += s[i] == '.' ? nl->rl : 1;
+	free(tmp);
+	if (end != NULL)
+		*end = (char *) s + i;
+	return d;
+}
+
+/* kj NoLocaleStrtod, which parseAs<double> runs on a JSON string: strtod
+ * in the process locale, and when that stops at a '.', strtod again on a
+ * copy with that '.' replaced by the locale's radix. The copy's parse is
+ * kept only when it gets further. */
+static double strtod_kj(const char *s, char **end, struct numloc *nl)
+{
+	size_t n, pre;
+	char *e, *tmp, *tend;
+	double d;
+
+	d = strtod(s, &e);
+	*end = e;
+	if (*e != '.')
+		return d;
+	numloc_probe(nl);
+	n = strlen(s);
+	pre = (size_t) (e - s);
+	tmp = (char *) malloc(n + nl->rl);
+	if (tmp == NULL) {
+		nl->oom = 1;
+		return 0;
+	}
+	memcpy(tmp, s, pre);
+	memcpy(tmp + pre, nl->rad, nl->rl);
+	memcpy(tmp + pre + nl->rl, e + 1, n - pre);
+	d = strtod(tmp, &tend);
+	if ((size_t) (tend - tmp) > pre)
+		*end = (char *) s + (size_t) (tend - tmp) - (nl->rl - 1);
+	free(tmp);
+	return d;
+}
+
+/* Writes the radix of a printed number as '.'. The printed number is
+ * a sign, digits, the radix and an exponent, so the radix is the run of
+ * bytes that are none of those. */
+static void delocalize(char *buf)
+{
+	char *at = buf;
+	char *rest;
+
+	while ((*at >= '0' && *at <= '9') || *at == '-' || *at == '+')
+		at++;
+	if (*at == '\0' || *at == '.' || *at == 'e' || *at == 'E')
+		return;
+	rest = at;
+	while (*rest != '\0' && !(*rest >= '0' && *rest <= '9') && *rest != 'e' && *rest != 'E')
+		rest++;
+	*at = '.';
+	memmove(at + 1, rest, strlen(rest) + 1);
+}
+
 /* --- output buffer --------------------------------------------------- */
 
 static char *empty_string(void)
@@ -412,6 +545,7 @@ static void sb_double(struct sb *b, double v)
 	snprintf(tmp, sizeof tmp, "%.15g", v);
 	if (strtod(tmp, NULL) != v)
 		snprintf(tmp, sizeof tmp, "%.17g", v);
+	delocalize(tmp);
 	e = strchr(tmp, 'e');
 	w = out;
 	for (char *r = tmp; *r; r++) {
@@ -441,6 +575,7 @@ static void sb_float(struct sb *b, float v)
 	snprintf(tmp, sizeof tmp, "%.6g", (double) v);
 	if (strtof(tmp, NULL) != v || (v != 0 && fabsf(v) < 1.17549435e-38f))
 		snprintf(tmp, sizeof tmp, "%.8g", (double) v);
+	delocalize(tmp);
 	e = strchr(tmp, 'e');
 	w = out;
 	for (char *r = tmp; *r; r++) {
@@ -656,52 +791,36 @@ static void check_after_brand(capn_ptr *p, const struct capn_dyn_type *t,
 static int capn_json_load_word(const capn_ptr *st, unsigned off, uint64_t *w);
 
 /* 1 when a failed follow is a bounds or tag error.
- * The limit is lifted for one read_ptr. traversal_used,
- * traversal_limit, and lookup are put back afterward.
- * lookup is NULL for that read, so a segment the real budget
- * never reached stays unlinked. traversal_used rewinds to the
- * value from before the public read, so the lifted read charges
- * the pad once when the result is compared with the real limit.
- * A null result whose lifted charge is above the real limit is a
+ * The word is read again through a meter. The meter has no limit and
+ * links no segment through lookup, so a segment the real budget never
+ * reached stays unlinked. The meter starts from the value of
+ * traversal_used before the public read, so the pad is charged once
+ * when the sum is compared with the real limit.
+ * A null result whose metered charge is above the real limit is a
  * traversal stop. Any other null is a bounds error.
- * decode_err stays as the reads set it. read_ptr writes it on the
- * error path and leaves it unread on entry.
- * A session is single-thread. A second thread can
- * observe the lifted limit and the NULL lookup and restore them,
- * leaving the limit off.
- * A segment with no session reads once and skips the lift.
- * read_ptr runs once, with a negative hop count. */
+ * The session is not written, so readers on other threads that share
+ * it see no change. decode_err stays as the public read set it.
+ * A segment with no session reads once with the meter alone.
+ * The read runs once, with a negative hop count. */
 static int json_hard(const capn_ptr *p, int off, size_t used_before)
 {
 	struct capn *c;
+	struct capn_meter m;
 	char *at;
 	capn_ptr got;
-	size_t used = 0;
-	size_t limit = 0;
 	size_t lifted;
 	size_t eff;
-	char saved_lookup[sizeof c->lookup];
 
 	c = p->seg->capn;
 	at = p->data + p->datasz + (size_t) off * 8u;
-	if (c != NULL) {
-		used = c->traversal_used;
-		limit = c->traversal_limit;
-		memcpy(saved_lookup, &c->lookup, sizeof saved_lookup);
-		c->traversal_limit = ~(size_t) 0;
-		c->traversal_used = used_before;
-		c->lookup = NULL;
-	}
-	got = read_ptr(p->seg, at, -1);
+	m.used = 0;
+	got = read_ptr_at(p->seg, at, -1, &m);
 	if (c == NULL)
 		return got.type == CAPN_NULL;
-	lifted = c->traversal_used;
-	c->traversal_used = used;
-	c->traversal_limit = limit;
-	memcpy(&c->lookup, saved_lookup, sizeof saved_lookup);
-	eff = limit ? limit : CAPN_TRAVERSAL_DEFAULT;
 	if (got.type != CAPN_NULL)
 		return 0;
+	lifted = m.used > (size_t) -1 - used_before ? (size_t) -1 : used_before + m.used;
+	eff = c->traversal_limit ? c->traversal_limit : CAPN_TRAVERSAL_DEFAULT;
 	if (lifted > eff)
 		return 0;
 	return 1;
@@ -779,7 +898,7 @@ static capn_ptr json_getp(capn_ptr st, int off, int resolve, int *cut,
 		size_t used_before = 0;
 
 		if (st.seg != NULL && st.seg->capn != NULL)
-			used_before = st.seg->capn->traversal_used;
+			used_before = traversal_load(st.seg->capn);
 		p = capn_getp(st, off, resolve);
 		json_classify(&st, off, p.type == CAPN_NULL, kc, edge, used_before);
 	}
@@ -824,7 +943,7 @@ static void json_take(const capn_ptr *pp, int off, int mode,
 		size_t used_before = 0;
 
 		if (p.seg != NULL && p.seg->capn != NULL)
-			used_before = p.seg->capn->traversal_used;
+			used_before = traversal_load(p.seg->capn);
 		if (mode == 1) {
 		/* Text uses the struct's nesting budget.
 		 * The read charges traversal. */
@@ -1289,6 +1408,41 @@ static void text_value(struct sb *b, const struct capn_dyn_type *t,
 	}
 }
 
+/* The pointer type of an AnyPointer or capability field, found the way
+ * Cap'n Proto C++ PointerReader::getPointerType finds it.
+ * Far landing pads are followed and checked. The target is not read.
+ * 1 is a set pointer, 0 is null, and -1 is a bad far or an unknown kind. */
+static int anyptr_state(capn_ptr st, const struct capn_dyn_field *f)
+{
+	struct capn_segment *s;
+	char *d = NULL;
+	uint64_t w = 0;
+
+	if (!capn_json_load_word(&st, f->offset, &w) || w == 0)
+		return 0;
+	capn_resolve(&st);
+	if ((w & 3) == FAR_PTR) {
+		s = st.seg;
+		w = (w & 4) ? lookup_double(&s, &d, w, NULL) : lookup_far(&s, &d, w, NULL);
+		if (s == NULL || (w & 3) == FAR_PTR)
+			return -1;
+	}
+	if ((w & 3) == OTHER_PTR && U32(w) != OTHER_PTR)
+		return -1;
+	return 1;
+}
+
+/* Text prints a set AnyPointer as <opaque pointer> and never reads the
+ * target. A bad far is left out and sets decode_err. */
+static int anyptr_set(capn_ptr st, const struct capn_dyn_field *f)
+{
+	int r = anyptr_state(st, f);
+
+	if (r < 0 && st.seg != NULL && st.seg->capn != NULL)
+		decode_err_set(st.seg->capn);
+	return r > 0;
+}
+
 /* Whether a field has a value, reading generic parameters through `fr`. */
 static int field_has(const struct capn_dyn_struct *s, capn_ptr st,
                      const struct capn_dyn_field *f, const struct capn_dyn_type *rt)
@@ -1297,6 +1451,8 @@ static int field_has(const struct capn_dyn_struct *s, capn_ptr st,
 		return 0;
 	if (rt->kind == CAPN_DYN_STRUCT && f->is_group)
 		return 1;
+	if (rt->kind == CAPN_DYN_ANYPOINTER)
+		return anyptr_set(st, f);
 	if (is_pointer_kind(rt->kind))
 		return wire_ptr(st, f).type != CAPN_NULL;
 	return 1;
@@ -1332,6 +1488,10 @@ static void text_struct(struct sb *b, const struct capn_dyn_struct *s, capn_ptr 
 		first = 0;
 		sb_str(b, f->name);
 		sb_str(b, " = ");
+		if (rt->kind == CAPN_DYN_ANYPOINTER) {
+			sb_str(b, "<opaque pointer>");
+			continue;
+		}
 		get_field_value(st, f, rt, ffr, &v);
 		/* A group is read in the struct's own frame, not a new one. */
 		if (f->is_group)
@@ -1409,7 +1569,6 @@ static struct piece pretty_delimit(struct piece *items, int n, int amount, int m
 	struct sb b;
 	int i, all = 1;
 	size_t total = 0;
-	char pad[80];
 	int padn;
 
 	memset(&b, 0, sizeof b);
@@ -1436,20 +1595,16 @@ static struct piece pretty_delimit(struct piece *items, int n, int amount, int m
 		}
 	} else {
 		padn = amount * 2;
-		if (padn > (int) sizeof pad - 1)
-			padn = (int) sizeof pad - 1;
-		memset(pad, ' ', (size_t) padn);
-		pad[padn] = '\0';
 		if (mode == PRETTY_BARE)
 			sb_str(&b, " ");
 		else {
 			sb_str(&b, "\n");
-			sb_str(&b, pad);
+			sb_spaces(&b, padn);
 		}
 		for (i = 0; i < n; i++) {
 			if (i) {
 				sb_str(&b, ",\n");
-				sb_str(&b, pad);
+				sb_spaces(&b, padn);
 			}
 			sb_add(&b, items[i].s, items[i].n);
 		}
@@ -1526,11 +1681,18 @@ static struct piece pretty_struct(const struct capn_dyn_struct *s, capn_ptr st,
 
 		if (!text_shown(s, st, f, rt))
 			continue;
-		get_field_value(st, f, rt, ffr, &v);
-		if (f->is_group)
-			val = pretty_struct(rt->st, v.p, fr, amount + 1, PRETTY_PREFIXED);
-		else
-			val = pretty_value(rt, ffr, &v, amount + 1, PRETTY_PREFIXED);
+		if (rt->kind == CAPN_DYN_ANYPOINTER) {
+			struct sb op;
+			memset(&op, 0, sizeof op);
+			sb_str(&op, "<opaque pointer>");
+			val = piece_from_sb(&op);
+		} else {
+			get_field_value(st, f, rt, ffr, &v);
+			if (f->is_group)
+				val = pretty_struct(rt->st, v.p, fr, amount + 1, PRETTY_PREFIXED);
+			else
+				val = pretty_value(rt, ffr, &v, amount + 1, PRETTY_PREFIXED);
+		}
 		if (val.s == NULL)
 			goto fail;
 		memset(&item, 0, sizeof item);
@@ -1798,7 +1960,7 @@ static void json_value_body(struct jctx *j, const struct capn_dyn_type *t,
 				 * decode_err is 1 and the prefix stays. */
 				if (ev.cut == 1 && et->kind == CAPN_DYN_STRUCT) {
 					if (list.seg != NULL && list.seg->capn != NULL)
-						list.seg->capn->decode_err = 1;
+						decode_err_set(list.seg->capn);
 					break;
 				}
 				if (i)
@@ -1951,7 +2113,7 @@ static const struct capn_dyn_field *active_union_field(const struct capn_dyn_str
 {
 	int which = capn_dyn_which(s, st);
 	int i;
-	if (which < 0)
+	if (which < 0 || which == CAPN_DYN_NO_DISCRIMINANT)
 		return NULL;
 	for (i = 0; i < s->nfields; i++) {
 		if (s->fields[i].discriminant == (uint32_t) which)
@@ -2080,8 +2242,28 @@ static int json_open_slow(struct capn_jstate *js, const struct capn_dyn_struct *
 	o->kname = NULL;
 	o->prefix_seg = NULL;
 	present = 1;
-	if (o->rt->kind == CAPN_DYN_INTERFACE || o->rt->kind == CAPN_DYN_ANYPOINTER)
+	if (o->rt->kind == CAPN_DYN_INTERFACE || o->rt->kind == CAPN_DYN_ANYPOINTER) {
+		/* Cap'n Proto C++ JsonCodec has no encoding for these, so a field
+		 * it would write drops the document. It writes a set field and,
+		 * with the annotation handler, every active union arm. A plain
+		 * encode writes a null active arm as null unless it is the
+		 * default arm. */
+		int set;
+		int arm = f->discriminant != CAPN_DYN_NO_DISCRIMINANT;
+
+		if (js == NULL || !capn_dyn_is_active(s, st, f))
+			return JF_SKIP;
+		set = anyptr_state(st, f);
+		if (set != 0 || (arm && !capn_json_plain(js))) {
+			js->bad = 1;
+			return JF_SKIP;
+		}
+		if (arm && f->discriminant != 0) {
+			o->kname = key_over != NULL ? key_over : f->name;
+			return JF_NULLKEY;
+		}
 		return JF_SKIP;
+	}
 	if (o->rt->kind == CAPN_DYN_STRUCT && !f->is_group && o->rt->st == NULL)
 		return JF_SKIP;
 	if ((o->rt->kind != CAPN_DYN_STRUCT &&
@@ -2952,7 +3134,7 @@ static struct piece json_pretty_list(struct capn_jstate *js, const struct capn_d
 			 * decode_err is 1 and the prefix stays. */
 			if (ev.cut == 1 && et->kind == CAPN_DYN_STRUCT) {
 				if (list.seg != NULL && list.seg->capn != NULL)
-					list.seg->capn->decode_err = 1;
+					decode_err_set(list.seg->capn);
 				break;
 			}
 			elems[filled] = json_pretty_value(js, et, efr, &ev, sub, &child, 0, down,
@@ -4339,7 +4521,7 @@ capn_json_encode_body(const struct capn_dyn_struct *s, capn_ptr *st, int flags,
 		out = NULL;
 	}
 	if (out == NULL && session != NULL)
-		session->decode_err = 1;
+		decode_err_set(session);
 	oa_free(&state->names);
 	oa_free(&state->keys);
 	oa_free(&state->flat);
@@ -4571,11 +4753,7 @@ static struct vnode *parse_string(struct pctx *c, int json)
 		unsigned char ch = (unsigned char) c->p[c->pos++];
 		char one;
 		if (ch != '\\') {
-			if (json && ch < 0x20) {
-				free(buf.p);
-				perr(c, (int) c->pos - 1, "control character in string");
-				return NULL;
-			}
+			/* JsonCodec takes every other raw byte, control bytes too. */
 			if (sbuf_fit(&buf, o + 1) != 0)
 				goto oom;
 			buf.p[o++] = (char) ch;
@@ -4706,12 +4884,36 @@ static struct vnode *token_node(struct pctx *c, int kind, int start, size_t end)
 	return n;
 }
 
+/* In text a bracket counts one level and each token inside it one more,
+ * as in the C++ schema lexer: 64 brackets parse only when the innermost
+ * is empty. */
 #define MAX_DEPTH 64
+
+/* 1 when only white space, commas and comments come between pos and
+ * the next ']' or ')'. A text bracket at depth 64 must hold nothing else. */
+static int text_body_empty(const struct pctx *c, size_t pos)
+{
+	while (pos < c->len) {
+		char ch = c->p[pos];
+		if (ch == ']' || ch == ')')
+			return 1;
+		if (ch == '#') {
+			while (pos < c->len && c->p[pos] != '\n')
+				pos++;
+			continue;
+		}
+		if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' && ch != ',')
+			return 0;
+		pos++;
+	}
+	return 0;
+}
 
 /* Count a list and record the byte after '['.
  * Returns -1 on a trailing comma or a comma before any value.
  * A close at the wrong depth returns -1.
  * A depth above 64 returns -1.
+ * In text a token inside a bracket at depth 64 returns -1.
  * The end of the input returns -1.
  * On those returns the caller builds one tree.
  * A depth above 64 is an error there too.
@@ -4727,6 +4929,8 @@ static int list_span(struct pctx *c, int text, int *count, size_t *body)
 	base = c->depth;
 	c->pos++;
 	*body = c->pos;
+	if (text && base == MAX_DEPTH && !text_body_empty(c, c->pos))
+		goto fail;
 	while (c->pos < c->len) {
 		unsigned char ch = (unsigned char) c->p[c->pos];
 
@@ -4792,6 +4996,8 @@ static int list_span(struct pctx *c, int text, int *count, size_t *body)
 			if (++c->depth > MAX_DEPTH)
 				goto fail;
 			c->pos++;
+			if (text && c->depth == MAX_DEPTH && !text_body_empty(c, c->pos))
+				goto fail;
 			continue;
 		}
 		if (ch == ']' || ch == '}' || (text && ch == ')')) {
@@ -5055,11 +5261,13 @@ static int match_float(const char *p, size_t len, size_t pos, size_t *end)
 }
 
 /* Text integer spelling, magnitude in uint64. Leading 0 is octal, 0x is hex.
- * A leading + is rejected. Returns 0 on a full match. */
+ * A leading + is rejected. Returns 0 on a full match. The magnitude wraps
+ * modulo 2^64, as the Cap'n Proto C++ 1.6.1 lexer reads it; the caller
+ * range-checks the wrapped value. */
 static int text_int_mag(const char *s, int *neg, unsigned long long *mag)
 {
-	char *end;
-	int base;
+	unsigned base;
+	unsigned long long m = 0;
 
 	*neg = 0;
 	if (*s == '-') {
@@ -5068,18 +5276,26 @@ static int text_int_mag(const char *s, int *neg, unsigned long long *mag)
 	}
 	if (*s < '0' || *s > '9')
 		return -1;
-	if (s[0] == '0' && s[1] == 'x')
+	if (s[0] == '0' && s[1] == 'x') {
 		base = 16;
-	else if (s[0] == '0' && s[1] == 'X')
+		s += 2;
+		if (*s == '\0')
+			return -1;
+	} else if (s[0] == '0' && s[1] == 'X') {
 		return -1;
-	else if (s[0] == '0')
+	} else if (s[0] == '0') {
 		base = 8;
-	else
+	} else {
 		base = 10;
-	errno = 0;
-	*mag = strtoull(s, &end, base);
-	if (end == s || *end != '\0' || errno == ERANGE)
-		return -1;
+	}
+	for (; *s != '\0'; s++) {
+		int dv = hexval(*s);
+
+		if (dv < 0 || (unsigned) dv >= base)
+			return -1;
+		m = m * base + (unsigned) dv;
+	}
+	*mag = m;
 	return 0;
 }
 
@@ -5096,6 +5312,10 @@ static struct vnode *parse_text(struct pctx *c)
 	}
 	start = (int) c->pos;
 	ch = c->p[c->pos];
+	if (c->depth >= MAX_DEPTH) {
+		perr(c, start, "value nests too deeply");
+		return NULL;
+	}
 	if (ch == '(') {
 		if (++c->depth > MAX_DEPTH) {
 			perr(c, start, "value nests too deeply");
@@ -5114,6 +5334,10 @@ static struct vnode *parse_text(struct pctx *c)
 				c->pos++;
 				c->depth--;
 				return n;
+			}
+			if (c->depth >= MAX_DEPTH) {
+				perr(c, (int) c->pos, "value nests too deeply");
+				return NULL;
 			}
 			ks = c->pos;
 			while (c->pos < c->len && is_ident_char(c->p[c->pos]))
@@ -5202,16 +5426,17 @@ static struct vnode *parse_text(struct pctx *c)
 	}
 	if (ch == '"')
 		return parse_string(c, 0);
-	if (ch == '0' && c->pos + 2 < c->len && (c->p[c->pos + 1] == 'x' || c->p[c->pos + 1] == 'X') &&
+	if (ch == '0' && c->pos + 2 < c->len && c->p[c->pos + 1] == 'x' &&
 	    c->p[c->pos + 2] == '"') {
-		/* 0x"de ad be ef": bytes as hex pairs. */
+		/* 0x"de ad be ef": at least 1 byte as hex pairs. The lowercase x
+		 * and the nonempty body follow kj::parse::doubleQuotedHexBinary. */
 		struct sbuf buf;
 		size_t o = 0;
 		c->pos += 3;
 		memset(&buf, 0, sizeof buf);
 		while (c->pos < c->len && c->p[c->pos] != '"') {
 			int hi, lo;
-			if (c->p[c->pos] == ' ' || c->p[c->pos] == '\t' || c->p[c->pos] == '\n') {
+			if (c->p[c->pos] != '\0' && strchr(" \f\n\r\t\v", c->p[c->pos]) != NULL) {
 				c->pos++;
 				continue;
 			}
@@ -5233,6 +5458,11 @@ static struct vnode *parse_text(struct pctx *c)
 		if (c->pos >= c->len) {
 			free(buf.p);
 			perr(c, start, "unterminated data literal");
+			return NULL;
+		}
+		if (o == 0) {
+			free(buf.p);
+			perr(c, start, "empty hex data literal");
 			return NULL;
 		}
 		c->pos++;
@@ -5303,6 +5533,7 @@ struct bctx {
 	char **seen;
 	int nseen, capseen;
 	struct pctx *pc;
+	struct numloc num;
 };
 
 static int berr(struct bctx *b, const struct vnode *at, const char *fmt, ...)
@@ -5355,7 +5586,9 @@ static int json_number_as_int(struct bctx *b, const struct vnode *n, int kind,
 	char *end;
 	double d, minv, maxv;
 
-	d = strtod(n->s, &end);
+	d = strtod_c(n->s, &end, &b->num);
+	if (b->num.oom)
+		return berr(b, n, "out of memory");
 	if (end == n->s || *end != '\0')
 		return berr(b, n, "expected an integer");
 	if (sgn) {
@@ -5406,6 +5639,46 @@ static int json_number_as_int(struct bctx *b, const struct vnode *n, int kind,
 	return 0;
 }
 
+/* A JSON string is read the way kj parseAs<int64_t> and parseAs<uint64_t>
+ * read it: strtoll or strtoull over the whole string, base 16 only when
+ * the string starts with 0x or -0x, so leading white space and a plus sign
+ * are accepted. An unsigned string may not start with '-', and ERANGE
+ * fails. DynamicValue then checks the field width. */
+static int json_string_as_int(struct bctx *b, const struct vnode *n, int kind,
+                              uint64_t *bits)
+{
+	static const int width[] = {0, 0, 8, 16, 32, 64, 8, 16, 32, 64};
+	int w = width[kind];
+	const char *s = n->s;
+	const char *h = s[0] == '-' ? s + 1 : s;
+	int base = h[0] == '0' && (h[1] == 'x' || h[1] == 'X') ? 16 : 10;
+	char *end;
+
+	if (n->n == 0 || strlen(s) != n->n)
+		return berr(b, n, "expected an integer");
+	errno = 0;
+	if (is_signed(kind)) {
+		long long v = strtoll(s, &end, base);
+		long long lo = w == 64 ? LLONG_MIN : -(1ll << (w - 1));
+		long long hi = w == 64 ? LLONG_MAX : (1ll << (w - 1)) - 1;
+		if (*end != '\0' || errno == ERANGE)
+			return berr(b, n, "integer out of range or malformed");
+		if (v < lo || v > hi)
+			return berr(b, n, "integer out of range");
+		*bits = (uint64_t) v;
+	} else {
+		unsigned long long v = strtoull(s, &end, base);
+		if (*end != '\0' || errno == ERANGE || s[0] == '-')
+			return berr(b, n, "integer out of range or malformed");
+		if (w < 64 && v > (1ull << w) - 1)
+			return berr(b, n, "integer out of range");
+		*bits = v;
+	}
+	if (w < 64)
+		*bits &= (1ull << w) - 1;
+	return 0;
+}
+
 static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
                         const struct vnode *n, uint64_t *bits)
 {
@@ -5436,6 +5709,8 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 		/* Text integers and JSON strings stay exact. A JSON number is a double. */
 		if (b->json && n->kind == V_NUM)
 			return json_number_as_int(b, n, kind, bits);
+		if (b->json && n->kind == V_STR)
+			return json_string_as_int(b, n, kind, bits);
 		s = n->s;
 		if (!b->json && n->kind == V_NUM) {
 			/* Text spelling: leading 0 is octal. Upper-case 0X fails. */
@@ -5454,7 +5729,8 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 		}
 		limit = sgn ? (1ull << (w - 1)) : (w == 64 ? ~0ull : (1ull << w) - 1);
 		if (neg) {
-			if (!sgn || mag > limit)
+			/* A wrapped text magnitude of 0 is 0 for any width. */
+			if ((!sgn && !(mag == 0 && !b->json)) || mag > limit)
 				return berr(b, n, "integer out of range");
 			*bits = (uint64_t) (0 - mag);
 		} else {
@@ -5485,21 +5761,30 @@ static int parse_scalar(struct bctx *b, const struct capn_dyn_type *t,
 			} else if (!b->json && n->s[0] == '+') {
 				return berr(b, n, "expected a number");
 			} else {
-				errno = 0;
-				d = strtod(n->s, &end);
+				d = strtod_c(n->s, &end, &b->num);
+				if (b->num.oom)
+					return berr(b, n, "out of memory");
 				if (*end != '\0')
 					return berr(b, n, "expected a number");
 			}
-		} else if (n->kind == V_STR || n->kind == V_IDENT) {
-			if (!b->json && n->kind == V_IDENT) {
-				if (str_is(n, "nan")) d = NAN;
-				else if (str_is(n, "inf")) d = INFINITY;
-				else if (str_is(n, "-inf")) d = -INFINITY;
-				else return berr(b, n, "expected a number");
-			} else if (str_is(n, "NaN") || str_is(n, "nan")) d = NAN;
-			else if (str_is(n, "Infinity") || str_is(n, "inf")) d = INFINITY;
-			else if (str_is(n, "-Infinity") || str_is(n, "-inf")) d = -INFINITY;
+		} else if (!b->json && n->kind == V_IDENT) {
+			if (str_is(n, "nan")) d = NAN;
+			else if (str_is(n, "inf")) d = INFINITY;
+			else if (str_is(n, "-inf")) d = -INFINITY;
 			else return berr(b, n, "expected a number");
+		} else if (b->json && n->kind == V_NULL) {
+			d = NAN;
+		} else if (b->json && n->kind == V_STR) {
+			/* kj parseAs<double> over the whole string. Leading space
+			 * is skipped. An empty string, trailing space, or any other
+			 * trailing byte fails. */
+			if (n->s == NULL || n->n == 0 || memchr(n->s, '\0', n->n) != NULL)
+				return berr(b, n, "expected a number");
+			d = strtod_kj(n->s, &end, &b->num);
+			if (b->num.oom)
+				return berr(b, n, "out of memory");
+			if (end == n->s || *end != '\0')
+				return berr(b, n, "expected a number");
 		} else {
 			return berr(b, n, "expected a number");
 		}
@@ -5938,7 +6223,7 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
 		return set_text_at(b, st, (int) f->offset, val);
 	case CAPN_DYN_DATA: {
 		capn_ptr d;
-		if (val->kind == V_NULL) {
+		if (val->kind == V_NULL && !(b->json && f->json_data != 0)) {
 			if (b->json)
 				return berr(b, val, "expected data");
 			return 0;
@@ -5947,13 +6232,18 @@ static int assign_field(struct bctx *b, const struct capn_dyn_struct *s, const s
 			uint8_t *raw = NULL;
 			int rn = 0;
 			capn_list8 l;
-			if (val->kind != V_STR)
+			/* Cap'n Proto C++ 1.6.1 release builds read JsonValue::getString
+			 * without checking the union, and null, a bool or a number
+			 * has no pointer, so the field decodes as empty data. */
+			if (val->kind == V_STR) {
+				if (f->json_data == 1) {
+					if (decode_base64(val->s, val->n, &raw, &rn) != 0)
+						return berr(b, val, "invalid base64");
+				} else if (decode_hex(val->s, val->n, &raw, &rn) != 0) {
+					return berr(b, val, "invalid hex");
+				}
+			} else if (val->kind != V_NULL && val->kind != V_BOOL && val->kind != V_NUM) {
 				return berr(b, val, "expected a string for %s", f->name);
-			if (f->json_data == 1) {
-				if (decode_base64(val->s, val->n, &raw, &rn) != 0)
-					return berr(b, val, "invalid base64");
-			} else if (decode_hex(val->s, val->n, &raw, &rn) != 0) {
-				return berr(b, val, "invalid hex");
 			}
 			l = capn_new_list8(st.seg, rn);
 			if (l.p.type == CAPN_NULL) {
@@ -6293,6 +6583,10 @@ static int japply(struct bctx *b, const struct capn_dyn_struct *s, const struct 
 		/* An unknown tag string is ignored and the union is left alone. */
 		if (mem == NULL)
 			return 0;
+		/* Cap'n Proto C++ 1.6.1 inserts the union into a set that refuses a
+		 * second entry, so a second known tag for one union fails. */
+		if (union_seen_has(b, union_disc_ptr(cur, curs)))
+			return berr(b, val, "discriminator for one union given twice");
 		/* clear() selects the member and drops a value already written. */
 		if (capn_dyn_set_which(curs, cur, mem) != 0)
 			return berr(b, val, "cannot select %s", mem->name);
@@ -6493,6 +6787,12 @@ static int decode(const struct capn_dyn_struct *s, const char *in, size_t len, i
 	}
 	if (in == NULL)
 		in = "";
+	if (json) {
+		/* JsonCodec reads a zero byte as the end of the input. */
+		const char *z = (const char *) memchr(in, 0, len);
+		if (z != NULL)
+			len = (size_t) (z - in);
+	}
 	c.p = in;
 	c.len = len;
 

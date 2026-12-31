@@ -533,3 +533,104 @@ TEST(TextParse, NamedNumberRejectsStringAndBinary) {
 	ASSERT_EQ(1, capn_len(lst));
 	EXPECT_EQ(10, capn_get32(lst, 0));
 }
+
+/* C++ 1.6.1 counts a bracket one level and each token inside it one
+ * more, and refuses past 64. Expectations come from capnp convert
+ * text:binary on struct N { n @0 :N; v @1 :UInt8; l @2 :List(L);
+ * b @3 :List(UInt8); } and struct L { l @0 :List(L); n @1 :N; }. */
+TEST(TextParse, NestingDepthMatchesLexer) {
+	static struct capn_dyn_struct n_st, l_st;
+	static struct capn_dyn_field nf[4], lf[2];
+	struct capn_dyn_type tn = scalar(CAPN_DYN_STRUCT), tl = scalar(CAPN_DYN_STRUCT);
+	static struct capn_dyn_type tl_el, tu8;
+	struct capn_dyn_type tll = scalar(CAPN_DYN_LIST), tlu8 = scalar(CAPN_DYN_LIST);
+	tn.st = &n_st;
+	tl.st = &l_st;
+	tl_el = tl;
+	tu8 = scalar(CAPN_DYN_UINT8);
+	tll.elem = &tl_el;
+	tlu8.elem = &tu8;
+	set_field(&nf[0], "n", tn, 0);
+	set_field(&nf[1], "v", tu8, 0);
+	set_field(&nf[2], "l", tll, 1);
+	set_field(&nf[3], "b", tlu8, 2);
+	set_field(&lf[0], "l", tll, 0);
+	set_field(&lf[1], "n", tn, 1);
+	set_struct(&n_st, "N", 1, 3, 4, nf);
+	set_struct(&l_st, "L", 0, 2, 2, lf);
+
+	struct Row {
+		bool struct_wrap;
+		int wraps;
+		const char *inner;
+		int rc;
+	};
+	const Row rows[] = {
+	    {true, 63, "()", 0},
+	    {true, 63, "( )", 0},
+	    {true, 62, "(v=1)", 0},
+	    {true, 63, "(v=1)", -1},
+	    {true, 64, "()", -1},
+	    {true, 62, "(b=[])", 0},
+	    {true, 62, "(b=[1])", -1},
+	    {true, 61, "(b=[1, 2])", 0},
+	    {true, 61, "(l=[()])", 0},
+	    {true, 62, "(l=[()])", -1},
+	    {false, 31, "(n=())", 0},
+	    {false, 31, "(l=[])", 0},
+	    {false, 31, "(l=[()])", -1},
+	    {false, 31, "(n=(v=1))", -1},
+	    {false, 32, "()", -1},
+	};
+	for (const Row &r : rows) {
+		std::string in = r.inner;
+		for (int i = 0; i < r.wraps; i++)
+			in = (r.struct_wrap ? "(n=" : "(l=[") + in + (r.struct_wrap ? ")" : "])");
+		Session sess;
+		capn_ptr st;
+		EXPECT_EQ(r.rc, sess.text(&n_st, in.c_str(), &st, nullptr))
+		    << r.wraps << " wraps of " << r.inner;
+	}
+}
+
+/* A slot offset past a one-word struct reads 0 and refuses a set, with
+ * no byte outside the struct touched. Cap'n Proto C++ 1.6.1 SchemaLoader
+ * rejects each of these fields ("field offset out-of-bounds") and accepts
+ * the in-range ones; 1.4.0 accepted the offsets whose 32-bit product
+ * wrapped, such as a UInt64 at 0x20000000 or a Bool at 0xffffffff. */
+TEST(DynOffset, SlotPastTheStructIsAbsent) {
+	struct Row {
+		uint8_t kind;
+		uint32_t offset;
+		int fits;
+	};
+	const Row rows[] = {
+	    {CAPN_DYN_BOOL, 63u, 1},           {CAPN_DYN_BOOL, 64u, 0},
+	    {CAPN_DYN_BOOL, 0x80000000u, 0},   {CAPN_DYN_BOOL, 0xffffffffu, 0},
+	    {CAPN_DYN_UINT8, 7u, 1},           {CAPN_DYN_UINT8, 0x20000000u, 0},
+	    {CAPN_DYN_UINT8, 0xffffffffu, 0},  {CAPN_DYN_UINT16, 3u, 1},
+	    {CAPN_DYN_UINT16, 0x10000000u, 0}, {CAPN_DYN_UINT16, 0xffffffffu, 0},
+	    {CAPN_DYN_UINT32, 1u, 1},          {CAPN_DYN_UINT32, 0x0fffffffu, 0},
+	    {CAPN_DYN_UINT32, 0xffffffffu, 0}, {CAPN_DYN_UINT64, 0u, 1},
+	    {CAPN_DYN_UINT64, 1u, 0},          {CAPN_DYN_UINT64, 0x20000000u, 0},
+	    {CAPN_DYN_UINT64, 0x7fffffffu, 0}, {CAPN_DYN_UINT64, 0xffffffffu, 0},
+	};
+	for (const Row &r : rows) {
+		struct capn_dyn_field f;
+		set_field(&f, "x", scalar(r.kind), r.offset);
+		Session sess;
+		capn_ptr root = capn_root(&sess.c);
+		capn_ptr st = capn_new_struct(root.seg, 1, 0);
+		ASSERT_EQ(0, capn_setp(root, 0, st));
+		unsigned char before[16];
+		memcpy(before, st.seg->data, sizeof before);
+		EXPECT_EQ(r.fits ? 0 : -1, capn_dyn_set_bits(st, &f, ~(uint64_t) 0))
+		    << int(r.kind) << " " << r.offset;
+		EXPECT_EQ(0, memcmp(before, st.seg->data, 8)) << "root pointer changed";
+		EXPECT_EQ(r.fits ? 0 : 1, capn_dyn_get_bits(st, &f) == 0)
+		    << int(r.kind) << " " << r.offset;
+		if (!r.fits) {
+			EXPECT_EQ(0, memcmp(before + 8, st.seg->data + 8, 8));
+		}
+	}
+}

@@ -154,6 +154,7 @@ EXTRA_DIST += \
 	tests/overlap-layouts.h \
 	tests/null-ptr-write-test.c \
 	tests/packed-header-write-test.c \
+	tests/write-mem-odd-test.c \
 	.github/workflows/ci.yml \
 	interop/frame_wrap_test.c \
 	tests/gate-r5-test.cpp \
@@ -174,6 +175,7 @@ EXTRA_DIST += \
 	tests/uses-nested.capnp \
 	interop/frame_le.h \
 	tests/frame-le-test.c \
+	tests/frame-read-test.c \
 	interop/mirror.capnp \
 	interop/reflect_client.c++ \
 	interop/reflect_server.c \
@@ -205,6 +207,9 @@ EXTRA_DIST += \
 	tests/cpp14-partial.cc \
 	tests/cpp14-partial.out \
 	tests/cpp14-partial-check.sh \
+	tests/cgr-validate.capnp \
+	tests/cgr-mutate.cc \
+	tests/cgr-validate-check.sh \
 	scripts/check-stream-schema.sh \
 	scripts/check-rpc-listen-wait.sh \
 	scripts/check-const-name.sh \
@@ -296,6 +301,8 @@ EXTRA_DIST += \
 	fuzz/dyn_text.c \
 	fuzz/in/cap-index-frame.bin \
 	fuzz/in/dyn-cap-16.bin \
+	fuzz/in/huge-segment-table.bin \
+	fuzz/in/many-segments.bin \
 	scripts/fuzz-smoke.sh \
 	interop/rpc_server.c \
 	interop/rpc_peer_client.c++

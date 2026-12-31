@@ -1,10 +1,10 @@
-/* Prints canonical bytes from Cap'n Proto 1.4.0 JsonCodec.
+/* Prints canonical bytes from Cap'n Proto 1.6.1 JsonCodec. 1.4.0 prints the same bytes.
  *
  *   capnp compile -oc++:. -I"$PREFIX/include" json-140-oracle.capnp
  *   c++ -std=c++14 -I. -I"$PREFIX/include" json-140-oracle.cpp \
  *       json-140-oracle.capnp.c++ -L"$PREFIX/lib" -lcapnp-json -lcapnp -lkj -pthread
  *
- * Call handleByAnnotation before decode. Without it, 1.4.0 ignores
+ * Call handleByAnnotation before decode. Without it, 1.6.1 ignores
  * $Json.name, $Json.flatten, and $Json.discriminator.
  */
 #include "json-140-oracle.capnp.h"

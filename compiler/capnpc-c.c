@@ -1009,6 +1009,101 @@ static void decode_field(struct field *fields, Field_list l, int i) {
 	memcpy(&fields[f.f.codeOrder], &f, sizeof(f));
 }
 
+static void schema_fail(const struct Node *n, const char *what) {
+	fprintf(stderr, "%s: %s\n", n->displayName.str ? n->displayName.str : "?", what);
+	exit(2);
+}
+
+/* The checks the Cap'n Proto C++ 1.6.1 SchemaLoader makes on a struct
+ * node: slot and discriminant offsets in 64 bits, and each group field
+ * naming a group whose scope is this struct. */
+static void validate_struct(struct node *n) {
+	struct Node *nd = &n->n;
+	uint64_t data_bits = (uint64_t) nd->_struct.dataWordCount * 64u;
+	uint64_t ptrs = nd->_struct.pointerCount;
+	int nfields = capn_len(nd->_struct.fields);
+	unsigned ndisc = nd->_struct.discriminantCount, nplain = 0;
+	unsigned char *seen = NULL;
+	int j;
+
+	if (ndisc > 0) {
+		if (ndisc == 1)
+			schema_fail(nd, "union must have at least two members");
+		if (ndisc > (unsigned) nfields)
+			schema_fail(nd, "struct can't have more union fields than total fields");
+		if (((uint64_t) nd->_struct.discriminantOffset + 1u) * 16u > data_bits)
+			schema_fail(nd, "union discriminant is out-of-bounds");
+		seen = calloc(ndisc, 1);
+		if (!seen)
+			schema_fail(nd, "out of memory");
+	}
+	for (j = 0; j < nfields; j++) {
+		struct Field f;
+		get_Field(&f, nd->_struct.fields, j);
+		if (f.discriminantValue != 0xFFFF) {
+			if (f.discriminantValue >= ndisc || seen[f.discriminantValue])
+				schema_fail(nd, "invalid discriminantValue");
+			seen[f.discriminantValue] = 1;
+		} else if (++nplain > (unsigned) nfields - ndisc) {
+			schema_fail(nd, "discriminantCount did not match fields");
+		}
+		if (f.which == Field_slot) {
+			struct Type t;
+			uint64_t bits = 0, is_ptr = 0, off = f.slot.offset;
+			read_Type(&t, f.slot.type);
+			switch (t.which) {
+			case Type__void: break;
+			case Type__bool: bits = 1; break;
+			case Type_int8: case Type_uint8: bits = 8; break;
+			case Type_int16: case Type_uint16: case Type__enum: bits = 16; break;
+			case Type_int32: case Type_uint32: case Type_float32: bits = 32; break;
+			case Type_int64: case Type_uint64: case Type_float64: bits = 64; break;
+			default: is_ptr = 1; break;
+			}
+			if (bits * (off + 1u) > data_bits || is_ptr * (off + 1u) > ptrs)
+				schema_fail(nd, "field offset out-of-bounds");
+		} else if (f.which == Field_group) {
+			const struct node *g = find_node(f.group.typeId);
+			if (g == n || g->n.which != Node__struct || !g->n._struct.isGroup ||
+			    g->n.scopeId != nd->id)
+				schema_fail(nd, "group field's type is not a group scoped to this struct");
+		}
+	}
+	if (nd->_struct.isGroup) {
+		const struct node *sc = nd->scopeId ? find_node_mayfail(nd->scopeId) : NULL;
+		if (!sc || sc->n.which != Node__struct)
+			schema_fail(nd, "group node's scope must be a struct");
+	}
+	free(seen);
+}
+
+/* A group shares its scope's storage, so each scope grows to hold its
+ * groups, up to the top-level struct. Sizes only grow and are bounded,
+ * so the loop ends even on a scope cycle. */
+static void grow_group_scopes(struct node *structs) {
+	struct node *n;
+	int grew;
+
+	do {
+		grew = 0;
+		for (n = structs; n != NULL; n = n->next) {
+			struct node *sc;
+
+			if (!n->n._struct.isGroup)
+				continue;
+			sc = find_node(n->n.scopeId);
+			if (sc->n._struct.dataWordCount < n->n._struct.dataWordCount) {
+				sc->n._struct.dataWordCount = n->n._struct.dataWordCount;
+				grew = 1;
+			}
+			if (sc->n._struct.pointerCount < n->n._struct.pointerCount) {
+				sc->n._struct.pointerCount = n->n._struct.pointerCount;
+				grew = 1;
+			}
+		}
+	} while (grew);
+}
+
 static const char *xor_member(struct field *f) {
 	static struct str buf = STR_INIT;
 
@@ -1748,7 +1843,17 @@ static void define_group(struct strings *s, struct node *n, const char *group_na
 	int empty = 1;
 
 	for (f = n->fields; f < n->fields + flen; f++) {
-		decode_value(&f->v, f->f.slot.type, f->f.slot.defaultValue, NULL);
+		/* group.typeId shares storage with slot.type: on ILP32 its
+		 * high half overwrites the capn_ptr. A group field is Void here. */
+		if (f->f.which != Field_slot) {
+			Type_ptr no_type;
+			Value_ptr no_value;
+			memset(&no_type, 0, sizeof no_type);
+			memset(&no_value, 0, sizeof no_value);
+			decode_value(&f->v, no_type, no_value, NULL);
+		} else {
+			decode_value(&f->v, f->f.slot.type, f->f.slot.defaultValue, NULL);
+		}
 		if (f->v.t.which != Type__void)
 			empty = 0;
 	}
@@ -2750,6 +2855,9 @@ int main() {
 			decode_field(n->fields, n->n._struct.fields, j);
 		}
 	}
+	for (n = all_structs; n != NULL; n = n->next)
+		validate_struct(n);
+	grow_group_scopes(all_structs);
 
 	for (n = all_files; n != NULL; n = n->next) {
 		struct str b = STR_INIT;

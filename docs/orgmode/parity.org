@@ -1,4 +1,4 @@
-#+title: Cap'n Proto 1.4.0 parity
+#+title: Cap'n Proto 1.6.1 parity
 #+options: toc:2 num:nil
 
 The tables cover the language, the wire format, RPC, and text and JSON.
@@ -6,11 +6,13 @@ Each status was checked against this tree.
 =supported= means a test in this repository exercises the behavior.
 =partial= means the test covers the subset named in the How column.
 =missing= means this tree has no implementation and no test.
+=exception= means this tree differs from C++ 1.6.1 there on purpose. The How column names both outcomes and the reason.
 
-The reader tests and the canonical tests name Cap'n Proto C++ 1.4.0
-in their sources. The text tests and the JSON tests do too. =tests/capnp-cli-interop-test.cpp= compares bytes with
+The C++ oracles in =tests/= run against Cap'n Proto C++ 1.6.1.
+Comments in older reader, canonical, text, and JSON tests name 1.4.0 measurements.
+1.6.1 gives the same results for them, except where a row names both releases. =tests/capnp-cli-interop-test.cpp= compares bytes with
 the =capnp= binary Meson found at configure time. The CI workflow
-installs Cap'n Proto 1.4.0 with =scripts/install-capnp-140.sh=.
+installs Cap'n Proto 1.6.1 with =scripts/install-capnp.sh=.
 
 * Language
 
@@ -30,48 +32,60 @@ See https://capnproto.org/language.html.
 | Imports and =using= aliases | supported | =tests/brand-import.sh= compiles a using-import of =a.capnp= and links the brands in one program | tests/brand-import.sh |
 | Nested types | supported | =Person.PhoneNumber= becomes =Person_PhoneNumber= | tests/example-test.cpp |
 | Field defaults | supported | =read_= and =get_= substitute a null pointer with the schema default. =Foo_has_<field>= stays 0 when the wire pointer is null. =tests/fieldgetset-test.cpp= checks =has_= | tests/read-defaults-test.cpp |
-| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all 3 as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON omits a set value. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
+| AnyPointer, AnyStruct, AnyList | partial | the compiler stores all 3 as =capn_ptr=. Reflection uses one kind, =CAPN_DYN_ANYPOINTER=, and JSON returns no document for a set value, as Cap'n Proto C++ 1.6.1 fails. No test round-trips =AnyStruct= or =AnyList= | tests/json-ann-test.cpp |
 | Schema evolution, wider structs, list upgrade | partial | a pointer list of element size 6 is read as =List(Struct)=. The upgraded element's extra data field reads as 0. A newer struct with a larger data section and an older generated reader has no separate test | tests/list-c6-upgrade-test.cpp |
 | =$C.fieldgetset=, =$C.reflect=, =$C.rpcstubs=, =$C.codecgen= | supported | declared in =compiler/c.capnp=. =tests/fieldgetset-test.cpp=, =tests/reflect-test.cpp=, =tests/rpcstubs-test.cpp=, and =tests/codec-roundtrip-test.cpp= each exercise one | tests/fieldgetset-test.cpp |
 | Official =$Json= annotations | supported | ids from =/capnp/compat/json.capnp= | tests/json-ann-test.cpp |
 
+Float constants keep their bit patterns in the generated C header.
+Cap'n Proto C++ 1.6.1 =capnpc-c++= writes =-0.0= as =-0=, which C++ reads as =+0.0=.
+It writes =nan=, =inf.0f= and =-inf= as bare names, and g++ rejects that header.
+Both are =capnpc-c++= bugs, so =capnpc-c= keeps the bits and differs from that header on purpose.
+
 * Wire
 
 See https://capnproto.org/encoding.html.
-C++ 1.4.0 wire words in this table are the stdout of =tests/cpp14-oracle.cc=, saved as =tests/cpp14-oracle.out=.
+C++ 1.6.1 wire words in this table are the stdout of =tests/cpp14-oracle.cc=, saved as =tests/cpp14-oracle.out=.
+C++ 1.4.0 writes the same words.
+1 =cpp14-oracle.out= row differs between the 2 releases.
+1.6.1 refuses a group field whose type is a group of another struct when it loads the schema, where 1.4.0 loaded it.
 Meson test =cpp14-oracle= runs =tests/cpp14-oracle-check.sh= and compares that file.
 Another capnp version exits 77. A missing pkg-config exits 77.
 
 | Feature | Status | How | Test |
 |---------+--------+-----+------|
-| Segment table and multi-segment messages | supported | the stream header is a little-endian segment count minus one, then each segment size in words. =capn_init_fd= rejects a count of 512 or more. =capn_init_mem= accepts a larger count when the table fits in the buffer | tests/capn-stream-test.cpp |
+| Segment table and multi-segment messages | supported | the stream header is a little-endian segment count minus one, then each segment size in words. =capn_init_fd=, =capn_init_fp= and packed =capn_init_mem= read 511 segments and refuse 512 or more, as C++ 1.6.1 =InputStreamMessageReader= and =PackedMessageReader= do. Unpacked =capn_init_mem= is the counterpart of =FlatArrayMessageReader=, which has no segment cap, and accepts a larger count when the table fits in the buffer. The byte count of that table is taken in =size_t=, so a table of 2^30 or more segments is read whole instead of as 4 bytes. The fuzz smoke replays a 16-byte frame that claims 4294967295 words and one that claims 65536 segments, and both are refused | tests/capn-stream-test.cpp (=Stream.FlatBufferHasNoSegmentLimit=, =Stream.StreamAndPackedReadersStopAt511Segments=), tests/capn-test.cpp (=Stream.SegmentTableReadSizeIsCountedInSizeT=), fuzz/in/huge-segment-table.bin, fuzz/in/many-segments.bin |
 | Struct pointer, including empty struct =B = -1= | supported | =capn_setp= stores a struct from =capn_new_struct(seg, 0, 0)= as =0xFFFFFFFC=. =tests/capn-test.cpp= =EmptyStructEncodesAsOffsetMinusOne= checks that word after the store | tests/capn-test.cpp |
 | List element sizes 0 through 7 | supported | size 0 is a void list. Sizes 1 through 5 are the bit, byte, 16-bit, 32-bit, and 64-bit helpers. Size 6 is a pointer list. Size 7 is a composite list, including an empty =List(Struct)= | tests/capn-test.cpp |
 | Far pointers | supported | =capn_init_malloc= allocates a segment of at least 4096 bytes and another segment when the next object is larger than the free space. =examples/doc/multiseg.c= stores an 8000-byte list and Meson runs it as =doc-multiseg=. =tests/capn-test.cpp= reads a message of 6 segments. =tests/wire-parity-test.cpp= reads a far landing | tests/capn-test.cpp |
 | Double-far pointers | supported | =capn_resolve= follows a far landing pad, including a tag whose offset is nonzero. A double-far into a segment with no words makes =capn_validate= return -1 and leaves =capn_ok= at 1 until a later hop | tests/wire-parity-test.cpp |
 | Capability pointers | supported | =CAPN_INTERFACE= carries a table index and no body | tests/interface-field-test.cpp |
-| Packed encoding | supported | =capn_write_mem= with a nonzero packed flag matches =capnp convert binary:packed= for the same unpacked bytes | tests/capnp-cli-interop-test.cpp |
+| Far pointer to a capability | supported | =capn_resolve_interface= turns a capability reached through a far or double-far pointer into =CAPN_NULL= and sets =decode_err=. C++ 1.6.1 =getI()= throws "Schema mismatch" for both. =capn_setp= copies it as the capability pointer =0x0000000000000003=, the word C++ 1.6.1 =setRoot= writes | tests/wire-parity-test.cpp |
+| =List(Bool)= from a wider list | supported | =capn_get1= reads bit i of the body of a 1-byte to 8-byte list. C++ 1.6.1 reads a List(UInt8) of 10 elements that starts =a5 3c= as =1010010100= and List(UInt64) ={1, 0, 1}= as =100=. =capn_resolve_list= refuses a void, pointer or composite list there, as C++ 1.6.1 does | tests/wire-parity-test.cpp |
+| Packed encoding | supported | =capn_write_mem= with a nonzero packed flag matches =capnp convert binary:packed= for the same unpacked bytes. Writes at offsets 1 to 7 of a buffer give the same bytes as offset 0 | tests/capnp-cli-interop-test.cpp, tests/write-mem-odd-test.c |
 | Canonical form | supported | single segment, no far pointers, trailing zero words removed; a capability is refused | tests/capnp-cli-interop-test.cpp |
-| Flat encoding | partial | =capn_write_flat= and =capn_write_flat_packed= write one segment with no table. =tests/wire-parity-test.cpp= compares those bytes with =capnp convert binary:flat= and =binary:flat-packed=. =capn_init_mem= reads a framed stream, so those bytes have no reader in this library | tests/wire-parity-test.cpp |
+| Flat encoding | supported | =capn_write_flat= and =capn_write_flat_packed= write one segment with no table. =capn_init_flat= and =capn_init_flat_packed= read those bytes into an owned segment. =tests/wire-parity-test.cpp= compares the written bytes with =capnp convert binary:flat= and =binary:flat-packed=. It reads 20 flat and flat-packed inputs and compares the copied root with =capnp convert flat:binary= and =flat-packed:binary= from C++ 1.6.1. That tool drops 1 to 7 trailing bytes, and so does this reader. Every truncated packed input fails in both. A segment past 64 MiB returns -1 here, where the tool lifts its limits. A reader that borrows the caller's buffer is not part of this tree | tests/wire-parity-test.cpp |
 | Traversal budget and nesting limit | supported | =traversal_limit= 0 means 64 MiB. =nesting_limit= 0 means 64. =tests/bounds-test.cpp= rejects a chain of 65, accepts a chain of 64, and rejects a void list of 100000000 elements under the default budget. =capn_ok= is 0 after a failed hop. =capn_validate= returns -1 on the deep chain | tests/bounds-test.cpp |
+| Deep copy of an object from another message | supported | =capn_setp= copies each pointer again, as C++ 1.6.1 =copyPointer= does. It reads the source with that reader's nesting limit and charges its traversal budget. A cycle through a struct, a pointer list, a composite list, a far pointer or a double far returns -1, where C++ 1.6.1 throws "Message is too deeply-nested or contains cycles". The destination slot keeps the levels copied before the refusal, as C++ 1.6.1 keeps them. A chain of composite lists whose elements have data and pointers copies 63 levels and returns -1 at 64, as in C++ 1.6.1. Two pointers to one object give 2 copies, and so do overlapping objects. A chain of 22 structs whose 2 pointers both name the next struct reads 8388608 words, the whole default budget, and copies 4194303 objects. A chain of 23 returns -1 with =capn_ok= at 0, where C++ 1.6.1 exceeds its traversal limit. A source in a standalone segment has no session, so each copy charges it against a 64 MiB default and the chain of 23 returns -1 there too. A struct copied into a composite list element gets the same nesting limit as a copy into a struct slot | tests/wire-parity-test.cpp |
 | Little-endian wire on a big-endian host | supported | The CI job qemu s390x runs =meson test -C build-s390x=. =cross/s390x.ini= sets endian to big and wraps the suite with =qemu-s390x=. RPC frame counts use =frame_le32= in =interop/frame_le.h=. =tests/frame-le-test.c= checks that helper and that the RPC clients call it. Message words use =capn_flip16=, =capn_flip32=, and =capn_flip64=, which swap on that host | tests/frame-le-test.c |
 | Schema-order byte match with =capnp encode= | supported | allocate pointer fields in schema order | tests/capnp-cli-interop-test.cpp |
-| Struct section sizes | supported | each section may be 65535 words. A struct of 40000 data words and 30000 pointer words is allocated. C++ 1.4.0 =initAsAnyStruct(40000, 30000)= accepts that size | tests/setp-extent-test.c |
-| One-word struct at offset 0 set to itself | supported | nothing follows the struct. The little-endian slot word is =0x0000000100000004=. C++ 1.4.0 =initAsAnyStruct(1, 0)= writes =0x0000000100000000=. =set(asReader())= writes =0x0000000100000004= | tests/setp-extent-test.c |
-| Two-word struct at offset 0 set to itself | supported | nothing follows the struct. The little-endian slot word is =0x0000000200000008=. C++ 1.4.0 =initAsAnyStruct(2, 0)= writes =0x0000000200000000=. =set(asReader())= writes =0x0000000200000008= | tests/setp-extent-test.c |
-| One-word struct followed by an 8-byte sibling | supported | the slot word is =0x0000000100000008=. The sibling byte stays =0x22=. C++ 1.4.0 =initAsAnyStruct(1, 0)= writes =0x0000000100000000=. =set(asReader())= writes =0x0000000100000008= | tests/setp-extent-test.c |
-| Two-word struct followed by a one-word sibling | supported | the slot word is =0x000000020000000c=. C++ 1.4.0 =initAsAnyStruct(2, 0)= writes =0x0000000200000000=. =set(asReader())= writes =0x000000020000000c= | tests/setp-extent-test.c |
-| Pointer 0 of a 0-data 2-pointer struct set to itself | supported | pointer 1 is a one-word struct. The slot word is =0x000000010000000c=. The pointer-1 byte stays =0x22=. C++ 1.4.0 =initAsAnyStruct(1, 0)= then =initOne()= leaves =0x0000000100000004=. =set(asReader())= writes =0x000000010000000c= | tests/setp-extent-test.c |
-| Struct with a gap struct in front set to itself | supported | an 8-byte struct yields =0x0000000100000008=. A 16-byte struct yields =0x000000020000000c=. C++ 1.4.0 =adoptOne= leaves =0x0000000100000004= and =0x0000000200000004=. C++ 1.4.0 =Msg.setOne= writes =0x0000000100000008= for the 8-byte layout and =0x000000020000000c= for the 16-byte layout. The gap byte stays =0x11=. The old body byte is 0 | tests/setp-extent-test.c |
-| Same-segment far pointer, claim past the segment | supported | a 32-byte segment returns -1 and the bytes stay. C++ 1.4.0 faults with signal 11 when the bytes past that segment are unmapped. When those bytes are mapped, C++ 1.4.0 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment. A 100-word far claim in an 816-byte segment clears offsets 0 through 815. Offset 816 stays the fill byte. | tests/setp-extent-test.c |
-| Same-segment far pointer, struct fits | supported | the far word and the landing pad are cleared. The body becomes 0. The following byte stays =0x22=. C++ 1.4.0 =clear= zeros that body | tests/setp-extent-test.c |
-| Empty struct set to itself | supported | the slot stays =0xfffffffc=. A sibling leaves that slot =0xfffffffc=. C++ 1.4.0 =initAsAnyStruct(0, 0)= writes =0xfffffffc= | tests/setp-extent-test.c |
-| Far struct, root segment has room | supported | the pointer becomes the near word =0x0000000100000000=. The old body byte is 0. C++ 1.4.0 =set(asReader())= writes that near pointer | tests/setp-extent-test.c |
-| Far struct, root segment full | supported | a 501-word root segment with a 4000-byte filler leaves =0x0000000100000012=. C++ 1.4.0 =initAsAnyStruct(1, 0)= writes =0x0000000100000002=. =set(asReader())= writes =0x0000000100000012=. A 1-word first segment writes =0x0000000200000002=. The self-set of that struct writes =0x0000000200000012=. The old body byte is 0 | tests/setp-extent-test.c |
-| Composite list element set to itself | supported | the element bytes stay. C++ 1.4.0 =setWithCaveats= keeps those bytes | tests/setp-extent-test.c |
-| Text list element set to itself | supported | a text element =hi= keeps length 2. Both bytes are 0. C++ 1.4.0 =set= leaves that text length 2 | tests/setp-extent-test.c |
-| Data list element set to itself | supported | a data byte =0x5a= becomes 0. C++ 1.4.0 =set= leaves that data byte 0 | tests/setp-extent-test.c |
-| Pointer-list element set to itself | supported | a struct byte =0x11= becomes 0. C++ 1.4.0 =set= leaves that struct byte 0 | tests/setp-extent-test.c |
+| Struct section sizes | supported | each section may be 65535 words. A struct of 40000 data words and 30000 pointer words is allocated. C++ 1.6.1 =initAsAnyStruct(40000, 30000)= accepts that size | tests/setp-extent-test.c |
+| One-word struct at offset 0 set to itself | supported | nothing follows the struct. The little-endian slot word is =0x0000000100000004=. C++ 1.6.1 =initAsAnyStruct(1, 0)= writes =0x0000000100000000=. =set(asReader())= writes =0x0000000100000004= | tests/setp-extent-test.c |
+| Two-word struct at offset 0 set to itself | supported | nothing follows the struct. The little-endian slot word is =0x0000000200000008=. C++ 1.6.1 =initAsAnyStruct(2, 0)= writes =0x0000000200000000=. =set(asReader())= writes =0x0000000200000008= | tests/setp-extent-test.c |
+| One-word struct followed by an 8-byte sibling | supported | the slot word is =0x0000000100000008=. The sibling byte stays =0x22=. C++ 1.6.1 =initAsAnyStruct(1, 0)= writes =0x0000000100000000=. =set(asReader())= writes =0x0000000100000008= | tests/setp-extent-test.c |
+| Two-word struct followed by a one-word sibling | supported | the slot word is =0x000000020000000c=. C++ 1.6.1 =initAsAnyStruct(2, 0)= writes =0x0000000200000000=. =set(asReader())= writes =0x000000020000000c= | tests/setp-extent-test.c |
+| Pointer 0 of a 0-data 2-pointer struct set to itself | supported | pointer 1 is a one-word struct. The slot word is =0x000000010000000c=. The pointer-1 byte stays =0x22=. C++ 1.6.1 =initAsAnyStruct(1, 0)= then =initOne()= leaves =0x0000000100000004=. =set(asReader())= writes =0x000000010000000c= | tests/setp-extent-test.c |
+| Struct with a gap struct in front set to itself | supported | an 8-byte struct yields =0x0000000100000008=. A 16-byte struct yields =0x000000020000000c=. C++ 1.6.1 =adoptOne= leaves =0x0000000100000004= and =0x0000000200000004=. C++ 1.6.1 =Msg.setOne= writes =0x0000000100000008= for the 8-byte layout and =0x000000020000000c= for the 16-byte layout. The gap byte stays =0x11=. The old body byte is 0 | tests/setp-extent-test.c |
+| Deep copy from a builder | exception | =capn_setp= gives a builder source the 64-level default nesting limit, so a chain of 65 structs returns -1. C++ 1.6.1 reads a builder with no nesting limit, copies that chain, and overflows its stack on a builder cycle | tests/wire-parity-test.cpp (=WireParity.CompositeElementCopyKeepsTheNestingLimit=) |
+| Same-segment far pointer, claim past the segment | exception | a claim that runs 1 word or more past the segment returns -1 and the bytes stay. C++ 1.6.1 faults with signal 11 when the bytes past that segment are unmapped. When those bytes are mapped, C++ 1.6.1 clears offsets 0 through 815 of a 100-word claim in a 32-byte segment. A 3-word claim in that segment writes 1 word past the end. That write is outside the segment, so this tree keeps its bounds check. A claim that ends at the segment end is cleared, as C++ 1.6.1 clears it: a 2-word claim in a 32-byte segment zeros offsets 0 through 31. A 100-word far claim in an 816-byte segment clears offsets 0 through 815. Offset 816 stays the fill byte. | tests/setp-extent-test.c |
+| Same-segment far pointer, struct fits | supported | the far word and the landing pad are cleared. The body becomes 0. The following byte stays =0x22=. C++ 1.6.1 =clear= zeros that body | tests/setp-extent-test.c |
+| Empty struct set to itself | supported | the slot stays =0xfffffffc=. A sibling leaves that slot =0xfffffffc=. C++ 1.6.1 =initAsAnyStruct(0, 0)= writes =0xfffffffc= | tests/setp-extent-test.c |
+| Far struct, root segment has room | supported | the pointer becomes the near word =0x0000000100000000=. The old body byte is 0. C++ 1.6.1 =set(asReader())= writes that near pointer | tests/setp-extent-test.c |
+| Far struct, root segment full | supported | a 501-word root segment with a 4000-byte filler leaves =0x0000000100000012=. C++ 1.6.1 =initAsAnyStruct(1, 0)= writes =0x0000000100000002=. =set(asReader())= writes =0x0000000100000012=. A 1-word first segment writes =0x0000000200000002=. The self-set of that struct writes =0x0000000200000012=. The old body byte is 0 | tests/setp-extent-test.c |
+| Composite list element set to itself | supported | the element bytes stay. C++ 1.6.1 =setWithCaveats= keeps those bytes | tests/setp-extent-test.c |
+| Text list element set to itself | supported | a text element =hi= keeps length 2. Both bytes are 0. C++ 1.6.1 =set= leaves that text length 2 | tests/setp-extent-test.c |
+| Data list element set to itself | supported | a data byte =0x5a= becomes 0. C++ 1.6.1 =set= leaves that data byte 0 | tests/setp-extent-test.c |
+| Pointer-list element set to itself | supported | a struct byte =0x11= becomes 0. C++ 1.6.1 =set= leaves that struct byte 0 | tests/setp-extent-test.c |
 
 * RPC
 
@@ -82,12 +96,12 @@ See https://capnproto.org/rpc.html.
 | Level 1 bootstrap, call, return, finish, release | supported | in-process frames and a blocking fd transport | tests/rpc-client-test.cpp |
 | Promise pipelining | supported | a path of 9 steps is sent. =PipelineLongerThanEightOps= expects that length | tests/rpc-client-test.cpp |
 | Incoming =Resolve= | supported | =handle_resolve= applies the message. A promise with calls to a local capability sends =Disembargo= | tests/rpc-client-test.cpp |
-| Outgoing promises | supported | =capn_rpc_resolve= and =capn_rpc_resolve_import=. =capn_rpc_resolve_exception= too | tests/rpc-client-test.cpp |
+| Outgoing promises | supported | =capn_rpc_resolve= and =capn_rpc_resolve_import=. =capn_rpc_resolve_exception= and =capn_rpc_resolve_exception_type= too. Relayed and rejected exceptions keep types 0 to 3. Other types send 0, as in 1.6.1 | tests/rpc-client-test.cpp |
 | Level 2 persistence | partial | =Persistent.save= is ordinary dispatch; the application stores SturdyRefs | tests/rpc-client-test.cpp |
 | Level 3 three-party handoff | partial | Provide and Accept are framed. Embargo and =thirdPartyHosted= vines are framed. The application dials the third vat | tests/rpc-handoff-test.cpp |
 | Level 4 Join | supported | reference equality across vats. =tests/rpc-join-test.cpp= checks a joined pair, an unresolvable part, and an embargoed accept. This tree answers =Join= | tests/rpc-join-test.cpp |
 | Streaming methods | supported | =capn_rpc_stream_send= honors the flow-control window | tests/rpc-client-test.cpp |
-| Abort and exceptions | supported | =capn_rpc_send_abort= fails outstanding questions | tests/rpc-client-test.cpp |
+| Abort and exceptions | supported | =capn_rpc_send_abort= fails outstanding questions. A received Abort gets 1 Abort back, as in 1.6.1 | tests/rpc-client-test.cpp |
 | Live C++ peer | supported | the meson target =rpc_interop_cpp= talks to =EzRpcServer= | interop/run_rpc_interop.sh |
 
 * Text and JSON
@@ -95,20 +109,37 @@ See https://capnproto.org/rpc.html.
 =capn_dyn_to_text= follows =capnp decode --short=.
 =capn_dyn_to_json= follows =capnp convert binary:json=.
 A =Node= chain stores =n= as =Node= and =v= as =Int32=, written =(n = (v = 1))=.
-=capn_dyn_from_text= accepts a chain of 63 links and rejects a chain of 64 links.
-Cap'n Proto C++ 1.4.0 accepts a chain of 70 links.
-Cap'n Proto C++ 1.6.1 rejects a chain of 63 links.
-The 63-link text message matches the Cap'n Proto C++ 1.4.0 bytes.
+=capn_dyn_from_text= accepts a chain of 62 links and rejects a chain of 63 links, as Cap'n Proto C++ 1.6.1 does.
+Cap'n Proto C++ 1.6.1 counts a bracket one level and each token inside it one more, and refuses past 64.
+So 64 brackets parse only when the innermost is empty.
+Cap'n Proto C++ 1.4.0 has no such limit and accepts a chain of 70 links.
+=capn_dyn_to_text_pretty= indents a deep value by 2 spaces per level past column 80, as Cap'n Proto C++ 1.6.1 does.
+=capn_dyn_from_text= rejects =0x""=, =0x" "= and =0X"AB"= as the Cap'n Proto C++ 1.6.1 lexer does.
+=capn_dyn_from_json= stores empty data for =null=, a bool or a number in a =$Json.base64= or =$Json.hex= field, as a Cap'n Proto C++ 1.6.1 release build does.
+=capn_dyn_from_json= rejects a second known discriminator for one union, as Cap'n Proto C++ 1.6.1 does.
+=capn_dyn_from_json= reads a quoted integer with =strtoll= or =strtoull=, so =" 5"= and ="+5"= are 5 as in Cap'n Proto C++ 1.6.1.
+=capn_dyn_from_json= keeps a raw control byte in a string, as Cap'n Proto C++ 1.6.1 does.
+=capn_dyn_from_json= stops at the first zero byte, as Cap'n Proto C++ 1.6.1 does.
+=capn_dyn_to_json= and =capn_dyn_to_text= may run on several threads over one reader, as a Cap'n Proto C++ message reader may.
 =capn_dyn_from_json= accepts a chain of 63 links and rejects a chain of 64 links.
 Cap'n Proto C++ 1.4.0 and Cap'n Proto C++ 1.6.1 accept that JSON chain of 63 links and reject a chain of 64 links.
 A text chain of 62 links matches the bytes from both of those releases.
 Interface and =AnyPointer= values stay opaque.
+Text prints a set =AnyPointer= field as =<opaque pointer>= without reading the target, as Cap'n Proto C++ 1.6.1 does.
+JSON returns no document for a set =AnyPointer= or capability field, where Cap'n Proto C++ 1.6.1 JsonCodec fails.
+A union tag with no member, such as 0xffff, prints no union member in text or JSON.
+A JSON string for a float follows =kj::StringPtr::parseAs<double>=: =" 1.5"=, ="1e3"= and ="0x1p3"= are numbers, ="1.5 "= and =""= fail.
+A JSON string for a float also takes the process locale's radix, so ="0,75"= is 0.75 under de_DE, as in Cap'n Proto C++ 1.6.1.
+Other numbers read and print with a =.= radix under any locale.
+A text integer literal wraps modulo 2^64 and is then range-checked, as the Cap'n Proto C++ 1.6.1 lexer reads it.
 
 | Feature | Status | How | Test |
 |---------+--------+-----+------|
 | Schema text, one line and pretty | supported | =capn_dyn_from_text= and the 2 printers | tests/text-parse-parity-test.cpp |
 | JSON codec and =$Json= annotations | supported | names, flatten, discriminators, base64, hex | tests/json-parity-test.cpp |
 | Empty =$Json= names and repeated JSON keys | supported | an empty name is the empty key; repeated keys fail encode and decode | tests/json-ann-test.cpp |
+| Printers on a malformed message | exception | the 2 text printers return the document without each pointer that fails to read and set =decode_err=. =capn_dyn_to_json= does the same after a traversal or nesting stop and a pointer of the wrong kind, and returns null for a pointer outside the message, a broken composite list tag and a cycle. C++ 1.6.1 =TextCodec= and =JsonCodec= throw on each. C has no exceptions, so the caller tests =decode_err= | tests/json-parity-test.cpp (=JsonParity.MalformedPointerContract=) |
+| Float32 signaling NaN through =capn_dyn_set_bits= | exception | =capn_dyn_set_bits= stores the bits it is given, so =0x7f800001= and =0x7fbfffff= stay signaling. C++ 1.6.1 =DynamicStruct::Builder::set= passes a Float32 through =double=, which stores =0x7fc00001= and =0x7fffffff=. The generated setters keep the bits in both | tests/json-parity-test.cpp (=JsonParity.SetBitsKeepsFloat32SignalingNan=) |
 
 * Untrusted input
 
@@ -140,3 +171,15 @@ empty segment.
 You check the return value.
 =tests/bounds-test.cpp= covers the walk.
 The trust model is =SECURITY.md=.
+
+=capnpc-c= checks each struct node of the request the way the Cap'n Proto C++ 1.6.1 =SchemaLoader= does for =capnpc-c++=.
+A slot or union discriminant that ends past its section is refused, with the bound computed in 64 bits.
+A group field must name a group whose =scopeId= is the struct holding the field.
+A group node's =scopeId= must be nonzero and must name a struct.
+A union needs at least 2 members, and its =discriminantCount= must equal the number of fields with a discriminant value.
+Each discriminant value must be below that count and appear once.
+The plugin prints the node name and the reason and exits with status 2.
+A group larger than its scope grows the scope, and every scope above it, to the group's size, as 1.6.1 does.
+=tests/cgr-validate-check.sh= changes a request in 16 ways that =capnpc-c++= 1.6.1 refuses.
+1.4.0 accepts 10 of them.
+A 17th change gives a group 9 data words, and both 1.6.1 and =capnpc-c= then size its struct at 9 words.

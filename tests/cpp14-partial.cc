@@ -1,6 +1,6 @@
-/* What Cap'n Proto C++ 1.4.0 leaves when AnyPointer::clear throws.
+/* What Cap'n Proto C++ 1.6.1 leaves when AnyPointer::clear throws.
  * Meson test cpp14-partial runs tests/cpp14-partial-check.sh.
- * That script compiles this file when pkg-config reports capnp 1.4.0
+ * That script compiles this file when pkg-config reports capnp 1.6.1
  * and compares stdout with tests/cpp14-partial.out.
  * Another capnp version exits 77. A missing pkg-config exits 77.
  * Each row prints the return, then every word that changed.

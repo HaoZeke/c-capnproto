@@ -104,22 +104,21 @@ extern "C" {
  * create is used to create or lookup an alternate segment that has at least
  * sz available (ie returned seg->len + sz <= seg->cap)
  *
- * create_local is used to create a segment for the copy tree and should be
- * allocated in the local memory space.
+ * create_local is no longer called. A deep copy keeps no copy tree.
  *
  * Allocated segments must be zero initialized.
  *
  * create and lookup can be NULL if you don't need multiple segments and don't
  * want to support copying
  *
- * seglist and copylist are linked lists which can be used to free up segments
- * on cleanup, but should not be modified by the user.
+ * seglist is a linked list which can be used to free up segments on cleanup,
+ * but should not be modified by the user. copy and copylist stay empty.
  *
- * lookup, create, create_local, and user can be set by the user. Other values
- * should be zero initialized.
+ * lookup, create, and user can be set by the user. create_local is unused
+ * and stays for layout. Other values should be zero initialized.
  */
 
-/* Identity of an object a duplicating copy is still walking. */
+/* Unused. Kept so struct capn keeps its layout. */
 struct capn_dup_key {
 	char *data;
 	int type;
@@ -149,9 +148,9 @@ struct capn {
 	 * broken (non-null) pointer. Not set for a wire-null pointer word.
 	 * Query with capn_ok; clear with capn_clear_err. */
 	int decode_err;
-	/* When set, a deep copy duplicates a shared object and copies an
-	 * overlapping pointer. A cycle still fails. Zero keeps the
-	 * alias-or-refuse copy. */
+	/* When set, a deep copy refuses a capability. Every deep copy
+	 * duplicates a shared object and copies an overlapping pointer.
+	 * The four fields after it are unused. */
 	int dup_copy;
 	struct capn_dup_key *dup_busy;
 	int *dup_at;
@@ -166,7 +165,7 @@ struct capn {
 #define CAPN_NESTING_DEFAULT 64
 
 /* struct capn_tree is a rb tree header used internally for the segment id
- * lookup and copy tree */
+ * lookup */
 struct capn_tree {
 	struct capn_tree *parent, *link[2];
 	unsigned int red : 1;
@@ -277,7 +276,9 @@ struct capn_msg {
 	capn_ptr args;
 };
 
-/* capn_append_segment appends a segment to a session */
+/* capn_append_segment appends a segment to a session. The session
+ * holds at most 2^32 - 1 segments; the caller keeps below that, because
+ * this call returns no error. */
 CAPN_EXPORT void capn_append_segment(struct capn*, struct capn_segment*);
 
 CAPN_EXPORT capn_ptr capn_root(struct capn *c);
@@ -288,7 +289,8 @@ CAPN_EXPORT void capn_resolve(capn_ptr *p);
  * "Schema mismatch" error. */
 CAPN_EXPORT void capn_resolve_struct(capn_ptr *p);
 /* C++ readCapabilityPointer accepts null and a capability pointer.
- * Any other kind is a schema mismatch. */
+ * Any other kind is a schema mismatch, and so is a capability reached
+ * through a far pointer: C++ reads only the word in the slot. */
 CAPN_EXPORT void capn_resolve_interface(capn_ptr *p);
 CAPN_EXPORT void capn_resolve_struct_list(capn_ptr *p);
 /* List(T) for any other T, whose schema.capnp ElementSize is `elem`.
@@ -384,6 +386,12 @@ CAPN_INLINE int capn_checked_len(capn_ptr *p) {
  * (get_Foo then read_Foo). A tgt of type CAPN_NULL, or with data == NULL,
  * is encoded as a null pointer. Zero-init C structs so optional pointer
  * fields stay unset.
+ * A deep copy follows every pointer again, as C++ 1.6.1 copyPointer does,
+ * so a shared object is copied once per pointer. Each source read is
+ * charged to the source session traversal budget, or to a 64 MiB default
+ * per call for a standalone segment. A source deeper than the source session
+ * nesting limit, or a cyclic one, returns -1 and leaves the slot pointing at
+ * the levels copied before the refusal.
  */
 CAPN_EXPORT capn_ptr capn_getp(capn_ptr p, int off, int resolve);
 CAPN_EXPORT int capn_setp(capn_ptr p, int off, capn_ptr tgt);
@@ -412,7 +420,8 @@ CAPN_EXPORT int capn_set_data(capn_ptr p, int off, capn_data tgt);
  * off specifies how far into the list to start
  * sz indicates the number of elements to get
  * The function returns the number of elements read or -1 on an error.
- * off must be byte aligned for capn_getv1
+ * off must be byte aligned for capn_getv1. capn_getv1 leaves the bits of
+ * the last byte of data past the count unchanged.
  */
 CAPN_EXPORT int capn_get1(capn_list1 p, int off);
 CAPN_EXPORT uint8_t capn_get8(capn_list8 p, int off);
@@ -551,6 +560,10 @@ CAPN_EXPORT int64_t capn_size(struct capn *c);
  * serialized form and returns the number of bytes written.
  * capn_write_fp is a userspace FILE* entry; the prototype stays valid
  * under __KERNEL__ (FILE is void) and the implementation returns -1.
+ * capn_write_fp and capn_write_fd return -1 for a stream longer than
+ * INT_MAX bytes, which their int result cannot hold. An unpacked
+ * stream of that size is refused before any byte is written; a packed
+ * one is written whole first.
  */
 CAPN_EXPORT int capn_write_fp(struct capn *c, FILE *f, int packed);
 CAPN_EXPORT int capn_write_fd(struct capn *c, ssize_t (*write_fd)(int fd, const void *p, size_t count), int fd, int packed);
@@ -564,6 +577,17 @@ CAPN_EXPORT int64_t capn_write_mem(struct capn *c, uint8_t *p, size_t sz, int pa
  * root is copied. A null root is the empty-struct pointer. */
 CAPN_EXPORT int64_t capn_write_flat(struct capn *c, uint8_t *p, size_t sz);
 CAPN_EXPORT int64_t capn_write_flat_packed(struct capn *c, uint8_t *p, size_t sz);
+
+/* Read flat bytes, the input of `capnp convert flat:binary`, into one
+ * owned segment. Every whole word is copied, and 1 to 7 trailing bytes
+ * are dropped as that tool drops them. Fewer than 8 bytes give a
+ * segment of 0 words, whose root read sets decode_err.
+ * capn_init_flat_packed unpacks flat-packed bytes the same way. A packed
+ * tag whose bytes run past the input returns -1. A segment larger than
+ * 64 MiB returns -1, the capn_init_mem cap. capn_validate walks the
+ * pointer graph after either call. */
+CAPN_EXPORT int capn_init_flat(struct capn *c, const uint8_t *p, size_t sz);
+CAPN_EXPORT int capn_init_flat_packed(struct capn *c, const uint8_t *p, size_t sz);
 
 CAPN_EXPORT void capn_free(struct capn *c);
 CAPN_EXPORT void capn_reset_copy(struct capn *c);
