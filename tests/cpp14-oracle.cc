@@ -1,6 +1,6 @@
-/* Measurements of Cap'n Proto C++ 1.4.0 (tag v1.4.0, commit 8b892a8).
+/* Measurements of Cap'n Proto C++ 1.6.1 (tag v1.6.1, commit 354f098).
  * Meson test cpp14-oracle runs tests/cpp14-oracle-check.sh.
- * That script compiles this file when pkg-config reports capnp 1.4.0.
+ * That script compiles this file when pkg-config reports capnp 1.6.1.
  * It compares stdout with tests/cpp14-oracle.out.
  * Another capnp version exits 77. A missing pkg-config exits 77.
  * A line named for init, adopt, or a far word is printed at that call.
@@ -409,7 +409,8 @@ void list_past() {
 }
 
 /* Two struct nodes. Each has one group field whose type is the other.
- * Default JsonCodec throws cyclic JSON flattening detected. */
+ * Neither node is a group, so the 1.6.1 SchemaLoader refuses the second
+ * load. 1.4.0 loaded both. Its JsonCodec then threw cyclic JSON flattening. */
 void group_cycle() {
   auto fill = [](capnp::schema::Node::Builder node, uint64_t id, uint64_t other,
                  const char* name) {
@@ -437,8 +438,19 @@ void group_cycle() {
   fill(a.initRoot<capnp::schema::Node>(), 0x111, 0x222, "A");
   fill(b.initRoot<capnp::schema::Node>(), 0x222, 0x111, "B");
   capnp::SchemaLoader loader;
-  auto sa = loader.load(a.getRoot<capnp::schema::Node>().asReader());
-  loader.load(b.getRoot<capnp::schema::Node>().asReader());
+  capnp::Schema sa;
+  try {
+    sa = loader.load(a.getRoot<capnp::schema::Node>().asReader());
+    loader.load(b.getRoot<capnp::schema::Node>().asReader());
+  } catch (const kj::Exception& e) {
+    const char* d = e.getDescription().cStr();
+
+    std::printf("group-cycle LOAD-THROW ");
+    for (const char* p = d; *p != 0; p++)
+      std::printf("%c", *p == '\n' ? ' ' : *p);
+    std::printf("\n");
+    return;
+  }
   capnp::JsonCodec codec;
   try {
     codec.handleByAnnotation(sa);
@@ -966,7 +978,8 @@ void packed() {
 }  // namespace
 
 int main() {
-  std::printf("capnp-tag v1.4.0 8b892a8\n");
+  std::printf("capnp-version %d.%d.%d\n", CAPNP_VERSION_MAJOR, CAPNP_VERSION_MINOR,
+              CAPNP_VERSION_MICRO);
   isolated();
   siblings();
   gap();

@@ -7492,12 +7492,13 @@ TEST(JsonAnn, WireSharedPastTraversalLimitMatches140) {
   }
 }
 
-/* Cap'n Proto 1.4.0 on the same bytes as WireSharedPastTraversalLimitMatches140.
+/* Cap'n Proto 1.6.1 on the same bytes as WireSharedPastTraversalLimitMatches140.
+ * 1.4.0 writes the same documents.
  * The tool writes depth 13 as 53237 bytes, hash 199712728.
  * Depth 14 is 106485 bytes, hash 746449624.
  * The tool's own budget is above the library default, so depth 14 still
  * writes a document there.
- * A fan stream from this builder has 9 segments. 1.4.0 reads that
+ * A fan stream from this builder has 9 segments. 1.6.1 reads that
  * stream. Width 131071 is 2097144 bytes, hash 2478837041. Width
  * 131072 is 2097160 bytes, hash 105722628. */
 static std::string capnp_version_line() {
@@ -7600,7 +7601,7 @@ static CmdResult run_to_files(const std::vector<std::string> &argv, const void *
 }
 
 TEST(JsonAnn, BudgetOracle140) {
-  if (capnp_version_line().find("1.4.0") == std::string::npos)
+  if (capnp_version_line().find("1.6.1") == std::string::npos)
     GTEST_SKIP();
   struct capn_dyn_field dfs[2];
   struct capn_dyn_struct diamond;

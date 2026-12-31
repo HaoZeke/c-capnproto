@@ -13,6 +13,13 @@ Pre-1.0 minor releases may include breaking wire or API changes.
 - `CITATION.cff`, `codemeta.json` and the citation BibTeX entries record the concept DOI 10.5281/zenodo.25823088.
 - `CITATION.cff` also carries that DOI in the top-level `doi` field, which GitHub's "Cite this repository" reads.
 
+### Changed
+
+- The `cpp14-oracle`, `cpp14-partial`, and `JsonAnn.BudgetOracle140` checks run against Cap'n Proto C++ 1.6.1 and skip under 1.4.0.
+- 1 of 68 `cpp14-oracle` rows differs between the 2 versions.
+- 1.6.1 refuses the 2-struct group cycle when it loads the schema, where 1.4.0 loaded it and its JSON codec threw.
+- The `cpp14-oracle` check script and `cpp14-partial` check script link the oracle with an rpath to the pkg-config libdir.
+
 ### Fixed
 
 - `capn_dyn_from_text` refuses a token inside 64 brackets, as the Cap'n Proto C++ 1.6.1 lexer does.
