@@ -28,7 +28,6 @@ html_extra_path = [
     "robots.txt",
     "404.html",
     "_headers",
-    "_routes.json",
     "c-capnproto-badge.svg",
     "c-capnproto-badge-light.svg",
     "c-capnproto-shield.svg",
