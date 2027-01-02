@@ -8,7 +8,7 @@
      <div class="cc-hero-brand">
        <img class="cc-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
        <div>
-         <p class="cc-hero-name">c-capnproto</p>
+         <p class="cc-hero-name" aria-hidden="true">c-capnproto</p>
        </div>
      </div>
      <p class="cc-hero-tagline">Pure C runtime and <code>capnpc-c</code> schema compiler plugin for Cap&rsquo;n Proto. Schema-order encode matches <code>capnp encode</code>, with Cap&rsquo;n Proto C++ 1.4.0 reader, text, JSON, and Level 1-4 RPC coverage.</p>
